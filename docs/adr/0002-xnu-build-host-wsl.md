@@ -17,11 +17,32 @@ xnu-12377.121.6 for the BCM2711 on Linux with its own BSD-2-Clause toolchain:
   `Arch` distros are unchanged.
 - `build/darwin-toolchain.sh` builds both toolchain packages **from source** at
   pinned tags and commits (pietoolchain-host 0.3.4 `52e78d2b`, pietoolchain
-  0.3.6 `80a649f0`) and installs the resulting local .debs. No prebuilt Blueberry
-  Pie binaries are downloaded.
-- Only the SDK's architecture-independent package is built (`dpkg-buildpackage -A`);
-  the darwin-arm64 runtime packages (which pull pinned binary ports from Blueberry
-  Pie's apt archive) are not needed for kernel work.
+  0.3.6 `80a649f0`) and installs the resulting local .debs.
+- Only the SDK's architecture-independent package is built (`dpkg-buildpackage -A`).
+
+## Correction (2026-12-16, found while planning M8)
+
+The original text said "No prebuilt Blueberry Pie binaries are downloaded". **That
+was wrong.** Even with `-A`, pietoolchain's `userland/debs.mk` downloads **43 prebuilt
+darwin-arm64 .debs** (22 libraries plus their -dev packages: bzip2, CoreFoundation,
+ICU, IOKitUser, libarchive, OpenBSM, libedit, libiconv, libipsec, lz4, libmd, libsbuf,
+libsysmon, libutil, libxml2, libxo, xxhash, ncurses, OpenPAM, openssl, xz, zlib) from
+https://blueberrypieos.com/apt. It checks each against a SHA-256 pinned in
+`userland/*/debs` and unpacks it into the SDK.
+
+What this affects, as of M7:
+- The pietoolchain-host tools (ld64, cctools, mig, wrappers): **not affected**. They
+  are built entirely from source.
+- The BCM2711 kernel (M4) and the static M7 init: **not affected**. They link none of
+  those libraries.
+- dyld, libSystem.B.dylib and all 30 of its dependencies: **built from source**
+  (checked for M8 with `otool -L`).
+- The SDK as installed **does** contain those prebuilt headers and libraries. Anything
+  that links ncurses, libedit, zlib, openssl and so on would use the downloaded binaries.
+
+Follow-up: M8 keeps prebuilt ports off the root filesystem (build/rootfs-m8.sh will
+check provenance). M8d rebuilds the ports from their source repos so the downloads can
+be dropped (docs/M8-plan.md).
 
 ## Consequences
 

@@ -100,3 +100,16 @@
   - libdmg-hfsplus writes file dates one month early (11/16). This is cosmetic.
   - The DTB's Linux bootargs are still prepended to our boot-args; xnu ignores them.
   - Still QEMU only, single-CPU status unknown (M6), and no dyld/libSystem userland yet (M8).
+
+## 2026-12-16: M8 planned, and a correction to ADR 0002
+
+- **Correction:** the pietoolchain SDK build (`-A`) did download 43 prebuilt darwin-arm64 .debs (22 libraries plus -dev) from blueberrypieos.com/apt, SHA-256-pinned, via userland/debs.mk. ADR 0002 and the toolchain entry above wrongly said no prebuilt binaries were downloaded; ADR 0002 now has a correction section.
+  - Nothing booted so far used them: not the kernel, not the static init, not the smoke-test program (which links only source-built libSystem).
+- Inventory for M8:
+  - dyld-1378 (MH_DYLINKER, 1.2 MB), libSystem.B.dylib and all 30 of its dependencies are in pietoolchain's pkgroot, built from source; the closure is 6.2 MB.
+  - Shell sources exist as Blueberry Pie ports of Apple's shell_cmds (FreeBSD sh), bash-3.2 and zsh.
+- Wrote docs/M8-plan.md:
+  - M8a: dyld plus libSystem plus a dynamic hello, run by a static init v2 (fork/execve/wait4).
+  - M8b: FreeBSD sh without libedit as an interactive console shell. Risk: serial input with no kexts loaded.
+  - M8c: a few base tools.
+  - M8d: rebuild the 22 ports from source.
