@@ -20,3 +20,10 @@
 - Rebrand: version.h, banner and ADT firmware-version now say `American Pi(e) 0.0.1 (pieboot 0.1.4)`; output file american-pie.bin; debian/ removed; upstream README kept as README.pieboot.md. Protocol names (pieboot,* / pieboot.* / PIEBUNDL) are deliberately unchanged.
 - Host tests (WSL Ubuntu 24.04, cc): place-test PASS, vop2ovl-test PASS, **dsipanel-test FAIL** ("no pie,id: parsed"). Unmodified upstream 0.1.4 fails the same case, so it is pre-existing upstream and only affects RK3566 DSI panels, not the Pi 4. rkdsi-test did not run because make stopped at the first failure.
 - Not yet done: the firmware build itself. WSL has no clang-20/lld-20/llvm-20, and installing them needs sudo in WSL.
+
+## 2026-12-16: first American Pi(e) build
+
+- Installed clang-20 / lld-20 / llvm-20 (Ubuntu 20.1.2-0ubuntu1~24.04.3) in WSL Ubuntu 24.04.
+- `make` in bootloader/american-pie: clean build, no warnings (-Werror). american-pie.bin is 200,680 bytes, sha256 dd40fc0093aab531e90f5869e755d4161ac1d804d899379c0a1eefeef1934b8f (build is not yet checked for reproducibility).
+- Static checks: Linux arm64 Image magic "ARMd" at 0x38; image_size field 0x44c8a0; banner "American Pi(e) 0.0.1 (pieboot 0.1.4)" present; 0 LSE/RCPC/PAC instructions in the disassembly (built for cortex-a53+nocrypto, a subset of the A72).
+- Not yet run: neither on QEMU raspi4b nor on the real Pi 4. That run is M1.
