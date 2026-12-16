@@ -5,3 +5,6 @@
 *.elf
 *.bin
 /bootloader/american-pie/*-test
+# QEMU test inputs/outputs
+/tests/qemu/dtb/*.dtb
+/tests/qemu/logs/

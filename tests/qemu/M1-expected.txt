@@ -1,0 +1,6 @@
+# M1 on QEMU raspi4b: lines that must appear in the UART log (fixed-string match).
+# No kernel is supplied, so American Pi(e) is expected to stop with "no kernel".
+American Pi(e) 0.0.1 (pieboot 0.1.4): boot shim for xnu, EL2
+Raspberry Pi 4 Model B
+PSCI over HVC for 4 spin-table CPU(s)
+fatal: no initrd: load the xnu kernel or bundle as the initrd

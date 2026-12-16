@@ -27,3 +27,14 @@
 - `make` in bootloader/american-pie: clean build, no warnings (-Werror). american-pie.bin is 200,680 bytes, sha256 dd40fc0093aab531e90f5869e755d4161ac1d804d899379c0a1eefeef1934b8f (build is not yet checked for reproducibility).
 - Static checks: Linux arm64 Image magic "ARMd" at 0x38; image_size field 0x44c8a0; banner "American Pi(e) 0.0.1 (pieboot 0.1.4)" present; 0 LSE/RCPC/PAC instructions in the disassembly (built for cortex-a53+nocrypto, a subset of the A72).
 - Not yet run: neither on QEMU raspi4b nor on the real Pi 4. That run is M1.
+
+## 2026-12-16: American Pi(e) boots on QEMU raspi4b
+
+- Rebuilt american-pie.bin: same sha256 dd40fc00…4b8f as the first build, so the build is reproducible on this host.
+- Ubuntu 24.04 QEMU is 8.2 (no raspi4b). The Arch WSL package database is stale (404), and fixing it needs a full `pacman -Syu`, so Arch was left alone.
+- Added build/qemu.sh: QEMU v11.1.4 (commit d82d1839…) built from source into ~/opt/qemu-v11.1.4 (aarch64-softmmu only). Lists `raspi4b Raspberry Pi 4B (revision 1.5)`.
+- Added tests/qemu/fetch-dtb.sh: bcm2711-rpi-4-b.dtb from raspberrypi/firmware @65b6a5a7, sha256 9b572c00…d8fb.
+- Added tests/qemu/run-raspi4b.sh plus M1-expected.txt. Result: **4/4 PASS**. UART output:
+  `American Pi(e) 0.0.1 (pieboot 0.1.4): boot shim for xnu, EL2, FDT at 0x8000000, Raspberry Pi 4 Model B`
+  then framebuffer 640x480x32 at 0x3c100000, `PSCI over HVC for 4 spin-table CPU(s)`, then `fatal: no initrd` (expected: no kernel supplied).
+- M1 is **not** accepted yet: that needs the same banner on the real Pi 4 over serial.
