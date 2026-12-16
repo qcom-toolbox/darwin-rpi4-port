@@ -1,0 +1,6 @@
+# M8b: typed into the serial console once the shell is up (one line per second).
+echo M8_SHELL_$((40+2))
+cd /usr/lib/system && echo "M8_PWD=$PWD"
+for f in libsystem_k*; do echo "M8_GLOB=$f"; done
+/bin/hello
+exit 3

@@ -131,3 +131,15 @@
   - malloc 1 MB ok, pthread ok, exit 0.
 - No AMFI/code-signing complaints with ld64's ad-hoc signatures.
 - Next: M8b, FreeBSD sh from shell_cmds (no libedit) on the console. Open risk: serial input.
+
+## 2026-12-16: M8b in QEMU, an interactive shell on the serial console
+
+- userland/sh: FreeBSD sh from Apple's shell_cmds (blueberrypieos/shell_cmds @1a96a6fa, our own Makefile derived from their debian/rules), built with -DNO_HISTORY and no libedit. 200 KB, links only /usr/lib/libSystem.B.dylib, so the root still holds no prebuilt-port files (34 entries).
+- init v3: runs /bin/hello, then `/bin/sh -i` as a session leader with /dev/console as its controlling terminal (setsid, open, TIOCSCTTY, dup2 to 0-2). PS1 is `darwin-rpi4# `.
+- tests/qemu/run-raspi4b.sh: new INPUT / INPUT_DELAY / INPUT_GAP options type lines into the UART (CR-terminated).
+- **Console input works with no kexts loaded.** The kernel's built-in console reads the PL011, so the M8 plan's input risk did not happen.
+- Findings while getting to PASS:
+  1. With 1 s gaps, `exit 3` was lost: it was typed while /bin/hello (started from the shell; dyld under TCG takes several seconds) was running, and it never appeared. With 6 s gaps every line arrives. Typing while a child runs is not reliable yet. Not yet known whether the cause is the PL011 RX FIFO overflowing (16 bytes), polling, or the tty. Hardware will tell; note for M10.
+  2. After `exit 3`, init printed nothing. Cause: when the session leader (sh) with a controlling terminal exits, the kernel revokes that terminal, including init's own /dev/console descriptors. init now reopens /dev/console after waiting for a tty child, as init(8)/launchd do. After that, init reports `/bin/sh exited 3`.
+- Result: **6/6 PASS** on two cold boots (tests/qemu/M8b-expected.txt): `M8_SHELL_42` (arithmetic), `M8_PWD=/usr/lib/system` (cd), `M8_GLOB=libsystem_kernel.dylib` (readdir and globbing), /bin/hello run from the shell (fork/exec from a dynamic program), `exit 3` reported by init. M8a re-run with init v3: PASS.
+- Next: M8c base tools (shell_cmds/file_cmds/text_cmds subsets that need only libSystem).

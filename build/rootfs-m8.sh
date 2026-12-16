@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # M8: HFS+ RAM-disk root with dyld, the libSystem closure of the programs on it, our static
-# PID 1 (userland/m8-init) and /bin/hello (userland/hello), bundled with the BCM2711 kernel.
+# PID 1 (userland/m8-init), /bin/hello (userland/hello) and /bin/sh (userland/sh), bundled with the BCM2711 kernel.
 #
 #   wsl -d Ubuntu-26.04 -u root -- bash build/rootfs-m8.sh
 #
@@ -31,6 +31,7 @@ PORTS=$(cd "$PT/userland" && ls -d */debs | sed 's|/debs||' | tr '\n' ' ')
 
 make -s -C "$REPO/userland/m8-init"
 make -s -C "$REPO/userland/hello"
+make -s -C "$REPO/userland/sh"
 
 # install_name -> pkgroot file, refusing ports.
 declare -A FILE_OF
@@ -63,8 +64,9 @@ mkdir -p "$REPO/out"
 : >"$MANIFEST"
 echo "/sbin/launchd <- userland/m8-init" >>"$MANIFEST"
 echo "/bin/hello <- userland/hello" >>"$MANIFEST"
+echo "/bin/sh <- userland/sh (shell_cmds @1a96a6fa, NO_HISTORY)" >>"$MANIFEST"
 resolve /usr/lib/dyld
-closure "$REPO/userland/hello/hello"
+closure "$REPO/userland/hello/hello" "$REPO/userland/sh/sh"
 
 rm -f "$IMG"
 truncate -s "$SIZE" "$IMG"
@@ -75,6 +77,7 @@ done
 add() { "$HFSPLUS" "$IMG" add "$1" "$2"; "$HFSPLUS" "$IMG" chmod "$3" "$2"; }
 add "$REPO/userland/m8-init/launchd" /sbin/launchd 755
 add "$REPO/userland/hello/hello" /bin/hello 755
+add "$REPO/userland/sh/sh" /bin/sh 755
 for name in "${!FILE_OF[@]}"; do
 	add "${FILE_OF[$name]}" "$name" 755
 done

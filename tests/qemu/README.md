@@ -58,3 +58,14 @@ tests/qemu/run-raspi4b.sh tests/qemu/M7-expected.txt 40 -- -initrd out/m7.bundle
 wsl -d Ubuntu-26.04 -u root -- bash build/rootfs-m8.sh     # -> out/m8.bundle (+ out/m8-root.manifest)
 tests/qemu/run-raspi4b.sh tests/qemu/M8a-expected.txt 45 -- -initrd out/m8.bundle
 ```
+
+## M8b: an interactive shell on the console
+
+```sh
+wsl -d Ubuntu-26.04 -u root -- bash build/rootfs-m8.sh       # builds userland/sh too
+INPUT=tests/qemu/M8b-input.txt INPUT_DELAY=35 INPUT_GAP=6 \
+    tests/qemu/run-raspi4b.sh tests/qemu/M8b-expected.txt 100 -- -initrd out/m8.bundle
+```
+
+`INPUT` lines are typed into the UART. Under QEMU's emulation a dynamic program takes a few
+seconds to start, so use gaps long enough for each command to finish (see DEVLOG M8b).

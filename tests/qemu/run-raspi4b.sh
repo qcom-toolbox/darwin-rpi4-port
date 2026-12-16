@@ -2,6 +2,7 @@
 # Boot American Pi(e) on QEMU's raspi4b and check its UART output.
 #
 #   tests/qemu/run-raspi4b.sh [expected-file] [seconds] [-- extra qemu args]
+#   INPUT=lines.txt INPUT_DELAY=20 tests/qemu/run-raspi4b.sh ...   # also type into the UART
 #
 # QEMU's raspi4b is a development aid only: it is not M1 acceptance (that is the
 # real Pi 4 over serial). It models the A72s, GIC-400, PL011 and spin-table SMP,
@@ -29,11 +30,27 @@ echo "# $("$QEMU" --version | head -1)" >"$LOG"
 echo "# american-pie.bin sha256 $(sha256sum "$BIN" | cut -d' ' -f1)" >>"$LOG"
 echo "# dtb sha256 $(sha256sum "$DTB" | cut -d' ' -f1)" >>"$LOG"
 
-# timeout stops QEMU; exit status 124 is the normal end of a run.
-timeout --foreground "$SECONDS_TO_RUN" "$QEMU" -M raspi4b -display none -serial stdio -monitor none \
-    -kernel "$BIN" -dtb "$DTB" "$@" </dev/null >>"$LOG" 2>&1 || true
+# Console input (optional): INPUT=file sends its lines to the UART, each followed by
+# a carriage return (Enter on a serial terminal), INPUT_GAP (default 1) seconds apart, starting
+# INPUT_DELAY seconds after boot.
+feed() {
+	if [ -n "${INPUT:-}" ]; then
+		sleep "${INPUT_DELAY:-20}"
+		while IFS= read -r line || [ -n "$line" ]; do
+			case "$line" in '#'*) continue ;; esac
+			printf '%s\r' "$line"
+			sleep "${INPUT_GAP:-1}"
+		done <"$INPUT"
+	fi
+	sleep "$SECONDS_TO_RUN"
+}
+[ -z "${INPUT:-}" ] || echo "# input $INPUT after ${INPUT_DELAY:-20} s" >>"$LOG"
 
-sed -n '4,$p' "$LOG"
+# timeout stops QEMU; exit status 124 is the normal end of a run.
+feed | timeout --foreground "$SECONDS_TO_RUN" "$QEMU" -M raspi4b -display none -serial stdio -monitor none \
+    -kernel "$BIN" -dtb "$DTB" "$@" >>"$LOG" 2>&1 || true
+
+grep -v '^# ' "$LOG" || true
 echo "---- log: ${LOG#"$ROOT"/}"
 
 fail=0

@@ -1,0 +1,8 @@
+# M8b on QEMU raspi4b: /bin/sh (FreeBSD sh from shell_cmds, dynamic, no libedit) runs on
+# /dev/console and answers commands typed into the UART (tests/qemu/M8b-input.txt).
+M8: init: running /bin/sh -i
+M8_SHELL_42
+M8_PWD=/usr/lib/system
+M8_GLOB=libsystem_kernel.dylib
+M8: PASS: dyld + libSystem work
+M8: init: /bin/sh exited 3

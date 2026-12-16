@@ -12,10 +12,14 @@
 #define SYS_fork         2
 #define SYS_write        4
 #define SYS_open         5
+#define SYS_close        6
 #define SYS_wait4        7
 #define SYS_dup2         90
 #define SYS_select       93
 #define SYS_execve       59
+#define SYS_ioctl        54
+#define SYS_setsid       147
+#define TIOCSCTTY        0x20007461UL     /* _IO('t', 97) */
 #define O_RDWR           0x0002
 #define O_NOCTTY         0x20000
 
@@ -99,17 +103,41 @@ static const char *here(const char *s)
 	return s;
 }
 
-static void run(const char *path)
+/* /dev/console on fds 0-2, without making it our controlling terminal. */
+static void open_console(void)
 {
-	const char *argv[2], *envp[3];
+	struct ret c = sys(SYS_open, (long)"/dev/console", O_RDWR | O_NOCTTY, 0, 0);
+	if (!c.err) {
+		sys(SYS_dup2, c.x0, 0, 0, 0);
+		sys(SYS_dup2, c.x0, 1, 0, 0);
+		sys(SYS_dup2, c.x0, 2, 0, 0);
+		if (c.x0 > 2) {
+			sys(SYS_close, c.x0, 0, 0, 0);
+		}
+	}
+}
+
+/*
+ * Run path with one optional argument. With tty set, the child becomes a session
+ * leader with /dev/console as its controlling terminal (for an interactive shell).
+ */
+static void run(const char *path, const char *arg, int tty)
+{
+	const char *argv[3], *envp[4];
 	argv[0] = here(path);
-	argv[1] = 0;
+	argv[1] = arg ? here(arg) : 0;
+	argv[2] = 0;
 	envp[0] = here("PATH=/bin:/usr/bin:/sbin");
 	envp[1] = here("HOME=/");
-	envp[2] = 0;
+	envp[2] = here("PS1=darwin-rpi4# ");
+	envp[3] = 0;
 
 	puts_("M8: init: running ");
 	puts_(path);
+	if (arg) {
+		puts_(" ");
+		puts_(arg);
+	}
 	puts_("\n");
 	struct ret f = sys(SYS_fork, 0, 0, 0, 0);
 	if (f.err) {
@@ -119,6 +147,16 @@ static void run(const char *path)
 		return;
 	}
 	if (f.x1) {                              /* child */
+		if (tty) {
+			sys(SYS_setsid, 0, 0, 0, 0);
+			struct ret c = sys(SYS_open, (long)"/dev/console", O_RDWR, 0, 0);
+			if (!c.err) {
+				sys(SYS_ioctl, c.x0, TIOCSCTTY, 0, 0);
+				sys(SYS_dup2, c.x0, 0, 0, 0);
+				sys(SYS_dup2, c.x0, 1, 0, 0);
+				sys(SYS_dup2, c.x0, 2, 0, 0);
+			}
+		}
 		struct ret e = sys(SYS_execve, (long)path, (long)argv, (long)envp, 0);
 		puts_("M8: init: execve failed, errno ");
 		putdec(e.x0);
@@ -127,6 +165,14 @@ static void run(const char *path)
 	}
 	int status = 0;
 	struct ret w = sys(SYS_wait4, f.x0, (long)&status, 0, 0);
+	/*
+	 * When a session leader with a controlling terminal exits, the kernel revokes
+	 * that terminal: init's own /dev/console descriptors stop working too. Open it
+	 * again, as init(8) and launchd do, before reporting.
+	 */
+	if (tty) {
+		open_console();
+	}
 	if (w.err) {
 		puts_("M8: init: wait4 failed, errno ");
 		putdec(w.x0);
@@ -150,14 +196,10 @@ static void run(const char *path)
 void start(void) __attribute__((noreturn, used));
 void start(void)
 {
-	struct ret c = sys(SYS_open, (long)"/dev/console", O_RDWR | O_NOCTTY, 0, 0);
-	if (!c.err) {
-		sys(SYS_dup2, c.x0, 0, 0, 0);
-		sys(SYS_dup2, c.x0, 1, 0, 0);
-		sys(SYS_dup2, c.x0, 2, 0, 0);
-	}
+	open_console();
 	puts_("\nM8: init (static PID 1) started\n");
-	run("/bin/hello");
+	run("/bin/hello", 0, 0);
+	run("/bin/sh", "-i", 1);
 	puts_("M8: init: done; idling\n");
 	for (;;) {
 		sleep_s(60);
