@@ -156,3 +156,12 @@
 - Root: tools installed in their own /bin and /usr/bin, plus /etc/motd; 64 manifest entries, still no prebuilt-port files.
 - Result: **7/7 PASS** on two cold boots (tests/qemu/M8c-expected.txt). Output checked: `uname -sm | tr` → DARWIN ARM64; `head | cut` on /etc/motd; `cut | sed` → dEf; `stat -f` → /bin/sh 100755; `which sed` → /usr/bin/sed; `date -u -r 0` → Thu Jan 1 00:00:00 UTC 1970; exit 0 reported by init. M8b re-run: PASS.
 - Finding: **the md0 root is read-only** (`touch /tmp/m8c` fails, so M8_ROOT_1_RO). xnu mounts root read-only, and on XNU launchd remounts it. Next: init remounts / read-write (mount(2) with MNT_UPDATE), or a tmpfs-like /tmp. Needed before anything writes.
+
+## 2026-12-16: read-write root
+
+- init now remounts / read-write at boot: mount(2) "hfs" on "/" with MNT_UPDATE and no MNT_RDONLY.
+  - The argument block is a char *fspec followed by a zeroed struct hfs_mount_args. mount_common copies in and steps over fspec for local filesystems even on an update; hfs_mount asserts the arguments are present.
+  - Kernel log: `M8: init: remounted / read-write`.
+- QEMU raspi4b, tests/qemu/M8rw-*.txt: **6/6 PASS** (one boot so far). The shell creates, copies (cp), renames (mv), symlinks (ln -s), reads and recursively removes (rm -r) files under /tmp.
+- Not yet run: a second cold boot of this test, and an M8a/b/c regression run with the new init.
+- Pushed to a private GitHub repo (qcom-toolbox/darwin-rpi4-port) at the project owner's request.

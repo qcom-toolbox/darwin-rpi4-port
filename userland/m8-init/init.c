@@ -19,6 +19,8 @@
 #define SYS_execve       59
 #define SYS_ioctl        54
 #define SYS_setsid       147
+#define SYS_mount        167
+#define MNT_UPDATE       0x00010000
 #define TIOCSCTTY        0x20007461UL     /* _IO('t', 97) */
 #define O_RDWR           0x0002
 #define O_NOCTTY         0x20000
@@ -101,6 +103,35 @@ static const char *here(const char *s)
 {
 	__asm__("" : "+r"(s));
 	return s;
+}
+
+/*
+ * xnu mounts the root read-only; on XNU launchd remounts it ("mount -uw /").
+ * mount(2) with MNT_UPDATE and without MNT_RDONLY does the same for our HFS+ md0.
+ * For a local filesystem the kernel first reads a char *fspec from the argument
+ * block and steps over it (vfs_syscalls.c mount_common), then passes the rest to
+ * hfs_mount, which asserts it is present on an update (hfs_vfsops.c). The rest is a
+ * zeroed struct hfs_mount_args: no options. The pointer is set at run time (see
+ * here()).
+ */
+static void remount_root_rw(void)
+{
+	struct {
+		const char *fspec;
+		uint8_t hfs_args[56];       /* struct hfs_mount_args without fspec: 40 bytes, zeroed */
+	} args;
+	for (unsigned i = 0; i < sizeof(args.hfs_args); i++) {
+		args.hfs_args[i] = 0;
+	}
+	args.fspec = here("/dev/md0");
+	struct ret r = sys(SYS_mount, (long)"hfs", (long)"/", MNT_UPDATE, (long)&args);
+	if (r.err) {
+		puts_("M8: init: remount / read-write failed, errno ");
+		putdec(r.x0);
+		puts_("\n");
+	} else {
+		puts_("M8: init: remounted / read-write\n");
+	}
 }
 
 /* /dev/console on fds 0-2, without making it our controlling terminal. */
@@ -198,6 +229,7 @@ void start(void)
 {
 	open_console();
 	puts_("\nM8: init (static PID 1) started\n");
+	remount_root_rw();
 	run("/bin/hello", 0, 0);
 	run("/bin/sh", "-i", 1);
 	puts_("M8: init: done; idling\n");

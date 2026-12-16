@@ -1,0 +1,8 @@
+# M8 read-write root on QEMU raspi4b: init remounts the HFS+ md0 root read-write
+# (mount(2) MNT_UPDATE) and the shell creates, copies, renames, links and removes files.
+M8: init: remounted / read-write
+HELLO-RW
+M8c motd:
+HELLORW
+M8_RM_42
+M8: init: /bin/sh exited 0

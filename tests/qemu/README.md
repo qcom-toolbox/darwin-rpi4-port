@@ -78,3 +78,10 @@ wsl -d Ubuntu-26.04 -u root -- bash build/rootfs-m8.sh
 INPUT=tests/qemu/M8c-input.txt INPUT_DELAY=35 INPUT_GAP=8 \
     tests/qemu/run-raspi4b.sh tests/qemu/M8c-expected.txt 140 -- -initrd out/m8.bundle
 ```
+
+## M8: read-write root
+
+```sh
+INPUT=tests/qemu/M8rw-input.txt INPUT_DELAY=35 INPUT_GAP=8 \
+    tests/qemu/run-raspi4b.sh tests/qemu/M8rw-expected.txt 110 -- -initrd out/m8.bundle
+```

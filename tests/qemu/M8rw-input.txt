@@ -1,0 +1,6 @@
+# M8 read-write root: file writes from the shell (outputs differ from the typed lines)
+echo hello-rw > /tmp/f1 && cat /tmp/f1 | tr a-z A-Z
+mkdir -p /tmp/d/e && cp /etc/motd /tmp/d/e/m && head -c 9 /tmp/d/e/m; echo
+mv /tmp/f1 /tmp/f2 && ln -s /tmp/f2 /tmp/l && cat /tmp/l | tr a-z A-Z | tr -d -
+rm -r /tmp/d && echo M8_RM_$((7*6))
+exit 0
