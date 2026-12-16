@@ -24,6 +24,24 @@ m3-hello.macho: m3-hello.elf ../../../tools/elf2macho.py
 	$(CC) $(ASFLAGS) -c -o $@ $<
 
 clean:
-	rm -f *.o m3-hello.elf m3-hello.macho
+	rm -f *.o m3-hello.elf m3-hello.macho m3-hello-ld64.macho
 
 .PHONY: all clean
+
+# The same payload linked natively by ld64 (cctools-port, from pietoolchain-host; build in
+# the Ubuntu-26.04 WSL distro after build/darwin-toolchain.sh). No elf2macho.py involved.
+DARWIN_TC  ?= /usr/lib/pietoolchain/toolchain/prefix/bin
+DCC        ?= clang-21
+DCFLAGS    := --target=arm64-apple-macos26 -mcpu=cortex-a72+nocrypto -mkernel -mgeneral-regs-only \
+              -mstrict-align -ffreestanding -fno-builtin -fno-stack-protector -O2 -std=gnu11 -Wall -Wextra -Werror
+native: m3-hello-ld64.macho
+
+start-macho.o: start-macho.S
+	$(DCC) --target=arm64-apple-macos26 -c -o $@ $<
+main-macho.o: main.c
+	$(DCC) $(DCFLAGS) -c -o $@ $<
+m3-hello-ld64.macho: start-macho.o main-macho.o
+	$(DARWIN_TC)/aarch64-apple-darwin-ld -arch arm64 -F. -syslibroot /var/empty -platform_version macos 26.0 26.0 -static \
+	    -e _start -pagezero_size 0x0 -image_base 0xfffffe0007004000 -o $@ start-macho.o main-macho.o
+
+.PHONY: native

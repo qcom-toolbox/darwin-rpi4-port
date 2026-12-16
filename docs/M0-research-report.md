@@ -335,7 +335,7 @@ Build host: Apple's XNU build needs XNU with Xcode and a KDK (tansanrao used Xco
 | U1 | Exact A72 ID registers on the real BCM2711 (crypto fused off?) | Unknown | Confirm in M2 |
 | U2 | Code license of tansanrao/xnu-on-pi | Unknown | No LICENSE file; treat as read-only reference until clarified |
 | U3 | A64CorePkg / GenericBooter / Inokinoki license details | Unknown | Check before reusing any code |
-| U4 | XNU build host (Mac vs Linux toolchain) | Decision | Needed before M4 |
+| U4 | XNU build host (Mac vs Linux toolchain) | **Decided 2026-12-16** | Linux: WSL Ubuntu-26.04 + pietoolchain (ADR 0002) |
 | U5 | Blueberry Pie OS real-HW status per Pi 4 device | Unknown | Changelog mentions Pi 4 fixes (Wi-Fi SDIO, cache, page leak) [SRC], but there is no test matrix; verify by booting their release image on your Pi 4 as a baseline |
 
 ---

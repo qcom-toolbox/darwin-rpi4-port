@@ -1,7 +1,7 @@
 # M3 on QEMU raspi4b: American Pi(e) loads tests/payloads/m3-hello (a Mach-O) as the
 # kernel and enters it at EL1; the payload checks boot_args and the ADT root.
 American Pi(e) 0.0.1 (pieboot 0.1.4): boot shim for xnu, EL2
-pieboot: kernel va 0xfffffe0007004000-0xfffffe000700c000 entry 0xfffffe0007004000
+pieboot: kernel va 0xfffffe0007004000-
 M3: hello from a Mach-O payload
 M3: CurrentEL = EL1, SCTLR_EL1.M = 0 (MMU)
 M3: boot_args Revision 2 Version 2

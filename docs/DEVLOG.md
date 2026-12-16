@@ -51,3 +51,14 @@
 - QEMU differences noticed: timebase 62.5 MHz (the real Pi 4 is 54 MHz); RAM only 0x0-0x3bf80000 (first bank); boot-args carry the DTB's Linux `bootargs` (use `-append` to replace them).
 - Payload limitation: the UART address is fixed (0xfe201000) instead of being read from the ADT.
 - M3 is accepted in QEMU only. Hardware acceptance still waits for M1/M2 on the real Pi 4.
+
+## 2026-12-16: Darwin cross toolchain in WSL (U4 decided, ADR 0002)
+
+- Decision (project owner): build XNU on Linux in WSL, not on a Mac.
+- Installed a separate WSL distro, Ubuntu-26.04 (26.04.1 LTS, 32 CPUs, 15 GB RAM), because pietoolchain needs clang-21 and Ubuntu 24.04 has none.
+- build/darwin-toolchain.sh builds from source and installs:
+  - pietoolchain-host 0.3.4 (52e78d2b): aarch64-apple-darwin-{ld,as,ar,otool,nm,lipo,strip,…}, mig, clang-21 wrappers, xnu-make. Its package test (toolchain/tests/reproducible.py) passed during the build.
+  - pietoolchain-sdk 0.3.6 (80a649f0, `-A` only): MacOSX.sdk under /usr/lib/pietoolchain/toolchain/sdk/…, 6,708 files, including Kernel.framework headers and libSystem.B.dylib.
+- ld64 check: the M3 payload linked by ld64 (`-static -pagezero_size 0x0 -image_base 0xfffffe0007004000`, the same flags XNU's makedefs use) has __TEXT/__DATA/__LINKEDIT plus LC_UNIXTHREAD. Without `-pagezero_size 0x0` ld64 adds a 4 GB __PAGEZERO at 0, which American Pi(e) would take as the kernel base. QEMU raspi4b: **8/8 PASS**, entered at 0x7007110. The elf2macho variant still passes 8/8 (M3-expected now matches only the kernel-range prefix).
+- tests/toolchain/smoke.sh: a C program built against the SDK is an arm64 MH_EXECUTE linked to /usr/lib/libSystem.B.dylib, with no LSE/RCPC instructions. **PASS**. Note: the cc wrapper needs PIE_SDKROOT, or it uses the Linux host headers.
+- Next: M4, build xnu-12377.121.6 for a BCM2711 machine config.
