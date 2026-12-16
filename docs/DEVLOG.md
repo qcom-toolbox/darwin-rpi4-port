@@ -38,3 +38,16 @@
   `American Pi(e) 0.0.1 (pieboot 0.1.4): boot shim for xnu, EL2, FDT at 0x8000000, Raspberry Pi 4 Model B`
   then framebuffer 640x480x32 at 0x3c100000, `PSCI over HVC for 4 spin-table CPU(s)`, then `fatal: no initrd` (expected: no kernel supplied).
 - M1 is **not** accepted yet: that needs the same banner on the real Pi 4 over serial.
+
+## 2026-12-16: M3 in QEMU, a Mach-O payload loaded and entered at EL1
+
+- ld64.lld-20 cannot make a kernel-style Mach-O: it ignores `-static` and `-image_base` and emits LC_MAIN. Apple's ld64 (which links real xnu) does not run on Linux. So the test payload is linked as ELF and wrapped by the new tools/elf2macho.py: one LC_SEGMENT_64 per PT_LOAD, plus LC_UNIXTHREAD with pc = e_entry. Used only for test payloads.
+- tests/payloads/m3-hello: start.S plus main.c, linked at 0xfffffe0007004000 with explicit PHDRS, so the output is exactly __TEXT (0xefa bytes) and __DATA (16 KB zero-fill stack). No relocations. Built for cortex-a72+nocrypto.
+- QEMU raspi4b run with `-initrd m3-hello.macho`: **8/8 PASS** (tests/qemu/M3-expected.txt). American Pi(e) placed physBase 0x7000000 (virtBase 0xfffffe0007000000), copied both segments, built a 94,900-byte ADT and entered at pa 0x7004000. The payload reported:
+  - CurrentEL = EL1, MMU off, x0 = boot_args at 0x7028000;
+  - boot_args Revision 2 / Version 2, physBase/virtBase/memSize/topOfKernelData/deviceTreeP consistent;
+  - ADT root: 5 properties, 6 children; name "device-tree", compatible "raspberrypi,4-model-b", model "Raspberry Pi 4 Model B".
+  - QEMU A72 ID registers: MIDR 0x410fd083, ID_AA64MMFR0 0x1124 (no 16 KB granule), ID_AA64ISAR0 0x11120 (no LSE), ID_AA64ISAR1 0 (no PAC/RCPC). This is QEMU's model; the real BCM2711 values are still to be read in M2 on hardware.
+- QEMU differences noticed: timebase 62.5 MHz (the real Pi 4 is 54 MHz); RAM only 0x0-0x3bf80000 (first bank); boot-args carry the DTB's Linux `bootargs` (use `-append` to replace them).
+- Payload limitation: the UART address is fixed (0xfe201000) instead of being read from the ADT.
+- M3 is accepted in QEMU only. Hardware acceptance still waits for M1/M2 on the real Pi 4.

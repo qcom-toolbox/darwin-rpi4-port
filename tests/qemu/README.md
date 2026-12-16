@@ -21,3 +21,13 @@ tests/qemu/run-raspi4b.sh FILE SECONDS -- ARGS    # other expectations, run time
 
 Each run writes `tests/qemu/logs/raspi4b-<UTC time>.log` (git-ignored) with the QEMU version and
 the sha256 of the bootloader and DTB used.
+
+## M3: a Mach-O payload
+
+```sh
+make -C tests/payloads/m3-hello      # m3-hello.macho (ELF linked, wrapped by tools/elf2macho.py)
+tests/qemu/run-raspi4b.sh tests/qemu/M3-expected.txt 6 -- -initrd tests/payloads/m3-hello/m3-hello.macho
+```
+
+The payload is linked at 0xfffffe0007004000 like an xnu kernel, entered at EL1 with the MMU off,
+and prints the CPU ID registers, boot_args and the ADT root properties.

@@ -8,3 +8,4 @@
 # QEMU test inputs/outputs
 /tests/qemu/dtb/*.dtb
 /tests/qemu/logs/
+*.macho
