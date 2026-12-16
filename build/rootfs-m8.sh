@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# M8: HFS+ RAM-disk root with dyld, the libSystem closure of the programs on it, our static
+# PID 1 (userland/m8-init) and /bin/hello (userland/hello), bundled with the BCM2711 kernel.
+#
+#   wsl -d Ubuntu-26.04 -u root -- bash build/rootfs-m8.sh
+#
+# Every library comes from pietoolchain's pkgroot. Provenance check: a file whose pkgroot
+# project is one of pietoolchain's prebuilt ports (userland/*/debs, downloaded binaries)
+# is refused. See docs/M8-plan.md and the ADR 0002 correction.
+# Output: out/m8-root.hfs, out/m8.bundle, out/m8-root.manifest
+set -euo pipefail
+
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+TC=/usr/lib/pietoolchain/toolchain
+OTOOL=$TC/prefix/bin/aarch64-apple-darwin-otool
+PT=${PIETOOLCHAIN_SRC:-/root/build/darwin-toolchain/pietoolchain}
+PKGROOT=$PT/debian/build/build/pkgroot
+HFSPLUS=${HFSPLUS:-/root/opt/libdmg-hfsplus/bin/hfsplus}
+KERNEL=$REPO/out/xnu/kernel.development.bcm2711
+IMG=$REPO/out/m8-root.hfs
+BUNDLE=$REPO/out/m8.bundle
+MANIFEST=$REPO/out/m8-root.manifest
+BOOTARGS=${BOOTARGS:-"rd=md0 debug=0x8 serial=3 -v"}
+SIZE=${SIZE:-48M}
+
+[ -f "$KERNEL" ] || { echo "no $KERNEL (run build/xnu-bcm2711.sh)" >&2; exit 1; }
+[ -d "$PKGROOT" ] || { echo "no $PKGROOT (run build/darwin-toolchain.sh sdk)" >&2; exit 1; }
+
+# Projects that pietoolchain installs from downloaded .debs rather than building.
+PORTS=$(cd "$PT/userland" && ls -d */debs | sed 's|/debs||' | tr '\n' ' ')
+
+make -s -C "$REPO/userland/m8-init"
+make -s -C "$REPO/userland/hello"
+
+# install_name -> pkgroot file, refusing ports.
+declare -A FILE_OF
+resolve() {
+	local name=$1 hit proj
+	hit=$(find "$PKGROOT" -path "*$name" -not -type d -print -quit)
+	[ -n "$hit" ] || { echo "rootfs-m8: $name not found in pkgroot" >&2; exit 1; }
+	proj=${hit#"$PKGROOT"/}; proj=${proj%%/*}
+	case " $PORTS " in *" $proj "*) echo "rootfs-m8: $name comes from prebuilt port $proj: refused" >&2; exit 1 ;; esac
+	FILE_OF[$name]=$hit
+	echo "$name <- pkgroot/$proj" >>"$MANIFEST"
+}
+
+# The dylib closure of a Mach-O, by install name (absolute paths only).
+closure() {
+	local todo=("$@") seen=" " f d
+	while [ ${#todo[@]} -gt 0 ]; do
+		f=${todo[0]}; todo=("${todo[@]:1}")
+		for d in $("$OTOOL" -L "$f" | tail -n +2 | awk '{print $1}'); do
+			case "$d" in /*) ;; *) echo "rootfs-m8: non-absolute dependency $d of $f" >&2; exit 1 ;; esac
+			case "$seen" in *" $d "*) continue ;; esac
+			seen="$seen$d "
+			[ -n "${FILE_OF[$d]:-}" ] || resolve "$d"
+			todo+=("${FILE_OF[$d]}")
+		done
+	done
+}
+
+mkdir -p "$REPO/out"
+: >"$MANIFEST"
+echo "/sbin/launchd <- userland/m8-init" >>"$MANIFEST"
+echo "/bin/hello <- userland/hello" >>"$MANIFEST"
+resolve /usr/lib/dyld
+closure "$REPO/userland/hello/hello"
+
+rm -f "$IMG"
+truncate -s "$SIZE" "$IMG"
+mkfs.hfsplus -v M8Root "$IMG" >/dev/null
+for d in /bin /sbin /dev /tmp /etc /usr /usr/lib /usr/lib/system; do
+	"$HFSPLUS" "$IMG" mkdir "$d"
+done
+add() { "$HFSPLUS" "$IMG" add "$1" "$2"; "$HFSPLUS" "$IMG" chmod "$3" "$2"; }
+add "$REPO/userland/m8-init/launchd" /sbin/launchd 755
+add "$REPO/userland/hello/hello" /bin/hello 755
+for name in "${!FILE_OF[@]}"; do
+	add "${FILE_OF[$name]}" "$name" 755
+done
+"$HFSPLUS" "$IMG" ls /usr/lib/system | tail -n +2 | wc -l | sed 's/^/files in \/usr\/lib\/system: /'
+
+python3 "$REPO/bootloader/american-pie/mkbundle.py" -o "$BUNDLE" -k "$KERNEL" -r "$IMG" -a "$BOOTARGS"
+sort -o "$MANIFEST" "$MANIFEST"
+wc -l <"$MANIFEST" | sed 's/^/manifest entries: /'
+sha256sum "$IMG" "$BUNDLE"

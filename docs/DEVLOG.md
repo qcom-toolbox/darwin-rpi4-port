@@ -113,3 +113,21 @@
   - M8b: FreeBSD sh without libedit as an interactive console shell. Risk: serial input with no kexts loaded.
   - M8c: a few base tools.
   - M8d: rebuild the 22 ports from source.
+
+## 2026-12-16: M8a in QEMU, dyld plus libSystem run a dynamic program
+
+- userland/m8-init: static PID 1 v2. It runs /bin/hello with fork/execve/wait4 on /dev/console (dup2 to fds 0-2) and reports the exit status.
+- userland/hello: dynamic program linked against the SDK's libSystem (ad-hoc signed). It exercises stdio, uname, _NSGetExecutablePath, _dyld_image_count, sysctl hw.ncpu, malloc and a pthread.
+- build/rootfs-m8.sh: 48 MB HFS+ root.
+  - It computes the dylib closure of /bin/hello with otool -L and copies dyld plus the 30 dylibs from pietoolchain's pkgroot.
+  - Provenance check: any file from a prebuilt-port project (userland/*/debs) is refused. Result: 33 files, all from source-built projects or our own code; list in out/m8-root.manifest.
+- First boot: `execve failed, errno 14` (EFAULT). Cause: clang put init's argv/envp string-pointer tables in __DATA,__const, and a static PIE gets slid by the kernel but has no dyld to apply rebases. otool showed unslid 0x100003f3a/0x100003f53 there.
+  - Fix: build the tables at run time from PC-relative addresses.
+  - The m8-init Makefile now refuses a binary with a __const section.
+- Result: **10/10 PASS** on two cold boots (tests/qemu/M8a-expected.txt).
+  - hello runs as pid 2 with uname `Darwin 25.5.0 arm64` and path /bin/hello.
+  - 31 dyld images, no dyld shared cache needed.
+  - `hw.ncpu = 4`: the kernel knows 4 CPUs; whether all run is still M6.
+  - malloc 1 MB ok, pthread ok, exit 0.
+- No AMFI/code-signing complaints with ld64's ad-hoc signatures.
+- Next: M8b, FreeBSD sh from shell_cmds (no libedit) on the console. Open risk: serial input.

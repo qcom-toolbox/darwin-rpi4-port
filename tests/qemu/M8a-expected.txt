@@ -1,0 +1,12 @@
+# M8a on QEMU raspi4b: out/m8.bundle (build/rootfs-m8.sh). Static PID 1 runs /bin/hello,
+# a dynamic program that dyld loads with libSystem from the HFS+ RAM disk.
+Darwin Kernel Version 25.5.0
+hfs: mounted M8Root on device
+M8: init (static PID 1) started
+M8: init: running /bin/hello
+M8: hello from a dynamic Darwin program
+M8: uname: Darwin 25.5.0 arm64
+M8: malloc(1 MB) ok
+M8: pthread ok (42)
+M8: PASS: dyld + libSystem work
+M8: init: /bin/hello exited 0

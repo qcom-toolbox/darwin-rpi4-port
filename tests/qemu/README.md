@@ -51,3 +51,10 @@ wsl -d Ubuntu-26.04 -u root -- bash build/rootfs-m7.sh     # -> out/m7-root.hfs,
 # in Ubuntu (QEMU):
 tests/qemu/run-raspi4b.sh tests/qemu/M7-expected.txt 40 -- -initrd out/m7.bundle
 ```
+
+## M8a: dyld + libSystem + a dynamic program
+
+```sh
+wsl -d Ubuntu-26.04 -u root -- bash build/rootfs-m8.sh     # -> out/m8.bundle (+ out/m8-root.manifest)
+tests/qemu/run-raspi4b.sh tests/qemu/M8a-expected.txt 45 -- -initrd out/m8.bundle
+```

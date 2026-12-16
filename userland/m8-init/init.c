@@ -1,0 +1,165 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/*
+ * M8 PID 1 (/sbin/launchd): static, raw syscalls, like M7's. It runs each
+ * program in PROGRAMS with fork + execve + wait4 on /dev/console and reports
+ * how it ended, then idles (PID 1 must not exit).
+ *
+ * Darwin's fork returns in x1 whether this is the child (1) or the parent (0).
+ */
+#include <stdint.h>
+
+#define SYS_exit         1
+#define SYS_fork         2
+#define SYS_write        4
+#define SYS_open         5
+#define SYS_wait4        7
+#define SYS_dup2         90
+#define SYS_select       93
+#define SYS_execve       59
+#define O_RDWR           0x0002
+#define O_NOCTTY         0x20000
+
+struct timeval32 { int64_t tv_sec; int32_t tv_usec; };
+struct ret { long x0, x1, err; };
+
+static struct ret sys(long n, long a, long b, long c, long d)
+{
+	register long x16 __asm__("x16") = n;
+	register long x0 __asm__("x0") = a;
+	register long x1 __asm__("x1") = b;
+	register long x2 __asm__("x2") = c;
+	register long x3 __asm__("x3") = d;
+	register long x4 __asm__("x4") = 0;
+	long carry;
+	__asm__ volatile("svc #0x80\n\tcset %5, cs"
+	    : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3), "+r"(x4), "=r"(carry)
+	    : "r"(x16)
+	    : "memory", "cc", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12",
+	      "x13", "x14", "x15", "x17");
+	return (struct ret){ x0, x1, carry };
+}
+
+static unsigned long slen(const char *s)
+{
+	unsigned long n = 0;
+	while (s[n]) {
+		n++;
+	}
+	return n;
+}
+
+static void puts_(const char *s)
+{
+	sys(SYS_write, 1, (long)s, (long)slen(s), 0);
+}
+
+static void putdec(long v)
+{
+	char b[24];
+	int i = 23;
+	int neg = v < 0;
+	unsigned long u = neg ? (unsigned long)-v : (unsigned long)v;
+	b[i] = 0;
+	do {
+		b[--i] = (char)('0' + u % 10);
+		u /= 10;
+	} while (u);
+	if (neg) {
+		b[--i] = '-';
+	}
+	puts_(&b[i]);
+}
+
+static void sleep_s(int s)
+{
+	struct timeval32 tv = { s, 0 };
+	register long x16 __asm__("x16") = SYS_select;
+	register long x0 __asm__("x0") = 0;
+	register long x1 __asm__("x1") = 0;
+	register long x2 __asm__("x2") = 0;
+	register long x3 __asm__("x3") = 0;
+	register long x4 __asm__("x4") = (long)&tv;
+	__asm__ volatile("svc #0x80"
+	    : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3), "+r"(x4)
+	    : "r"(x16)
+	    : "memory", "cc", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12",
+	      "x13", "x14", "x15", "x17");
+}
+
+/*
+ * A static PIE has no dyld to apply rebases, so pointer data the compiler would
+ * put in __DATA,__const (an initialised table of string pointers) keeps its
+ * link-time, unslid values: execve then fails with EFAULT. Build such tables at
+ * run time from PC-relative addresses; the empty asm stops clang from folding
+ * them back into a constant initialiser.
+ */
+static const char *here(const char *s)
+{
+	__asm__("" : "+r"(s));
+	return s;
+}
+
+static void run(const char *path)
+{
+	const char *argv[2], *envp[3];
+	argv[0] = here(path);
+	argv[1] = 0;
+	envp[0] = here("PATH=/bin:/usr/bin:/sbin");
+	envp[1] = here("HOME=/");
+	envp[2] = 0;
+
+	puts_("M8: init: running ");
+	puts_(path);
+	puts_("\n");
+	struct ret f = sys(SYS_fork, 0, 0, 0, 0);
+	if (f.err) {
+		puts_("M8: init: fork failed, errno ");
+		putdec(f.x0);
+		puts_("\n");
+		return;
+	}
+	if (f.x1) {                              /* child */
+		struct ret e = sys(SYS_execve, (long)path, (long)argv, (long)envp, 0);
+		puts_("M8: init: execve failed, errno ");
+		putdec(e.x0);
+		puts_("\n");
+		sys(SYS_exit, 127, 0, 0, 0);
+	}
+	int status = 0;
+	struct ret w = sys(SYS_wait4, f.x0, (long)&status, 0, 0);
+	if (w.err) {
+		puts_("M8: init: wait4 failed, errno ");
+		putdec(w.x0);
+		puts_("\n");
+		return;
+	}
+	if ((status & 0x7f) == 0) {
+		puts_("M8: init: ");
+		puts_(path);
+		puts_(" exited ");
+		putdec((status >> 8) & 0xff);
+	} else {
+		puts_("M8: init: ");
+		puts_(path);
+		puts_(" killed by signal ");
+		putdec(status & 0x7f);
+	}
+	puts_("\n");
+}
+
+void start(void) __attribute__((noreturn, used));
+void start(void)
+{
+	struct ret c = sys(SYS_open, (long)"/dev/console", O_RDWR | O_NOCTTY, 0, 0);
+	if (!c.err) {
+		sys(SYS_dup2, c.x0, 0, 0, 0);
+		sys(SYS_dup2, c.x0, 1, 0, 0);
+		sys(SYS_dup2, c.x0, 2, 0, 0);
+	}
+	puts_("\nM8: init (static PID 1) started\n");
+	run("/bin/hello");
+	puts_("M8: init: done; idling\n");
+	for (;;) {
+		sleep_s(60);
+	}
+}

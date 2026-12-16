@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# M8 PID 1 (installed as /sbin/launchd): static, as M7's. Build in the Ubuntu-26.04 WSL distro.
+TC      ?= /usr/lib/pietoolchain/toolchain
+DCC     ?= clang-21
+LD      := $(TC)/prefix/bin/aarch64-apple-darwin-ld
+CFLAGS  := --target=arm64-apple-macos26 -mcpu=cortex-a72+nocrypto -ffreestanding -fno-builtin \
+           -fno-stack-protector -O2 -std=gnu11 -Wall -Wextra -Werror
+
+all: launchd
+
+init.o: init.c
+	$(DCC) $(CFLAGS) -c -o $@ $<
+
+launchd: init.o
+	$(LD) -arch arm64 -platform_version macos 26.0 26.0 -F. -syslibroot /var/empty \
+	    -static -pie -e _start -adhoc_codesign -o $@ init.o
+	@# A static PIE gets no rebases applied: refuse any initialised pointer data.
+	@if $(TC)/prefix/bin/aarch64-apple-darwin-otool -l $@ | grep -q 'sectname __const'; then \
+		echo "launchd: has a __const section (pointer data that would stay unslid)" >&2; rm -f $@; exit 1; fi
+
+clean:
+	rm -f init.o launchd
+
+.PHONY: all clean
