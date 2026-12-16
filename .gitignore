@@ -9,3 +9,5 @@
 /tests/qemu/dtb/*.dtb
 /tests/qemu/logs/
 *.macho
+# Build outputs (kernels etc.)
+/out/

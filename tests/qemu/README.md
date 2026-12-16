@@ -31,3 +31,13 @@ tests/qemu/run-raspi4b.sh tests/qemu/M3-expected.txt 6 -- -initrd tests/payloads
 
 The payload is linked at 0xfffffe0007004000 like an xnu kernel, entered at EL1 with the MMU off,
 and prints the CPU ID registers, boot_args and the ADT root properties.
+
+## M4: the Blueberry Pie BCM2711 kernel
+
+```sh
+# in Ubuntu-26.04 (after build/darwin-toolchain.sh):
+wsl -d Ubuntu-26.04 -u root -- bash build/xnu-bcm2711.sh          # -> out/xnu/kernel.development.bcm2711
+# in Ubuntu (QEMU):
+tests/qemu/run-raspi4b.sh tests/qemu/M4-expected.txt 25 -- \
+    -initrd out/xnu/kernel.development.bcm2711 -append "debug=0x8 serial=3 -v"
+```

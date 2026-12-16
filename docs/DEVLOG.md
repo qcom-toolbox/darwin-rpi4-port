@@ -62,3 +62,25 @@
 - ld64 check: the M3 payload linked by ld64 (`-static -pagezero_size 0x0 -image_base 0xfffffe0007004000`, the same flags XNU's makedefs use) has __TEXT/__DATA/__LINKEDIT plus LC_UNIXTHREAD. Without `-pagezero_size 0x0` ld64 adds a 4 GB __PAGEZERO at 0, which American Pi(e) would take as the kernel base. QEMU raspi4b: **8/8 PASS**, entered at 0x7007110. The elf2macho variant still passes 8/8 (M3-expected now matches only the kernel-range prefix).
 - tests/toolchain/smoke.sh: a C program built against the SDK is an arm64 MH_EXECUTE linked to /usr/lib/libSystem.B.dylib, with no LSE/RCPC instructions. **PASS**. Note: the cc wrapper needs PIE_SDKROOT, or it uses the Linux host headers.
 - Next: M4, build xnu-12377.121.6 for a BCM2711 machine config.
+
+## 2026-12-16: M4 in QEMU, XNU boots on raspi4b through American Pi(e)
+
+- Decision (project owner): M4 starts from Blueberry Pie OS's patches rather than our own minimal series.
+- build/xnu-bcm2711.sh plus build/xnu-bcm2711.mk: clone blueberrypieos/xnu tag 12377.121.6+pie17 (7adef19d) with shallow submodules (Apple xnu-12377.121.6 and others), then follow their debian/rules steps limited to BCM2711:
+  - patched tree;
+  - kernel SDK plus installhdrs;
+  - firehose, cckext, pthread, hfs, piecrypto, iostorage and ZFS libraries (all built into this kernel's config);
+  - `xnu-make KERNEL_CONFIGS=DEVELOPMENT MACHINE_CONFIGS=BCM2711`.
+
+  No kexts, no other SoCs. The build succeeded first try in WSL Ubuntu-26.04.
+- Output out/xnu/kernel.development.bcm2711: arm64 MH_EXECUTE (PIE), 25 load commands, __TEXT at 0xfffffff007004000, sha256 f7a98860e7480e4586bc40242cd03237abfe11377ace29054bc20a6c2be67aae.
+- QEMU raspi4b, bare kernel as initrd, `-append "debug=0x8 serial=3 -v"`: **8/8 PASS** (tests/qemu/M4-expected.txt).
+  - American Pi(e) placed physBase 0xb000000 / virtBase 0xfffffff007000000 and entered at 0xfffffff0075ee488 (va).
+  - The kernel printed `Darwin Kernel Version 25.5.0: Thu Dec 10 04:00:00 UTC 2026; root:/usr/src/pie/obj/DEVELOPMENT_ARM64_BCM2711`, "iBoot version: American Pi(e) 0.0.1 (pieboot 0.1.4)" (from our ADT firmware-version), RPiPlatformExpert PSCI 0.2, RPiGIC 224 interrupts, the MAC framework, BSD networking init, RPiSDHCI (no card), ZFS 2.4.1.
+  - It then waits for an Apple_HFS IOMedia root, as expected with no root filesystem.
+- Seen but not yet checked:
+  - SMP: the log does not show how many CPUs started (M6).
+  - `cpu_features0` reports AES/SHA in QEMU's A72 model; the real BCM2711 has no crypto, and the kernel is built +nocrypto.
+  - RAM: only the first bank (0x0-0x3bf80000) is described.
+  - The watchdog driver detects QEMU and leaves the watchdog unarmed.
+- M4 is reached in QEMU only. Next: M5/M7, an HFS+ RAM-disk root so it gets past the root wait, and the real-hardware run for M1/M2.
