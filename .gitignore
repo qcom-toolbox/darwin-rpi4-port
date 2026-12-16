@@ -1,0 +1,7 @@
+# Local read-only research clones (see docs/M0-research-report.md)
+/refs/
+# Build outputs
+*.o
+*.elf
+*.bin
+/bootloader/american-pie/*-test
