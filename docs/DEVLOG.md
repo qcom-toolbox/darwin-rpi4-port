@@ -143,3 +143,16 @@
   2. After `exit 3`, init printed nothing. Cause: when the session leader (sh) with a controlling terminal exits, the kernel revokes that terminal, including init's own /dev/console descriptors. init now reopens /dev/console after waiting for a tty child, as init(8)/launchd do. After that, init reports `/bin/sh exited 3`.
 - Result: **6/6 PASS** on two cold boots (tests/qemu/M8b-expected.txt): `M8_SHELL_42` (arithmetic), `M8_PWD=/usr/lib/system` (cd), `M8_GLOB=libsystem_kernel.dylib` (readdir and globbing), /bin/hello run from the shell (fork/exec from a dynamic program), `exit 3` reported by init. M8a re-run with init v3: PASS.
 - Next: M8c base tools (shell_cmds/file_cmds/text_cmds subsets that need only libSystem).
+
+## 2026-12-16: M8c in QEMU, base tools
+
+- userland/tools: tools.mk includes a Blueberry Pie tool repo's own debian/tools.mk (per-tool SRCS/DIR/FLAGS/LIBS) and builds only the named tools with pietoolchain's tool flags. It **errors out** for a tool with any _LIBS (anything beyond libSystem) or yacc/lex/C++ sources. Pinned: shell_cmds @1a96a6fa, file_cmds @6a87df50, text_cmds @a11b2099.
+- 29 tools, all checked by userland/tools/check.sh to link only /usr/lib/libSystem.B.dylib:
+  - shell_cmds: uname sleep env pwd echo date hostname printenv true false yes basename dirname which kill
+  - file_cmds: mkdir rm cp mv ln chmod touch stat
+  - text_cmds: cat head uniq tr cut sed
+- Deferred to M8d, because they need prebuilt ports: ls (libutil, curses), tail and du (libutil), wc and df (libxo), grep (bz2/lzma/z). id is left out because it uses OpenBSM headers.
+- Bug on the way: the first build made only 3 tools, because make's default goal was the first tool's rule. Fixed with .DEFAULT_GOAL := all.
+- Root: tools installed in their own /bin and /usr/bin, plus /etc/motd; 64 manifest entries, still no prebuilt-port files.
+- Result: **7/7 PASS** on two cold boots (tests/qemu/M8c-expected.txt). Output checked: `uname -sm | tr` → DARWIN ARM64; `head | cut` on /etc/motd; `cut | sed` → dEf; `stat -f` → /bin/sh 100755; `which sed` → /usr/bin/sed; `date -u -r 0` → Thu Jan 1 00:00:00 UTC 1970; exit 0 reported by init. M8b re-run: PASS.
+- Finding: **the md0 root is read-only** (`touch /tmp/m8c` fails, so M8_ROOT_1_RO). xnu mounts root read-only, and on XNU launchd remounts it. Next: init remounts / read-write (mount(2) with MNT_UPDATE), or a tmpfs-like /tmp. Needed before anything writes.

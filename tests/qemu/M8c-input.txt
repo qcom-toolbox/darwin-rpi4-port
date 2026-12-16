@@ -1,0 +1,9 @@
+# M8c: base tools driven from the shell (outputs differ from the typed lines)
+uname -sm | tr a-z A-Z
+head -1 /etc/motd | cut -c1-20
+echo abc,def,ghi | cut -d, -f2 | sed 's/e/E/'
+stat -f '%N %p' /bin/sh
+which sed
+date -u -r 0
+touch /tmp/m8c 2>/dev/null && echo M8_ROOT_$((1))_RW || echo M8_ROOT_$((1))_RO
+exit 0

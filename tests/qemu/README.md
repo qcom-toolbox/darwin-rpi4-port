@@ -69,3 +69,12 @@ INPUT=tests/qemu/M8b-input.txt INPUT_DELAY=35 INPUT_GAP=6 \
 
 `INPUT` lines are typed into the UART. Under QEMU's emulation a dynamic program takes a few
 seconds to start, so use gaps long enough for each command to finish (see DEVLOG M8b).
+
+## M8c: base tools
+
+```sh
+wsl -d Ubuntu-26.04 -u root -- bash userland/tools/check.sh    # build + check: libSystem-only
+wsl -d Ubuntu-26.04 -u root -- bash build/rootfs-m8.sh
+INPUT=tests/qemu/M8c-input.txt INPUT_DELAY=35 INPUT_GAP=8 \
+    tests/qemu/run-raspi4b.sh tests/qemu/M8c-expected.txt 140 -- -initrd out/m8.bundle
+```

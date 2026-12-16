@@ -32,6 +32,8 @@ PORTS=$(cd "$PT/userland" && ls -d */debs | sed 's|/debs||' | tr '\n' ' ')
 make -s -C "$REPO/userland/m8-init"
 make -s -C "$REPO/userland/hello"
 make -s -C "$REPO/userland/sh"
+make -s -C "$REPO/userland/tools"
+TOOLS_ROOT=$REPO/userland/tools/obj/root
 
 # install_name -> pkgroot file, refusing ports.
 declare -A FILE_OF
@@ -66,18 +68,23 @@ echo "/sbin/launchd <- userland/m8-init" >>"$MANIFEST"
 echo "/bin/hello <- userland/hello" >>"$MANIFEST"
 echo "/bin/sh <- userland/sh (shell_cmds @1a96a6fa, NO_HISTORY)" >>"$MANIFEST"
 resolve /usr/lib/dyld
-closure "$REPO/userland/hello/hello" "$REPO/userland/sh/sh"
+mapfile -t TOOL_FILES < <(cd "$TOOLS_ROOT" && find . -type f | sed 's|^\.||' | sort)
+for t in "${TOOL_FILES[@]}"; do echo "$t <- userland/tools" >>"$MANIFEST"; done
+echo "/etc/motd <- userland/root" >>"$MANIFEST"
+closure "$REPO/userland/hello/hello" "$REPO/userland/sh/sh" "${TOOL_FILES[@]/#/$TOOLS_ROOT}"
 
 rm -f "$IMG"
 truncate -s "$SIZE" "$IMG"
 mkfs.hfsplus -v M8Root "$IMG" >/dev/null
-for d in /bin /sbin /dev /tmp /etc /usr /usr/lib /usr/lib/system; do
+for d in /bin /sbin /dev /tmp /etc /usr /usr/bin /usr/lib /usr/lib/system; do
 	"$HFSPLUS" "$IMG" mkdir "$d"
 done
 add() { "$HFSPLUS" "$IMG" add "$1" "$2"; "$HFSPLUS" "$IMG" chmod "$3" "$2"; }
 add "$REPO/userland/m8-init/launchd" /sbin/launchd 755
 add "$REPO/userland/hello/hello" /bin/hello 755
 add "$REPO/userland/sh/sh" /bin/sh 755
+for t in "${TOOL_FILES[@]}"; do add "$TOOLS_ROOT$t" "$t" 755; done
+add "$REPO/userland/root/etc/motd" /etc/motd 644
 for name in "${!FILE_OF[@]}"; do
 	add "${FILE_OF[$name]}" "$name" 755
 done

@@ -1,0 +1,8 @@
+# M8c on QEMU raspi4b: base tools (userland/tools) run from /bin/sh, with pipes.
+DARWIN ARM64
+M8c motd: welcome to
+dEf
+/bin/sh 100755
+/usr/bin/sed
+Thu Jan  1 00:00:00 UTC 1970
+M8: init: /bin/sh exited 0
