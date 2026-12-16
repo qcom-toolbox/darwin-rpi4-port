@@ -11,3 +11,9 @@
 *.macho
 # Build outputs (kernels etc.)
 /out/
+# Userland build outputs
+/userland/*/obj/
+/userland/hello/hello
+/userland/m7-init/launchd
+/userland/m8-init/launchd
+/userland/sh/sh
