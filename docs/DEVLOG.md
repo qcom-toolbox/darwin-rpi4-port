@@ -84,3 +84,19 @@
   - RAM: only the first bank (0x0-0x3bf80000) is described.
   - The watchdog driver detects QEMU and leaves the watchdog unarmed.
 - M4 is reached in QEMU only. Next: M5/M7, an HFS+ RAM-disk root so it gets past the root wait, and the real-hardware run for M1/M2.
+
+## 2026-12-16: M7 in QEMU, HFS+ RAM-disk root and our PID 1
+
+- userland/m7-init: a static Darwin arm64 PID 1 installed as /sbin/launchd. Raw BSD syscalls (`svc #0x80`, x16 = number); no dyld, no libSystem. Linked by ld64 with `-static -pie -adhoc_codesign`, so it keeps the hard 4 GB __PAGEZERO that xnu's mach_loader requires of 64-bit programs. Output: MH_EXECUTE PIE plus LC_UNIXTHREAD plus LC_CODE_SIGNATURE.
+- build/hfs-tools.sh: hfsprogs (Ubuntu, mkfs.hfsplus) plus mozilla/libdmg-hfsplus @fa1f1561 built from source (`hfsplus` adds files without mounting; WSL has no hfsplus module).
+- build/rootfs-m7.sh: 8 MB HFS+ "M7Root" with /dev and /sbin/launchd (755, root). Bundled by American Pi(e)'s mkbundle.py with the BCM2711 kernel and `rd=md0 debug=0x8 serial=3 -v`. Output: out/m7.bundle, 31 MB.
+- QEMU raspi4b `-initrd out/m7.bundle`: **7/7 PASS** (tests/qemu/M7-expected.txt). Kernel log:
+  - `Added memory device md0/rmd0`;
+  - `BSD root: md0, major 3, minor 0`;
+  - `hfs: mounted M7Root on device b(3, 0)`;
+  - `load_init_program: attempting to load /usr/appleinternal/sbin/launchd.development` (absent), then `/sbin/launchd`.
+- PID 1 then printed: /dev/console opened as fd 0, pid 1, ppid 0, and three 1-second `select()` heartbeats.
+- Notes:
+  - libdmg-hfsplus writes file dates one month early (11/16). This is cosmetic.
+  - The DTB's Linux bootargs are still prepended to our boot-args; xnu ignores them.
+  - Still QEMU only, single-CPU status unknown (M6), and no dyld/libSystem userland yet (M8).

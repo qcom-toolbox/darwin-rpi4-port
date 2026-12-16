@@ -1,0 +1,10 @@
+# M7 on QEMU raspi4b: out/m7.bundle = kernel.development.bcm2711 + an HFS+ RAM disk
+# (build/rootfs-m7.sh) with rd=md0. The kernel mounts md0 as root and runs
+# /sbin/launchd (userland/m7-init) as PID 1.
+American Pi(e) 0.0.1 (pieboot 0.1.4): boot shim for xnu, EL2
+pieboot: RAM disk at
+Darwin Kernel Version 25.5.0
+M7: PID 1 running from the HFS+ RAM disk (/sbin/launchd)
+, pid 1, ppid 0
+M7: heartbeat 3
+M7: PASS: root mounted, init exec'd, syscalls and timer work

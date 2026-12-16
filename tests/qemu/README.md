@@ -41,3 +41,13 @@ wsl -d Ubuntu-26.04 -u root -- bash build/xnu-bcm2711.sh          # -> out/xnu/k
 tests/qemu/run-raspi4b.sh tests/qemu/M4-expected.txt 25 -- \
     -initrd out/xnu/kernel.development.bcm2711 -append "debug=0x8 serial=3 -v"
 ```
+
+## M7: HFS+ RAM-disk root and a PID 1
+
+```sh
+# in Ubuntu-26.04:
+wsl -d Ubuntu-26.04 -u root -- bash build/hfs-tools.sh     # once: mkfs.hfsplus + libdmg-hfsplus
+wsl -d Ubuntu-26.04 -u root -- bash build/rootfs-m7.sh     # -> out/m7-root.hfs, out/m7.bundle
+# in Ubuntu (QEMU):
+tests/qemu/run-raspi4b.sh tests/qemu/M7-expected.txt 40 -- -initrd out/m7.bundle
+```
