@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-2-Clause
-# pieboot: boot shim that starts xnu from Linux-style arm64 boot firmware
+# American Pi(e) (fork of pieboot 0.1.4): boot shim that starts xnu from Linux-style arm64 boot firmware
 # (QEMU -kernel, U-Boot booti, Raspberry Pi firmware kernel8.img).
 
 CC      := clang-20
@@ -16,12 +16,12 @@ LDFLAGS := -static -pie --no-dynamic-linker -z norelro -z noexecstack -T link.ld
 OBJS := start.o main.o fdt.o adt.o macho.o lib.o uart.o psci.o mbox.o fallback.o fbcon.o font.o pie.o led.o place.o \
         rkdisplay.o dwhdmi.o vop2ovl.o rkdsi.o dsipanel.o rgbpanel.o sundisplay.o
 
-all: pieboot.bin
+all: american-pie.bin
 
-pieboot.elf: $(OBJS) link.ld
+american-pie.elf: $(OBJS) link.ld
 	$(LD) $(LDFLAGS) -o $@ $(OBJS)
 
-pieboot.bin: pieboot.elf
+american-pie.bin: american-pie.elf
 	$(OBJCOPY) -O binary $< $@
 
 %.o: %.c *.h
@@ -52,6 +52,6 @@ rkdsi-test: rkdsi-test.c rkdsi.c rkdsi.h fdt.c fdt.h lib.h place.h dsipanel.c ds
 	$(HOSTCC) -O2 -std=c11 -Wall -Wextra -Werror -o $@ rkdsi-test.c dsipanel.c vop2ovl.c
 
 clean:
-	rm -f *.o pieboot.elf pieboot.bin place-test vop2ovl-test dsipanel-test rkdsi-test
+	rm -f *.o american-pie.elf american-pie.bin place-test vop2ovl-test dsipanel-test rkdsi-test
 
 .PHONY: all clean test

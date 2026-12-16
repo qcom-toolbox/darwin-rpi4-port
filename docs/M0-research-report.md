@@ -181,7 +181,7 @@ Recovery rule: American Pi(e) is only ever a file on the SD card's boot partitio
 
 ### 4.4 Design decisions to make before M1 (your call)
 
-- **D1. Write it from scratch, or start as a fork of pieboot?** pieboot is BSD-2-Clause, small (≈13.5 k lines including RK/H700 display code) and already boots XNU on the Pi 4. Forking it would be allowed with attribution. Writing from scratch is better for learning but repeats solved problems. Recommendation: **write American Pi(e) as your own codebase, Pi 4 only, and use pieboot as the reference and test oracle.** Then compare ADT dumps between the two on the same kernel.
+- **D1. [DECIDED 2026-12-16: fork pieboot, see docs/adr/0001] Write it from scratch, or start as a fork of pieboot?** pieboot is BSD-2-Clause, small (≈13.5 k lines including RK/H700 display code) and already boots XNU on the Pi 4. Forking it would be allowed with attribution. Writing from scratch is better for learning but repeats solved problems. Recommendation: **write American Pi(e) as your own codebase, Pi 4 only, and use pieboot as the reference and test oracle.** Then compare ADT dumps between the two on the same kernel.
 - **D2. Language:** C plus assembly (like pieboot and m1n1), or Rust / Swift (tansanrao used Embedded Swift).
 - **D3. Chainload stage:** be the `kernel8.img` directly (simplest), or sit behind U-Boot for development network boot (TFTP). Both keep firmware untouched.
 

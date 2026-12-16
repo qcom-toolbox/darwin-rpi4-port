@@ -11,3 +11,12 @@
 - Wrote docs/M0-research-report.md (draft 1).
 - Open decisions: D1 (American Pi(e) from scratch vs pieboot fork), D2 (language), D3 (direct kernel8.img vs U-Boot chainload), U4 (XNU build host).
 - Nothing has been built or run on hardware yet.
+
+## 2026-12-16: D1 decided, American Pi(e) forked from pieboot
+
+- Decision (project owner): start American Pi(e) from pieboot. Recorded in docs/adr/0001-american-pie-from-pieboot.md.
+- Made the project a git repo (LF line endings enforced via .gitattributes, refs/ ignored).
+- Imported pieboot tag 0.1.4 (2fde8cd) unchanged with `git subtree add --squash` into bootloader/american-pie/.
+- Rebrand: version.h, banner and ADT firmware-version now say `American Pi(e) 0.0.1 (pieboot 0.1.4)`; output file american-pie.bin; debian/ removed; upstream README kept as README.pieboot.md. Protocol names (pieboot,* / pieboot.* / PIEBUNDL) are deliberately unchanged.
+- Host tests (WSL Ubuntu 24.04, cc): place-test PASS, vop2ovl-test PASS, **dsipanel-test FAIL** ("no pie,id: parsed"). Unmodified upstream 0.1.4 fails the same case, so it is pre-existing upstream and only affects RK3566 DSI panels, not the Pi 4. rkdsi-test did not run because make stopped at the first failure.
+- Not yet done: the firmware build itself. WSL has no clang-20/lld-20/llvm-20, and installing them needs sudo in WSL.

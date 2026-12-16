@@ -22,6 +22,7 @@
  */
 
 #include "adt.h"
+#include "version.h"
 #include "boot_args.h"
 #include "fdt.h"
 #include "macho.h"
@@ -980,7 +981,7 @@ build_adt(struct machine *m, uint64_t ramdisk_pa, uint64_t ramdisk_size)
 		adt_set(chosen, "dram-holes", holes, 16 * (m->nram - 1));
 	}
 	adt_set_u32(chosen, "debug-enabled", 1);
-	adt_set_str(chosen, "firmware-version", "pieboot");
+	adt_set_str(chosen, "firmware-version", AMPIE_FIRMWARE_ID);
 	uint8_t seed[256];     /* xnu requests 4 x 64 bytes (prng_random.c) */
 	uint64_t mix = read_cntpct() ^ 0x9e3779b97f4a7c15ULL;
 	struct fdt_prop *fseed = fdt_prop(fchosen, "rng-seed");
@@ -1877,7 +1878,7 @@ pieboot_main(void *fdt_blob)
 		}
 	}
 	const char *model = fdt_prop_str(m.fdt.root, "model");
-	printf("\npieboot: boot shim for xnu, EL%u, FDT at %p%s%s\n", current_el(), fdt_blob,
+	printf("\n" AMPIE_FIRMWARE_ID ": boot shim for xnu, EL%u, FDT at %p%s%s\n", current_el(), fdt_blob,
 	    model ? ", " : "", model ? model : "");
 	if (have_video) {
 		printf("pieboot: framebuffer 0x%lx, %lux%lu, %lu bytes/row, %lu bpp\n", video.v_baseAddr,
