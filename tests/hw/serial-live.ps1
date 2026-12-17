@@ -34,6 +34,10 @@ try {
 			if ($k.KeyChar -eq [char]0x1d) { return }            # Ctrl+]: close the console
 			if ($k.Key -eq 'Enter') { $sp.Write("`r") }
 			elseif ($k.KeyChar -ne [char]0) { $sp.Write([string]$k.KeyChar) }
+			# Pace pasted text: xnu's built-in console polls the PL011, whose RX FIFO is small;
+			# a pasted burst lost its tail on the real Pi 4 (DEVLOG 2026-12-17). ~10 ms per
+			# character is like fast typing.
+			Start-Sleep -Milliseconds 10
 		}
 		if (-not $data) { Start-Sleep -Milliseconds 20 }
 	}
