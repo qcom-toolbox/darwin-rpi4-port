@@ -45,7 +45,12 @@ arm_64bit=1
 kernel=american-pie.bin
 initramfs xnu.bundle followkernel
 enable_uart=1
+dtoverlay=disable-bt
 ```
+
+`dtoverlay=disable-bt` is required: without it the Pi 4's PL011 (which American Pi(e) and
+the kernel use) is wired to Bluetooth, not to header pins 8/10. Wiring and terminal settings
+are in [docs/hw/serial-console.md](../../docs/hw/serial-console.md).
 
 Use a spare SD card, or `tryboot`, so the normal boot can always be restored.
 

@@ -165,3 +165,18 @@
 - QEMU raspi4b, tests/qemu/M8rw-*.txt: **6/6 PASS** (one boot so far). The shell creates, copies (cp), renames (mv), symlinks (ln -s), reads and recursively removes (rm -r) files under /tmp.
 - Not yet run: a second cold boot of this test, and an M8a/b/c regression run with the new init.
 - Pushed to a private GitHub repo (qcom-toolbox/darwin-rpi4-port) at the project owner's request.
+
+## 2026-12-17: M8 suite, serial console checked for hardware, USB-drive boot notes
+
+- tests/qemu/run-m8-suite.sh runs every M8 check in one go. With init v4 (read-write remount): M8rw 6/6 (its second cold boot), M8a 10/10, M8b 6/6, M8c 7/7. **All PASS.**
+- **Serial console on real hardware** (the project owner asked where the UART adapter goes and whether serial is right):
+  - Found a real gap. On a stock Pi 4, `serial0` (header pins 8/10) is the mini UART (`brcm,bcm2835-aux-uart`), and the PL011 is wired to Bluetooth.
+  - American Pi(e)'s find_console() accepts stdout-path only for PL011/8250 and otherwise falls back to the first PL011. Without `dtoverlay=disable-bt`, all output would have gone to the Bluetooth chip. bootloader/american-pie/README.md's config.txt now has it.
+  - fetch-dtb.sh also fetches overlays/disable-bt.dtbo (same pinned firmware commit) and builds bcm2711-rpi-4-b-disable-bt.dtb with fdtoverlay. tests/qemu/check-serial-dtb.sh results:
+    - overlaid tree: serial0 = PL011, enabled, stdout-path serial0:115200n8, Bluetooth disabled, **PASS**;
+    - stock tree: fails as expected.
+  - Pin mux: the overlay empties uart0_pins on purpose, so the firmware (`enable_uart=1`) muxes GPIO14/15.
+  - Baud: the firmware's 115200 is kept by American Pi(e) (uart_setup() skips an enabled PL011) and by xnu (pl011_uart_init() never writes the divisors).
+  - QEMU with the overlaid tree (`DTB=` option added to run-raspi4b.sh): M8a 10/10.
+  - Wiring: pin 6 GND, pin 8 TXD to the adapter's RX, pin 10 RXD to the adapter's TX; 3.3 V adapter; 115200 8N1 (docs/hw/serial-console.md).
+- The project owner will boot from an external USB drive. docs/hw/usb-boot.md: the firmware loads everything into RAM, so nothing changes for M1-M8. It covers BOOT_ORDER (check only, never written by this project), power for a spinning HDD, the FAT32 partition contents, config.txt and cmdline.txt. A staging script for that partition is not written yet.

@@ -12,7 +12,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 QEMU=${QEMU:-$HOME/opt/qemu-v11.1.4/bin/qemu-system-aarch64}
 BIN=$ROOT/bootloader/american-pie/american-pie.bin
-DTB=$ROOT/tests/qemu/dtb/bcm2711-rpi-4-b.dtb
+DTB=${DTB:-$ROOT/tests/qemu/dtb/bcm2711-rpi-4-b.dtb}   # DTB=...-disable-bt.dtb: the tree real hardware gets
 EXPECTED=${1:-$ROOT/tests/qemu/M1-expected.txt}
 SECONDS_TO_RUN=${2:-5}
 shift $(( $# > 2 ? 2 : $# ))
@@ -28,6 +28,7 @@ LOG=$LOGDIR/raspi4b-$(date -u +%Y%m%dT%H%M%SZ).log
 
 echo "# $("$QEMU" --version | head -1)" >"$LOG"
 echo "# american-pie.bin sha256 $(sha256sum "$BIN" | cut -d' ' -f1)" >>"$LOG"
+echo "# dtb $(basename "$DTB")"  >>"$LOG"
 echo "# dtb sha256 $(sha256sum "$DTB" | cut -d' ' -f1)" >>"$LOG"
 
 # Console input (optional): INPUT=file sends its lines to the UART, each followed by
