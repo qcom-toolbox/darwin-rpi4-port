@@ -3,6 +3,7 @@
 # card or USB drive) into out/pi-boot/, ready to copy. Writes nothing to any disk.
 #
 #   wsl -d Ubuntu -- bash build/stage-pi-boot.sh [bundle]      (default bundle: out/m8.bundle)
+#   EXTRA_CONFIG='total_mem=1024' ...                          (extra config.txt lines)
 #
 # Firmware files come from raspberrypi/firmware at the commit tests/qemu/fetch-dtb.sh pins,
 # each checked against a SHA-256 recorded on first fetch in build/pi-firmware.sha256.
@@ -48,6 +49,10 @@ initramfs xnu.bundle followkernel
 enable_uart=1
 dtoverlay=disable-bt
 EOF
+# EXTRA_CONFIG: more config.txt lines for one hardware experiment (recorded in the file).
+if [ -n "${EXTRA_CONFIG:-}" ]; then
+	printf '# Experiment (EXTRA_CONFIG):\n%s\n' "$EXTRA_CONFIG" >>"$OUT/config.txt"
+fi
 printf -- '-v\n' >"$OUT/cmdline.txt"
 
 (cd "$OUT" && find . -type f | sort | xargs sha256sum) >"$REPO/out/pi-boot.manifest"

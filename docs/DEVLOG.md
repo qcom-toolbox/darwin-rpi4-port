@@ -215,3 +215,6 @@
   2. The 8 GB layout: QEMU only had about 1 GB; try `total_mem=1024`.
   3. Firmware version differences.
   4. Real-cache effects that QEMU does not model.
+- No HDMI output either (not even pieboot's `-v` text), so the screen gives no information.
+- Firmware differs from Blueberry Pie's: they ship raspberrypi/firmware @12eeaa12 (1.20260521, June 2026); start4.elf, fixup4.dat and the DTB all have other hashes than our @65b6a5a7 (2026-12-14).
+- Experiment 1 staged: `total_mem=1024` (stage-pi-boot.sh got EXTRA_CONFIG). If the kernel then prints, the 8 GB layout is the cause. If not, experiment 2 is Blueberry Pie's firmware @12eeaa12.
