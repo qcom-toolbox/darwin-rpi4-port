@@ -373,3 +373,4 @@
   - HFS+ without a journal: a power cut within 30 s of a write can still lose it, and there is no fsck_hfs on the root yet.
   - The 2 GiB partition uses about 2% of the free space.
   - The root image is rebuilt and rewritten from the PC; there is no in-place update yet.
+- M8 regression with the update-daemon init: M8c 7/7 too, so **all M8 checks passed**.
