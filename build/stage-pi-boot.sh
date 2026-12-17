@@ -4,6 +4,7 @@
 #
 #   wsl -d Ubuntu -- bash build/stage-pi-boot.sh [bundle]      (default bundle: out/m8.bundle)
 #   EXTRA_CONFIG='total_mem=1024' ...                          (extra config.txt lines)
+#   FALLBACK_BUNDLE=out/m8.bundle ... out/m9-hw.bundle         (M9: disk root + RAM-disk fallback)
 #
 # Firmware files come from raspberrypi/firmware at the commit tests/qemu/fetch-dtb.sh pins,
 # each checked against a SHA-256 recorded on first fetch in build/pi-firmware.sha256.
@@ -45,6 +46,11 @@ for s in "$REPO"/bootloader/overlays/*.dts; do
 done
 cp "$REPO/bootloader/american-pie/american-pie.bin" "$OUT/"
 cp "$BUNDLE" "$OUT/xnu.bundle"
+# FALLBACK_BUNDLE: a second bundle kept beside it as xnu-fallback.bundle; to boot it, change
+# config.txt's initramfs line to "initramfs xnu-fallback.bundle followkernel".
+if [ -n "${FALLBACK_BUNDLE:-}" ]; then
+	cp "$FALLBACK_BUNDLE" "$OUT/xnu-fallback.bundle"
+fi
 cat >"$OUT/config.txt" <<'EOF'
 # darwin-rpi4-port: American Pi(e) boots xnu (docs/hw/usb-boot.md)
 arm_64bit=1
