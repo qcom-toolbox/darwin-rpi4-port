@@ -57,3 +57,12 @@ Everything else on the drive is left alone, so a drive that already holds other 
 - Nothing here has been booted on hardware.
 - build/stage-pi-boot.sh assembles this partition's files into out/pi-boot/ (pinned firmware, hashes in
   build/pi-firmware.sha256). Copying them to a drive is a separate, manual step.
+
+## Done on 2026-12-17
+
+- The project owner's 120 GB SSD in an ASMedia ASM1153E USB enclosure was erased, at their
+  request, with `build/prepare-pi-usb-drive.ps1` (elevated; it refuses any disk that is not the
+  expected USB disk). It now has an MBR with one active 1 GiB FAT32 partition (type 0x0C, label
+  PIBOOT); the remaining ~110 GB is unallocated.
+- `out/pi-boot/*` was copied there, and all 8 files were checked against `out/pi-boot.manifest`
+  (SHA-256). The lines to expect on the serial console are in `tests/hw/first-boot-expected.txt`.

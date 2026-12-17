@@ -180,3 +180,17 @@
   - QEMU with the overlaid tree (`DTB=` option added to run-raspi4b.sh): M8a 10/10.
   - Wiring: pin 6 GND, pin 8 TXD to the adapter's RX, pin 10 RXD to the adapter's TX; 3.3 V adapter; 115200 8N1 (docs/hw/serial-console.md).
 - The project owner will boot from an external USB drive. docs/hw/usb-boot.md: the firmware loads everything into RAM, so nothing changes for M1-M8. It covers BOOT_ORDER (check only, never written by this project), power for a spinning HDD, the FAT32 partition contents, config.txt and cmdline.txt. A staging script for that partition is not written yet.
+
+## 2026-12-17: USB boot drive prepared for the first hardware boot
+
+- build/stage-pi-boot.sh assembles the Pi 4 boot partition into out/pi-boot/ (73 MB):
+  - firmware from raspberrypi/firmware @65b6a5a7 (start4.elf, fixup4.dat, bcm2711-rpi-4-b.dtb, overlays/disable-bt.dtbo), SHA-256s recorded in build/pi-firmware.sha256; the DTB matches the one already pinned;
+  - american-pie.bin (same reproducible hash dd40fc00…);
+  - xnu.bundle = out/m8.bundle;
+  - config.txt (enable_uart=1, dtoverlay=disable-bt) and cmdline.txt (-v).
+- The drive (disk 4, ASMedia ASM1153E, 111.8 GB) held a BananaOS x86 UEFI install plus a 110.8 GB Linux partition. The project owner chose to erase it.
+  - build/prepare-pi-usb-drive.ps1 runs elevated (UAC accepted by the owner) and refuses any disk that is not USB, is boot/system, or does not match the expected name and size.
+  - Result: an MBR with one active 1 GiB FAT32 partition (type 0x0C, PIBOOT); the rest unallocated.
+- Copied out/pi-boot to it; **8/8 files verified by SHA-256** on the drive.
+- tests/hw/first-boot-expected.txt lists the serial lines to expect, from M1 through the shell prompt.
+- Not yet booted on hardware.

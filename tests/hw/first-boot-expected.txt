@@ -1,0 +1,18 @@
+# First real Pi 4 boot from the USB drive (out/pi-boot, bundle = out/m8.bundle), serial console
+# at 115200 8N1. Each line below should appear, in this order (fixed-string match).
+# M1: the bootloader runs
+American Pi(e) 0.0.1 (pieboot 0.1.4): boot shim for xnu, EL2
+Raspberry Pi 4 Model B
+pieboot: PSCI over HVC for 4 spin-table CPU(s)
+pieboot: RAM disk at
+pieboot: entering kernel at
+# M4/M5: the kernel runs
+Darwin Kernel Version 25.5.0
+RPiPlatformExpert: PSCI 0.2
+RPiGIC: 224 interrupts
+# M7/M8: root, PID 1, dyld, shell
+hfs: mounted M8Root on device
+M8: init: remounted / read-write
+M8: PASS: dyld + libSystem work
+M8: init: running /bin/sh -i
+darwin-rpi4#
