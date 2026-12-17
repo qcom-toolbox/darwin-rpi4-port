@@ -329,3 +329,4 @@
   2. sync() after the shell ends, then every 30 s.
 - Two boots from the same SD image: boot 1 writes `/m9.txt` (**7/7 PASS**), boot 2 reads `M9_PERSIST_42` back (**3/3 PASS**). Persistence works in QEMU.
 - The M8 RAM-disk regression with the new init is running.
+- M8 RAM-disk regression with the M9 init (NULL fspec remount, sync): M8rw 6/6, M8a 10/10, M8b 6/6, M8c 7/7, **all PASS**.
