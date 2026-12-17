@@ -1,5 +1,5 @@
 # Real Pi 4 (8 GB) boot from the USB drive (out/pi-boot, bundle = out/m8.bundle with the
-# xnu/patches kernel, config.txt with dtoverlay=disable-pcie: see DEVLOG 2026-12-17), serial console
+# xnu/patches kernel, plain config.txt: no total_mem, PCIe enabled; DEVLOG 2026-12-17), serial console
 # at 115200 8N1. Each line below should appear, in this order (fixed-string match).
 # M1: the bootloader runs
 American Pi(e) 0.0.1 (pieboot 0.1.4): boot shim for xnu, EL2
@@ -12,6 +12,10 @@ pieboot: entering kernel at
 Darwin Kernel Version 25.5.0
 RPiPlatformExpert: PSCI 0.2
 RPiGIC: 256 interrupts
+# PCIe and USB 3 (VL805), patch 0002
+RPiPCIe: revision 0x304, link up
+XHCI: xHCI 1.00
+USB storage: asmedia ASM1153E
 # M7/M8: root, PID 1, dyld, shell
 hfs: mounted M8Root on device
 M8: init: remounted / read-write

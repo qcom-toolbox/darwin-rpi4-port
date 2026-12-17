@@ -310,3 +310,10 @@
 - Kernel 639ac4e9…, bundle 7887a4a3…. QEMU M8b 6/6; the full M8 suite is running (QEMU has no PCIe, so this only checks that nothing else changed).
 - Hardware test staged **without dtoverlay=disable-pcie** (config.txt has only enable_uart=1 and disable-bt).
 - Expected on hardware: the RGR1 line, then `revision … link up` (or `link down`), then the VL805 xHCI on bus 1.
+- **Hardware result (real Pi 4, 8 GB, plain config.txt, no workarounds): FIXED.**
+  - `RPiPCIe: at handover RGR1_SW_INIT_1 = 0x00000003 (bridge reset asserted, PERST asserted)`: the hypothesis is confirmed. After a USB boot the firmware hands over with the bridge in reset, and MISC registers fault in that state.
+  - After bringUp(): `revision 0x304, link up; window PCI 0xc0000000 = CPU 0x600000000, 1024 MB`; VL805 firmware 000138c0; `01:00.0 1106:3483 class 0c0330`.
+  - `XHCI: xHCI 1.00, 32 slots, 5 ports`; the VL805 hub 2109:3431 (high speed); `port 3: 174c:55aa … super speed`; `USB storage: asmedia ASM1153E … 114472 MB` (the boot drive itself).
+  - Then init, dyld/libSystem PASS and the `darwin-rpi4#` prompt; no panic.
+- Both hardware workarounds are now gone: no total_mem, no disable-pcie. tests/hw/first-boot-expected.txt requires the PCIe/xHCI/USB-storage lines.
+- QEMU regression with patch 0002: M8rw/M8a/M8b PASS so far (M8c still running).
