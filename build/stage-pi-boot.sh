@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Assemble the files of a Raspberry Pi 4 boot partition (FAT32, first partition of an SD
+# card or USB drive) into out/pi-boot/, ready to copy. Writes nothing to any disk.
+#
+#   wsl -d Ubuntu -- bash build/stage-pi-boot.sh [bundle]      (default bundle: out/m8.bundle)
+#
+# Firmware files come from raspberrypi/firmware at the commit tests/qemu/fetch-dtb.sh pins,
+# each checked against a SHA-256 recorded on first fetch in build/pi-firmware.sha256.
+# Layout and settings: docs/hw/usb-boot.md, docs/hw/serial-console.md.
+set -euo pipefail
+
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+FW_COMMIT=65b6a5a78b5b8e9e9f1832ade0bb8749bca72c98   # same as tests/qemu/fetch-dtb.sh
+BASE=https://raw.githubusercontent.com/raspberrypi/firmware/$FW_COMMIT/boot
+BUNDLE=${1:-$REPO/out/m8.bundle}
+OUT=$REPO/out/pi-boot
+SUMS=$REPO/build/pi-firmware.sha256
+CACHE=$REPO/out/pi-firmware-cache
+
+[ -f "$BUNDLE" ] || { echo "no bundle $BUNDLE" >&2; exit 1; }
+make -s -C "$REPO/bootloader/american-pie"
+
+mkdir -p "$CACHE/overlays"
+touch "$SUMS"
+for f in start4.elf fixup4.dat bcm2711-rpi-4-b.dtb overlays/disable-bt.dtbo; do
+	[ -f "$CACHE/$f" ] || curl -fsSL -o "$CACHE/$f" "$BASE/$f"
+	sum=$(sha256sum "$CACHE/$f" | cut -d' ' -f1)
+	want=$(awk -v f="$f" '$2 == f { print $1 }' "$SUMS")
+	if [ -z "$want" ]; then
+		echo "$sum $f" >>"$SUMS"; echo "recorded $f $sum"
+	elif [ "$want" != "$sum" ]; then
+		echo "checksum mismatch for $f" >&2; exit 1
+	fi
+done
+
+rm -rf "$OUT"
+mkdir -p "$OUT/overlays"
+cp "$CACHE/start4.elf" "$CACHE/fixup4.dat" "$CACHE/bcm2711-rpi-4-b.dtb" "$OUT/"
+cp "$CACHE/overlays/disable-bt.dtbo" "$OUT/overlays/"
+cp "$REPO/bootloader/american-pie/american-pie.bin" "$OUT/"
+cp "$BUNDLE" "$OUT/xnu.bundle"
+cat >"$OUT/config.txt" <<'EOF'
+# darwin-rpi4-port: American Pi(e) boots xnu (docs/hw/usb-boot.md)
+arm_64bit=1
+kernel=american-pie.bin
+initramfs xnu.bundle followkernel
+# Serial console on header pins 8/10 at 115200 8N1 (docs/hw/serial-console.md)
+enable_uart=1
+dtoverlay=disable-bt
+EOF
+printf -- '-v\n' >"$OUT/cmdline.txt"
+
+(cd "$OUT" && find . -type f | sort | xargs sha256sum) >"$REPO/out/pi-boot.manifest"
+du -sh "$OUT"
+cat "$REPO/out/pi-boot.manifest"

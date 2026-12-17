@@ -55,5 +55,5 @@ Everything else on the drive is left alone, so a drive that already holds other 
 ## Not yet done
 
 - Nothing here has been booted on hardware.
-- There is no script yet that assembles this partition (fetching the pinned firmware files);
-  that is the next step for M1 on hardware.
+- build/stage-pi-boot.sh assembles this partition's files into out/pi-boot/ (pinned firmware, hashes in
+  build/pi-firmware.sha256). Copying them to a drive is a separate, manual step.
