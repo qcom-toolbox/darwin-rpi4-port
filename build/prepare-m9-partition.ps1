@@ -13,7 +13,9 @@ param(
 	[Parameter(Mandatory)] [string] $ExpectName,
 	[Parameter(Mandatory)] [double] $ExpectSizeGB,
 	[Parameter(Mandatory)] [string] $Image,
-	[string] $Log = "$env:TEMP\prepare-m9-partition.log"
+	[string] $Log = "$env:TEMP\prepare-m9-partition.log",
+	# Only re-check an existing partition 2 against the image (no partitioning, no writes).
+	[switch] $VerifyOnly
 )
 $ErrorActionPreference = 'Stop'
 Start-Transcript -Path $Log -Force | Out-Null
@@ -28,6 +30,13 @@ try {
 		throw "Refusing: disk $DiskNumber is '$($d.FriendlyName)' bus=$($d.BusType) boot=$($d.IsBoot) system=$($d.IsSystem) $size GB"
 	}
 	if ($d.PartitionStyle -ne 'MBR') { throw "Refusing: disk is $($d.PartitionStyle), not MBR" }
+	$dev = "\\.\PhysicalDrive$DiskNumber"
+	$buf = New-Object byte[] (4MB)
+	if ($VerifyOnly) {
+		$p2 = Get-Partition -DiskNumber $DiskNumber | Where-Object PartitionNumber -eq 2
+		if (-not $p2 -or $p2.MbrType -ne 0xAF -or $p2.Size -lt $img.Length) { throw "no type 0xAF partition 2 large enough to verify" }
+		"Verify only: partition 2 at offset $($p2.Offset), $($p2.Size) bytes"
+	} else {
 	$parts = @(Get-Partition -DiskNumber $DiskNumber)
 	if ($parts.Count -ne 1) { throw "Refusing: expected exactly 1 partition, found $($parts.Count)" }
 	$p1 = $parts[0]; $v1 = $p1 | Get-Volume
@@ -48,8 +57,6 @@ try {
 	if ($p2.MbrType -ne 0xAF) { throw "partition 2 type is $($p2.MbrType), not 0xAF (175)" }
 
 	# Raw write of the image into partition 2 through the physical drive.
-	$dev = "\\.\PhysicalDrive$DiskNumber"
-	$buf = New-Object byte[] (4MB)
 	$src = [System.IO.File]::OpenRead($img.FullName)
 	$dst = New-Object System.IO.FileStream($dev, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::ReadWrite)
 	try {
@@ -58,6 +65,7 @@ try {
 		$dst.Flush()
 	} finally { $src.Close(); $dst.Close() }
 	"Wrote $($img.Length) bytes at offset $($p2.Offset)"
+	}
 
 	# Verify: SHA-256 of the image vs. the same number of bytes read back from the partition.
 	$sha = [System.Security.Cryptography.SHA256]::Create()
@@ -66,7 +74,8 @@ try {
 		$rd.Position = $p2.Offset
 		$left = $img.Length
 		while ($left -gt 0) {
-			$n = $rd.Read($buf, 0, [int][math]::Min($buf.Length, $left))
+			# [long] on both sides: Min(int, long) picks the Int32 overload and overflows at 2 GiB.
+			$n = $rd.Read($buf, 0, [int][math]::Min([long]$buf.Length, [long]$left))
 			if ($n -le 0) { throw "short read" }
 			[void]$sha.TransformBlock($buf, 0, $n, $null, 0); $left -= $n
 		}

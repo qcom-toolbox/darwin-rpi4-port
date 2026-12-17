@@ -330,3 +330,12 @@
 - Two boots from the same SD image: boot 1 writes `/m9.txt` (**7/7 PASS**), boot 2 reads `M9_PERSIST_42` back (**3/3 PASS**). Persistence works in QEMU.
 - The M8 RAM-disk regression with the new init is running.
 - M8 RAM-disk regression with the M9 init (NULL fspec remount, sync): M8rw 6/6, M8a 10/10, M8b 6/6, M8c 7/7, **all PASS**.
+
+## 2026-12-17: M9 hardware drive prepared
+
+- build/prepare-m9-partition.ps1 (elevated, UAC accepted by the owner) on disk 4 (ASM1153E): created MBR **partition 2**, 2048 MiB, type 0xAF (175), offset 1074790400, after PIBOOT; wrote out/m9-hw-root.hfs (2 GiB HFS+ M9Root) raw.
+- The first run's read-back verification crashed (my bug: [math]::Min(int, long) took the Int32 overload and overflowed at 2 GiB). It was fixed, and a -VerifyOnly mode was added. The verify-only run: **SHA-256 4edfcf6d… on disk = image**.
+- PIBOOT now holds:
+  - xnu.bundle = out/m9-hw.bundle (kernel only, 22.8 MB, no RAM disk);
+  - xnu-fallback.bundle = the M8 RAM-disk bundle (to roll back, set `initramfs xnu-fallback.bundle followkernel` in config.txt).
+- All 10 files verified; 926 MB free. tests/hw/m9-expected.txt lists the hardware check, including the persistence step.
