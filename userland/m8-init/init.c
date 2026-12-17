@@ -250,22 +250,48 @@ static void run(const char *path, const char *arg, int tty)
 	puts_("\n");
 }
 
+/*
+ * update(8): a child that calls sync() every 30 s for the whole uptime. xnu itself does
+ * not flush dirty file data periodically. Without this, data written while the shell
+ * was running never reached the disk root: after a power cut a file written minutes
+ * earlier came back with size 0 (real Pi 4 and QEMU, M9, DEVLOG 2026-12-17).
+ */
+static void start_update(void)
+{
+	struct ret f = sys(SYS_fork, 0, 0, 0, 0);
+	if (f.err) {
+		puts_("M8: init: cannot start update (fork errno ");
+		putdec(f.x0);
+		puts_(")\n");
+		return;
+	}
+	if (f.x1) {                              /* child: the update daemon */
+		for (;;) {
+			sleep_s(30);
+			sys(SYS_sync, 0, 0, 0, 0);
+		}
+	}
+	puts_("M8: init: update started (sync every 30 s), pid ");
+	putdec(f.x0);
+	puts_("\n");
+}
+
 void start(void) __attribute__((noreturn, used));
 void start(void)
 {
 	open_console();
 	puts_("\nM8: init (static PID 1) started\n");
 	remount_root_rw();
+	start_update();
 	run("/bin/hello", 0, 0);
-	run("/bin/sh", "-i", 1);
 	/*
-	 * With a disk root (M9) written data must reach the disk before power is cut: sync
-	 * once the shell has ended, then every 30 s, as the BSD update(8) daemon did.
+	 * The console shell is respawned when it exits, like getty: a PID 1 that only idled
+	 * after the shell left a console that merely echoed input.
 	 */
-	sys(SYS_sync, 0, 0, 0, 0);
-	puts_("M8: init: done; synced; idling (sync every 30 s)\n");
 	for (;;) {
-		sleep_s(30);
+		run("/bin/sh", "-i", 1);
 		sys(SYS_sync, 0, 0, 0, 0);
+		puts_("M8: init: shell ended; synced; starting a new one\n");
+		sleep_s(1);
 	}
 }

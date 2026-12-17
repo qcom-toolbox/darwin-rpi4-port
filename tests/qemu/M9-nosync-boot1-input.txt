@@ -1,0 +1,3 @@
+# M9 persistence without leaving the shell: write, then just wait; QEMU is killed by the
+# harness' timeout (like a power cut) more than 30 s later.
+echo M9_KEEP_$((6*7)) > /m9-keep.txt && cat /m9-keep.txt

@@ -6,4 +6,4 @@ M8: init: remounted / read-write
 M8: PASS: dyld + libSystem work
 M9_PERSIST_42
 M8: init: /bin/sh exited 0
-M8: init: done; synced
+M8: init: shell ended; synced

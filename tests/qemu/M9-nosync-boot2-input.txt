@@ -1,0 +1,2 @@
+stat -f 'size=%z' /m9-keep.txt
+cat /m9-keep.txt

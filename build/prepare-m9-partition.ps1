@@ -15,7 +15,10 @@ param(
 	[Parameter(Mandatory)] [string] $Image,
 	[string] $Log = "$env:TEMP\prepare-m9-partition.log",
 	# Only re-check an existing partition 2 against the image (no partitioning, no writes).
-	[switch] $VerifyOnly
+	[switch] $VerifyOnly,
+	# Overwrite the existing type 0xAF partition 2 with a new image of the same size
+	# (replaces the root file system on it; partition 1 is not touched).
+	[switch] $Rewrite
 )
 $ErrorActionPreference = 'Stop'
 Start-Transcript -Path $Log -Force | Out-Null
@@ -36,6 +39,22 @@ try {
 		$p2 = Get-Partition -DiskNumber $DiskNumber | Where-Object PartitionNumber -eq 2
 		if (-not $p2 -or $p2.MbrType -ne 0xAF -or $p2.Size -lt $img.Length) { throw "no type 0xAF partition 2 large enough to verify" }
 		"Verify only: partition 2 at offset $($p2.Offset), $($p2.Size) bytes"
+	} elseif ($Rewrite) {
+		$parts = @(Get-Partition -DiskNumber $DiskNumber)
+		$p1 = $parts | Where-Object PartitionNumber -eq 1; $v1 = $p1 | Get-Volume
+		$p2 = $parts | Where-Object PartitionNumber -eq 2
+		if ($parts.Count -ne 2 -or $v1.FileSystemLabel -ne 'PIBOOT' -or -not $p2 -or $p2.MbrType -ne 0xAF -or $p2.Size -ne $img.Length) {
+			throw "Refusing rewrite: expected PIBOOT + a type 0xAF partition 2 of exactly $($img.Length) bytes"
+		}
+		"Rewrite: partition 2 at offset $($p2.Offset), $($p2.Size) bytes"
+		$src = [System.IO.File]::OpenRead($img.FullName)
+		$dst = New-Object System.IO.FileStream($dev, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::ReadWrite)
+		try {
+			$dst.Position = $p2.Offset
+			while (($n = $src.Read($buf, 0, $buf.Length)) -gt 0) { $dst.Write($buf, 0, $n) }
+			$dst.Flush()
+		} finally { $src.Close(); $dst.Close() }
+		"Wrote $($img.Length) bytes at offset $($p2.Offset)"
 	} else {
 	$parts = @(Get-Partition -DiskNumber $DiskNumber)
 	if ($parts.Count -ne 1) { throw "Refusing: expected exactly 1 partition, found $($parts.Count)" }

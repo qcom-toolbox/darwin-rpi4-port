@@ -350,3 +350,16 @@
 - The M9 boot log (21:30:49): `Got boot device = …/RPiPCIe/pci1106,3483@1,0,0/XHCIController/PIEUSBInterface@0/PIEUSBMassStorage/IOBlockStorageDriver/asmedia ASM1153E Media/IOFDiskPartitionScheme/Untitled 2@2`, `BSD root: disk1s2`, `hfs: mounted M9Root on device b(1, 7)`, `remounted / read-write`.
 - **Power-cycle test (21:36):** a fresh boot from disk1s2 again (full log captured). `cat /m9-hw.txt` printed **nothing and no error**: the file exists after the reboot, but its content did not come back. To check next: size 0 (data not written or flushed) vs. size 9 with zero/stale blocks (suspect non-coherent DMA in the USB mass-storage write path; QEMU cannot show that).
 - A pasted `stat …` line reached the Pi truncated (`/m9-`). It is the same input loss seen in M8b: xnu's console polls the PL011 and its RX FIFO is small. serial-live.ps1 now paces sent characters at 10 ms each.
+
+## 2026-12-17: M9 persistence bug found and fixed (init never synced while the shell ran)
+
+- Hardware: `stat -f 'size=%z blocks=%b' /m9-hw.txt` after the power-cycle gave **size=0 blocks=0**. The file's catalog entry reached the disk, but its data and size did not.
+- Cause (my bug): init only began its sync loop after the shell **exited**. While the shell ran, init sat in wait4() and nothing called sync(). xnu does not flush dirty file data periodically by itself (on XNU userland does). My earlier "init syncs every 30 s" was only true after the shell exited.
+- Reproduced in QEMU: tests/qemu/M9-nosync-* writes a file, keeps the shell open and lets the harness kill QEMU (like a power cut). The next boot gave size=0, like the Pi.
+- Fix in userland/m8-init/init.c:
+  - `start_update()` forks an **update** child that calls sync() every 30 s for the whole uptime (as BSD update(8) did);
+  - init **respawns /bin/sh** when it exits, like getty (`M8: init: shell ended; synced; starting a new one`), so the console never ends up merely echoing input.
+- QEMU after the fix: the power-cut file comes back as `M9_KEEP_42`, size **11** (`M9_KEEP_42\n`; the first expectation of 9 was my miscount).
+- New tests/qemu/run-m9-suite.sh: write plus clean exit plus reboot, and write plus power cut plus reboot.
+- Hardware root image rebuilt: out/m9-hw-root.hfs cea3119c… (2 GiB). build/prepare-m9-partition.ps1 gets `-Rewrite`: it overwrites only the existing 0xAF partition 2 with a same-size image and refuses otherwise.
+- Staged PIBOOT: xnu.bundle unchanged (8a33154a…), xnu-fallback.bundle = the new M8 bundle 671d4418….

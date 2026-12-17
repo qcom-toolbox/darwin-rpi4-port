@@ -1,0 +1,3 @@
+# M9 no-exit boot 2: after the "power cut" the file must still hold its 11 bytes ("M9_KEEP_42\n").
+size=11
+M9_KEEP_42
