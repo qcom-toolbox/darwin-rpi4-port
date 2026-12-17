@@ -259,3 +259,19 @@
 
   Both are open issues to fix properly.
 - Not yet checked on hardware: typed input to the shell (M8b), the M8c tools.
+
+## 2026-12-17: M8b/M8c on hardware: typed input and tools work on the real Pi 4
+
+- The project owner typed into the live serial window (tests/hw/serial-live.ps1, CP2102 on COM3) at the `darwin-rpi4#` prompt. Results:
+  - `uname -a` → `Darwin  25.5.0 Darwin Kernel Version 25.5.0: Thu Dec 10 04:00:00 UTC 2026; root:/usr/src/pie/obj/DEVELOPMENT_ARM64_BCM2711 arm64`;
+  - `cat /etc/motd` → `M8c motd: welcome to Darwin on the Raspberry Pi 4 (RAM-disk root)`;
+  - `echo /usr/lib/system/*` → the 29 libSystem sub-libraries on the RAM disk;
+  - `date -u -r 0` → `Thu Jan  1 00:00:00 UTC 1970`.
+- So serial **input** works on hardware through the kernel's built-in console, with no kexts, and the dynamic tools run. M8b and M8c reached on hardware, with the same two workarounds (total_mem=1024, disable-pcie).
+- Cosmetic: the node name in uname is empty; nothing sets a hostname yet (init could call sethostname).
+- Open, in priority order:
+  1. the 8 GB silent hang (total_mem workaround);
+  2. the RPiPCIe SError after a USB boot (disable-pcie workaround; also blocks USB 3 / VL805);
+  3. M6: SMP beyond "4 CPUs booted" (scheduling on all cores);
+  4. M8d: ports from source;
+  5. M9: persistent root, now possible on the SD card (RPiSDHCI found it on hardware) or on USB once PCIe works.
