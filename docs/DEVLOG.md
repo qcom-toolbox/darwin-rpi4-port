@@ -239,3 +239,23 @@
 - Hypothesis, not verified: after a USB boot the firmware leaves the PCIe controller in a state where its registers fault.
 - Experiment 2 staged: `total_mem=1024` plus `dtoverlay=disable-pcie` (new bootloader/overlays/disable-pcie.dts, compiled by stage-pi-boot.sh; fdtoverlay check: pcie disabled, serial0 still PL011).
 - Open: the 8 GB hang; the PCIe SError (USB 3 needs PCIe); no init output was seen before the panic.
+
+## 2026-12-17: hardware experiment 2: Darwin boots to a shell on the real Raspberry Pi 4
+
+- config.txt: `total_mem=1024` plus `dtoverlay=disable-pcie` (plus enable_uart=1 and dtoverlay=disable-bt); bundle out/m8.bundle; USB-drive boot.
+- **The whole chain runs on the real Pi 4 Rev 1.4**, captured live on COM3:
+  - American Pi(e): RAM 0x0-0x3b280000, RAM disk 48 MB, `entering kernel at 0x75ee488`;
+  - `Darwin Kernel Version 25.5.0 … DEVELOPMENT_ARM64_BCM2711`, `RPiGIC: 256 interrupts`, `cpu_features0: 0x10000`;
+  - no RPiPCIe start, so no SError;
+  - `hfs: mounted M8Root`, `/sbin/launchd`; init: `remounted / read-write`;
+  - `/bin/hello` (pid 2): `uname: Darwin 25.5.0 arm64`, `dyld images loaded: 31`, `hw.ncpu = 4`, malloc 1 MB ok, pthread ok, `PASS: dyld + libSystem work`, exited 0;
+  - `M8: init: running /bin/sh -i`, then the prompt **`darwin-rpi4#`**;
+  - `RPiWatchdog: armed by the kernel, 15 s, set again every 1000 ms`; no reset in the 40+ s after the prompt.
+- tests/hw/first-boot-expected.txt: 12/13 on the first run. The miss was `RPiGIC: 224 interrupts`, a QEMU value; the hardware reports 256, and the file now says so.
+- Milestone status **on hardware**: M1, M3 (the kernel is a Mach-O loaded by American Pi(e)), M4, M5 (stable serial console), M7, M8a reached. M6 partly: 4 CPUs boot and the kernel reports hw.ncpu 4.
+- Hardware workarounds in place:
+  1. `total_mem=1024`: the 8 GB layout hangs the kernel before its console.
+  2. `disable-pcie`: RPiPCIe takes an SError on its first register read after a USB boot.
+
+  Both are open issues to fix properly.
+- Not yet checked on hardware: typed input to the shell (M8b), the M8c tools.

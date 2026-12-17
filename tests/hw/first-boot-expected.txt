@@ -1,4 +1,5 @@
-# First real Pi 4 boot from the USB drive (out/pi-boot, bundle = out/m8.bundle), serial console
+# Real Pi 4 boot from the USB drive (out/pi-boot, bundle = out/m8.bundle, config.txt with
+# total_mem=1024 and dtoverlay=disable-pcie: see DEVLOG 2026-12-17), serial console
 # at 115200 8N1. Each line below should appear, in this order (fixed-string match).
 # M1: the bootloader runs
 American Pi(e) 0.0.1 (pieboot 0.1.4): boot shim for xnu, EL2
@@ -9,7 +10,7 @@ pieboot: entering kernel at
 # M4/M5: the kernel runs
 Darwin Kernel Version 25.5.0
 RPiPlatformExpert: PSCI 0.2
-RPiGIC: 224 interrupts
+RPiGIC: 256 interrupts
 # M7/M8: root, PID 1, dyld, shell
 hfs: mounted M8Root on device
 M8: init: remounted / read-write
