@@ -297,3 +297,16 @@
   **The 8 GB hang is fixed.** tests/hw/first-boot-expected.txt now requires the 0x100000000-0x1fff80000 range.
 - Remaining hardware workaround: dtoverlay=disable-pcie (RPiPCIe SError after a USB boot).
 - Tooling note: tests/hw/serial-live.ps1 windows may live in Windows Terminal, where the process has no window title. Find them by command line (Win32_Process … serial-live) instead.
+
+## 2026-12-17: PCIe SError: patch 0002 (reset the BCM2711 bridge before the first MISC read)
+
+- QEMU regression with patch 0001 (8 GB fix): M8rw 6/6, M8a 10/10, M8b 6/6, M8c 7/7, **all PASS**.
+- Harness fix in tests/qemu/run-raspi4b.sh: with INPUT, QEMU's UART input now comes from a FIFO fed in the background. Before, a pipeline made every input run also wait out feed()'s final sleep (M8c took about 240 s instead of 140 s). M8b now takes about 105 s and still passes 6/6.
+- Analysis:
+  - RPiPCIe::start() (Blueberry Pie) reads PCIE_MISC_REVISION before bringUp(), which runs the bridge reset sequence: RGR1_SW_INIT_1 INIT/PERST set then INIT cleared, SerDes out of IDDQ, MISC_CTRL, …
+  - Linux pcie-brcmstb reads the revision only after its setup, whose first access is RGR1_SW_INIT_1. This is from memory of the Linux source and is not verified here.
+  - Hypothesis: after a USB mass-storage boot the firmware leaves the bridge in reset, and MISC registers fault while RGR1 stays accessible. Blueberry Pie's users boot from SD.
+- xnu/patches/0002-rpipcie-bcm2711-reset-before-misc.patch, BCM2711 path only (BCM2712 unchanged): log `RPiPCIe: at handover RGR1_SW_INIT_1 = …`, run bringUp(), then read the revision and scan the bus.
+- Kernel 639ac4e9…, bundle 7887a4a3…. QEMU M8b 6/6; the full M8 suite is running (QEMU has no PCIe, so this only checks that nothing else changed).
+- Hardware test staged **without dtoverlay=disable-pcie** (config.txt has only enable_uart=1 and disable-bt).
+- Expected on hardware: the RGR1 line, then `revision … link up` (or `link down`), then the VL805 xHCI on bus 1.

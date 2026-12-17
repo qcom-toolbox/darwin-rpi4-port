@@ -43,13 +43,23 @@ feed() {
 			sleep "${INPUT_GAP:-1}"
 		done <"$INPUT"
 	fi
-	sleep "$SECONDS_TO_RUN"
+	sleep "$SECONDS_TO_RUN"   # keep QEMU's stdin open; killed as soon as QEMU ends
 }
 [ -z "${INPUT:-}" ] || echo "# input $INPUT after ${INPUT_DELAY:-20} s" >>"$LOG"
 
+# QEMU reads the UART input from a FIFO that feed() writes. Unlike a pipeline, this lets the
+# run end when QEMU ends (timeout), instead of waiting for feed() to finish its sleeps.
+FIFO=$(mktemp -u /tmp/raspi4b-in.XXXXXX)
+mkfifo "$FIFO"
+feed >"$FIFO" &
+FEED=$!
 # timeout stops QEMU; exit status 124 is the normal end of a run.
-feed | timeout --foreground "$SECONDS_TO_RUN" "$QEMU" -M raspi4b -display none -serial stdio -monitor none \
-    -kernel "$BIN" -dtb "$DTB" "$@" >>"$LOG" 2>&1 || true
+timeout --foreground "$SECONDS_TO_RUN" "$QEMU" -M raspi4b -display none -serial stdio -monitor none \
+    -kernel "$BIN" -dtb "$DTB" "$@" <"$FIFO" >>"$LOG" 2>&1 || true
+pkill -P "$FEED" 2>/dev/null || true
+kill "$FEED" 2>/dev/null || true
+wait "$FEED" 2>/dev/null || true
+rm -f "$FIFO"
 
 grep -v '^# ' "$LOG" || true
 echo "---- log: ${LOG#"$ROOT"/}"

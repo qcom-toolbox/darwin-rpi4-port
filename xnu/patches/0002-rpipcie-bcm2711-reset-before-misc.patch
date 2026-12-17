@@ -1,0 +1,47 @@
+From: darwin-rpi4-port
+Subject: [PATCH] RPiPCIe: on the BCM2711, reset the bridge before the first MISC register read
+
+On a real Raspberry Pi 4 booted from a USB drive, RPiPCIe::start() took an SError at its
+first register read, PCIE_MISC_REVISION, before bringUp() had run the bridge reset
+sequence. Linux's pcie-brcmstb reads the revision only after its setup. For the BCM2711
+path: log RGR1_SW_INIT_1 (bridge reset state at handover), run bringUp(), then read the
+revision. The BCM2712 path is unchanged. Applies on top of blueberrypieos/xnu
+12377.121.6+pie17. Evidence and status: docs/DEVLOG.md 2026-12-17.
+
+--- a/xnu/iokit/Drivers/rpi/RPiPCIe.cpp
++++ b/xnu/iokit/Drivers/rpi/RPiPCIe.cpp
+@@ -1075,8 +1075,33 @@
+ 	}
+ 	parseRanges(provider);
+ 	parseInterruptMap(provider);
+-	uint32_t rev = rd(PCIE_MISC_REVISION);
+ 	adopt = IODTMatchNubWithKeys(provider, "'brcm,bcm2712-pcie'");
++	if (!adopt) {
++		/*
++		 * darwin-rpi4-port: on the BCM2711 the first access must not be a MISC register.
++		 * After a USB mass-storage boot the firmware hands over with the bridge in a state in
++		 * which reading PCIE_MISC_REVISION took an SError (RPiPCIe::start+0xac on a real
++		 * Pi 4, DEVLOG 2026-12-17). Log RGR1_SW_INIT_1 (the bridge reset register, which
++		 * Linux's pcie-brcmstb touches first), then run the reset sequence in bringUp()
++		 * before any MISC read, as Linux reads the revision only after its setup.
++		 */
++		uint32_t rgr1 = rd(PCIE_RGR1_SW_INIT_1);
++		IOLog("RPiPCIe: at handover RGR1_SW_INIT_1 = 0x%08x (bridge reset %s, PERST %s)\n", rgr1,
++		    (rgr1 & RGR1_SW_INIT_1_INIT) ? "asserted" : "released",
++		    (rgr1 & RGR1_SW_INIT_1_PERST) ? "asserted" : "released");
++		if (!bringUp(provider)) {
++			return false;
++		}
++		uint32_t rev2711 = rd(PCIE_MISC_REVISION);
++		IOLog("RPiPCIe: revision 0x%x, link up; window PCI 0x%llx = CPU 0x%llx, %llu MB\n",
++		    rev2711 & 0xffff, winPCI, winCPU, winSize >> 20);
++		lastBus = 0;
++		memNext = winPCI;
++		scanBus(0, 0);
++		registerService();
++		return true;
++	}
++	uint32_t rev = rd(PCIE_MISC_REVISION);
+ 	if (adopt) {
+ 		uint32_t status = rd(PCIE_MISC_PCIE_STATUS);
+ 		bool firmware = (status & (STATUS_PHYLINKUP | STATUS_DL_ACTIVE)) == (STATUS_PHYLINKUP | STATUS_DL_ACTIVE);
