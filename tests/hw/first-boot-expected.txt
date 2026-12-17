@@ -1,10 +1,11 @@
-# Real Pi 4 boot from the USB drive (out/pi-boot, bundle = out/m8.bundle, config.txt with
-# total_mem=1024 and dtoverlay=disable-pcie: see DEVLOG 2026-12-17), serial console
+# Real Pi 4 (8 GB) boot from the USB drive (out/pi-boot, bundle = out/m8.bundle with the
+# xnu/patches kernel, config.txt with dtoverlay=disable-pcie: see DEVLOG 2026-12-17), serial console
 # at 115200 8N1. Each line below should appear, in this order (fixed-string match).
 # M1: the bootloader runs
 American Pi(e) 0.0.1 (pieboot 0.1.4): boot shim for xnu, EL2
 Raspberry Pi 4 Model B
 pieboot: PSCI over HVC for 4 spin-table CPU(s)
+pieboot: RAM 0x100000000-0x1fff80000
 pieboot: RAM disk at
 pieboot: entering kernel at
 # M4/M5: the kernel runs

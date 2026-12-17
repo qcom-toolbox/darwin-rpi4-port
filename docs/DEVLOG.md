@@ -288,3 +288,12 @@
 - **Fix:** xnu/patches/0001-bootstrap-table-8gb.patch sets BOOTSTRAP_TABLE_SIZE (non-ARM_LARGE_MEMORY) to 34 pages, the ARM_LARGE_MEMORY value (up to about 15 GB). Cost: 56 KB of kernel data. This is our first patch on top of Blueberry Pie's series; build/xnu-bcm2711.mk applies xnu/patches/*.patch idempotently after theirs (stamp-ours).
 - Patched kernel sha256 0b125d6d…; bundle 3c2f4b6f…. QEMU virt **8 GB and 12 GB now boot to init** (M8: PASS: dyld + libSystem work).
 - Pi boot staged without total_mem (dtoverlay=disable-pcie still set). Hardware test pending.
+- **Hardware confirmation (real Pi 4, 8 GB, no total_mem):**
+  - American Pi(e) lists RAM 0x0-0x3b300000, 0x40000000-0xfc000000, 0x100000000-0x1fff80000;
+  - the patched kernel is entered at 0x75fe488;
+  - `vm_page_bootstrap: 1977875 free pages, 90477 wired pages`, about 7.5 GB usable (with total_mem=1024 it was 191228 free, about 0.73 GB);
+  - root mounted, init, read-write remount, `PASS: dyld + libSystem work`, hw.ncpu 4, the `darwin-rpi4#` prompt.
+
+  **The 8 GB hang is fixed.** tests/hw/first-boot-expected.txt now requires the 0x100000000-0x1fff80000 range.
+- Remaining hardware workaround: dtoverlay=disable-pcie (RPiPCIe SError after a USB boot).
+- Tooling note: tests/hw/serial-live.ps1 windows may live in Windows Terminal, where the process has no window title. Find them by command line (Win32_Process … serial-live) instead.
