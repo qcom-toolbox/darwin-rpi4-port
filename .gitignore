@@ -17,3 +17,5 @@
 /userland/m7-init/launchd
 /userland/m8-init/launchd
 /userland/sh/sh
+# Hardware serial captures (they contain board identifiers such as the MAC address)
+/tests/hw/logs/

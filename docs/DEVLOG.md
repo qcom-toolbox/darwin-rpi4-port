@@ -194,3 +194,24 @@
 - Copied out/pi-boot to it; **8/8 files verified by SHA-256** on the drive.
 - tests/hw/first-boot-expected.txt lists the serial lines to expect, from M1 through the shell prompt.
 - Not yet booted on hardware.
+
+## 2026-12-17: first boot on the real Raspberry Pi 4: M1 PASS, kernel silent after entry
+
+- Hardware: Raspberry Pi 4 Model B **Rev 1.4, 8 GB**; boot from the USB drive (ASM1153E, blue USB 3 port, no SD card); console through a CP2102 adapter on pins 6/8/10.
+  - The CP2102 first had no Windows driver (error 28); the owner installed it, and it became COM3.
+- tests/hw/serial-read.ps1 records COM3 at 115200 8N1 into tests/hw/logs/ (git-ignored: the captured boot-args hold the board's MAC address) and can type lines (`-Send ENTER,...`).
+- **M1 PASS on hardware.** American Pi(e) printed on the PL011, so the `dtoverlay=disable-bt` routing, 115200 and the wiring are confirmed. Lines:
+  - `American Pi(e) 0.0.1 (pieboot 0.1.4): boot shim for xnu, EL2, FDT at 0x2aa45e00, Raspberry Pi 4 Model B Rev 1.4`;
+  - firmware framebuffer 1184x624x32; PSCI over HVC for 4 spin-table CPUs; display pool 96 MB;
+  - RAM 0x0-0x3b300000, 0x40000000-0xfc000000, 0x100000000-0x1fff80000 (all 8 GB, with the VideoCore and peripheral holes);
+  - 4 CPUs, timebase **54 MHz** (QEMU: 62.5 MHz);
+  - firmware FDT at 0x2aa45e00 and initrd 0x2aa54000-0x2f000000 (the whole 73 MB bundle loaded from USB);
+  - physBase 0x7000000, all 10 kernel segments copied, RAM disk 50,331,648 bytes, device tree 99,080 bytes;
+  - `entering kernel at 0x75ee488`.
+- **Then nothing**, for about 2.5 minutes and also after an Enter. No kernel banner. In QEMU the same bundle prints its banner within a second, so on hardware the kernel stops, or prints elsewhere, before its serial console starts.
+- Blueberry Pie's working Pi 4 config.txt (blueberrypieos/rpi-firmware debian/config.txt @ced1b81) matches ours, including `dtoverlay=disable-bt`. Theirs also has `disable_overscan=1` and `dtoverlay=vc4-kms-v3d` (graphics only).
+- Candidates to test, cheapest first:
+  1. Does the kernel print on HDMI (`-v`: text console on the framebuffer)?
+  2. The 8 GB layout: QEMU only had about 1 GB; try `total_mem=1024`.
+  3. Firmware version differences.
+  4. Real-cache effects that QEMU does not model.
