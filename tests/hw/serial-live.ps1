@@ -2,7 +2,8 @@
 #   powershell -NoExit -ExecutionPolicy Bypass -File tests\hw\serial-live.ps1 -Port COM3
 # Shows everything the Pi sends as it arrives, sends what you type (Enter = CR), and appends
 # it all to tests\hw\logs\live-<UTC time>.log so it can be read while the window holds the port.
-# 115200 8N1, no flow control. Close the window (or Ctrl+C) to release the port.
+# 115200 8N1, no flow control. Ctrl+C is sent to the Pi (interrupts the running command);
+# Ctrl+] closes the console and releases the port.
 param([string] $Port = 'COM3', [int] $Baud = 115200)
 $ErrorActionPreference = 'Stop'
 $logDir = Join-Path $PSScriptRoot 'logs'
@@ -17,7 +18,9 @@ $sp.Open()
 $w = New-Object System.IO.StreamWriter($log, $true, [System.Text.Encoding]::UTF8)
 $w.AutoFlush = $true
 Write-Host "Connected to $Port at $Baud 8N1. Logging to $log" -ForegroundColor Green
-Write-Host "Type to send to the Pi; close this window to stop." -ForegroundColor Green
+Write-Host "Type to send to the Pi (Ctrl+C goes to the Pi); Ctrl+] closes this console." -ForegroundColor Green
+# Without this, Ctrl+C stops this script instead of reaching the Pi's shell.
+[Console]::TreatControlCAsInput = $true
 $w.WriteLine("=== opened $Port $(Get-Date -Format o)")
 try {
 	while ($true) {
@@ -28,6 +31,7 @@ try {
 		}
 		while ([Console]::KeyAvailable) {
 			$k = [Console]::ReadKey($true)
+			if ($k.KeyChar -eq [char]0x1d) { return }            # Ctrl+]: close the console
 			if ($k.Key -eq 'Enter') { $sp.Write("`r") }
 			elseif ($k.KeyChar -ne [char]0) { $sp.Write([string]$k.KeyChar) }
 		}

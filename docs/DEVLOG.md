@@ -339,3 +339,10 @@
   - xnu.bundle = out/m9-hw.bundle (kernel only, 22.8 MB, no RAM disk);
   - xnu-fallback.bundle = the M8 RAM-disk bundle (to roll back, set `initramfs xnu-fallback.bundle followkernel` in config.txt).
 - All 10 files verified; 926 MB free. tests/hw/m9-expected.txt lists the hardware check, including the persistence step.
+- First M9 hardware boot (its boot log was lost, because the old console window's read loop had died while its process stayed open):
+  - asked over serial, `stat -f '%Sd' /` printed **`root=disk1s2`**, partition 2 of the USB drive, so the kernel mounted the 0xAF partition as root through PCIe → VL805 xHCI → USB storage, with no RAM disk;
+  - `/m9-hw.txt` did not exist yet. I sent the write and `exit 0` through serial-read.ps1, but the echo came back cut off;
+  - sh then exited. Our init does not respawn the shell, so the console only echoed typed characters (`cat` showed no output). init keeps syncing every 30 s.
+- tests/hw/serial-live.ps1: Ctrl+C now goes to the Pi (TreatControlCAsInput) instead of killing the console; Ctrl+] closes it.
+- Note: serial-read.ps1 -Send with several commands through `-File` arrives as one comma-joined string, so send them one per call.
+- Next: power-cycle, then `cat /m9-hw.txt` in boot 2. Later: init should respawn the shell (getty-like).
