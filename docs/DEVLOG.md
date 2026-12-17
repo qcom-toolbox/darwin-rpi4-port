@@ -363,3 +363,13 @@
 - New tests/qemu/run-m9-suite.sh: write plus clean exit plus reboot, and write plus power cut plus reboot.
 - Hardware root image rebuilt: out/m9-hw-root.hfs cea3119c… (2 GiB). build/prepare-m9-partition.ps1 gets `-Rewrite`: it overwrites only the existing 0xAF partition 2 with a same-size image and refuses otherwise.
 - Staged PIBOOT: xnu.bundle unchanged (8a33154a…), xnu-fallback.bundle = the new M8 bundle 671d4418….
+- **M9 reached on the real Raspberry Pi 4 (2026-12-17, about 21:56-21:59).** Partition 2 was rewritten with the fixed image (-Rewrite; the read-back SHA-256 cea3119c… equals the image). PIBOOT has 10/10 files verified.
+  - Boot 1: `BSD root: disk1s2`, `M8: init: update started (sync every 30 s), pid 2`; `echo M9_HW_$((6*7)) > /m9-hw.txt` gave M9_HW_42; the shell was left open; then a power-cycle.
+  - Boot 2 (a fresh American Pi(e) banner, root disk1s2 again): `stat -f 'size=%z' /m9-hw.txt` gave **size=9**, `cat` gave **M9_HW_42**.
+  - So data written on the USB disk root survives a real power cut.
+- QEMU: run-m9-suite.sh **all M9 checks passed** (exit-boot1 7/7, exit-boot2 3/3, cut-boot1 2/2, cut-boot2 2/2). M8 regression with the new init: M8rw/M8a/M8b PASS (M8c still running at the time of writing).
+- tests/hw/m9-expected.txt updated: update line, wait-then-power-cycle procedure, size=9, M9_HW_42.
+- Known limits:
+  - HFS+ without a journal: a power cut within 30 s of a write can still lose it, and there is no fsck_hfs on the root yet.
+  - The 2 GiB partition uses about 2% of the free space.
+  - The root image is rebuilt and rewritten from the PC; there is no in-place update yet.

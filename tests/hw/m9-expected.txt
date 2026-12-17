@@ -1,10 +1,14 @@
 # M9 on the real Pi 4: no RAM disk; the root is USB drive partition 2 (MBR 0xAF, HFS+ M9Root,
 # 2 GiB), reached through PCIe -> VL805 xHCI -> USB storage. Boot 1: type
-#   echo M9_HW_$((6*7)) > /m9-hw.txt && cat /m9-hw.txt ; exit 0
-# then power-cycle; boot 2: type   cat /m9-hw.txt   (both must print M9_HW_42).
+#   echo M9_HW_$((6*7)) > /m9-hw.txt && cat /m9-hw.txt
+# wait >= 40 s (update syncs every 30 s), power-cycle; boot 2: type
+#   stat -f 'size=%z' /m9-hw.txt ; cat /m9-hw.txt      (size=9, M9_HW_42)
 USB storage: asmedia ASM1153E
 Waiting on <dict ID="0"><key>IOProviderClass</key><string ID="1">IOMedia</string><key>Content</key><string ID="2">Apple_HFS</string></dict>
 hfs: mounted M9Root on device
 M8: init: remounted / read-write
+M8: init: update started (sync every 30 s)
 M8: PASS: dyld + libSystem work
 darwin-rpi4#
+size=9
+M9_HW_42
