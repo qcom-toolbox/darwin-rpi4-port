@@ -275,3 +275,16 @@
   3. M6: SMP beyond "4 CPUs booted" (scheduling on all cores);
   4. M8d: ports from source;
   5. M9: persistent root, now possible on the SD card (RPiSDHCI found it on hardware) or on USB once PCIe works.
+
+## 2026-12-17: the 8 GB hang found and fixed (our first XNU patch)
+
+- Reproduced off the Pi:
+  - QEMU raspi4b with `pieboot.addmem=0x40000000,0x40000000` (two RAM ranges with a hole, as on the Pi): M8a 10/10, so holes are not the cause.
+  - New tests/qemu/run-virt.sh (QEMU `virt`, Cortex-A72, GICv2, more than 2 GB possible): 2/4/5/6/7 GB boot to init; **8 GB goes silent after `entering kernel`**, exactly as on the 8 GB Pi 4.
+- New tests/qemu/hang-backtrace.sh stops the hung QEMU, reads CPU 0's registers through the monitor and walks the frame-pointer chain. Symbolized with tools/symbolize.sh: `panic_spin_forever ← panic_trap_to_debugger ← panic ← arm_vm_init+0x11d0 ← arm_init`.
+- Disassembly at the call site, plus the strings it loads: `"BOOTSTRAP_TABLE_SIZE too small for memory config @%s:%d"`, arm_vm_init.c line 1952. It is the DEVELOPMENT sanity check that the static bootstrap page tables can map kernel plus physmap: pages_used = 2 × (L1 entries + 1), with 1 GB per L1 entry at 4K pages.
+  - Blueberry Pie had raised the table from 8 to 20 pages (enough for about 8 GB mapped). An 8 GB Pi 4 (RAM span 0-0x1fff80000) plus the kernel and physmap slop needs more.
+  - The panic comes before the console exists, so the boot looked like a hang.
+- **Fix:** xnu/patches/0001-bootstrap-table-8gb.patch sets BOOTSTRAP_TABLE_SIZE (non-ARM_LARGE_MEMORY) to 34 pages, the ARM_LARGE_MEMORY value (up to about 15 GB). Cost: 56 KB of kernel data. This is our first patch on top of Blueberry Pie's series; build/xnu-bcm2711.mk applies xnu/patches/*.patch idempotently after theirs (stamp-ours).
+- Patched kernel sha256 0b125d6d…; bundle 3c2f4b6f…. QEMU virt **8 GB and 12 GB now boot to init** (M8: PASS: dyld + libSystem work).
+- Pi boot staged without total_mem (dtoverlay=disable-pcie still set). Hardware test pending.

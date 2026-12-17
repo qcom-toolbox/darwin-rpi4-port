@@ -54,11 +54,25 @@ $(W)/stamp-libs: $(W)/stamp-tree
 	JOBS=$(JOBS) debian/build-zfs.sh
 	touch $@
 
+# 2b. Our own patches (darwin-rpi4-port xnu/patches/*.patch), on top of Blueberry Pie's.
+# Each is applied once: a patch that already reverses cleanly counts as applied, so an
+# existing tree is patched in place and only what it touches is rebuilt.
+OURS ?= $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
+OUR_PATCHES := $(sort $(wildcard $(OURS)/xnu/patches/*.patch))
+$(W)/stamp-ours: $(W)/stamp-tree $(OUR_PATCHES)
+	set -e; for p in $(OUR_PATCHES); do \
+		if patch -d $(T) -p1 -R -s -f --dry-run < $$p >/dev/null 2>&1; then echo "ours: $$(basename $$p) already applied"; \
+		else echo "ours: applying $$(basename $$p)"; patch -d $(T) -p1 -s -f --no-backup-if-mismatch < $$p; fi; \
+	done
+	touch $@
+
 # 3. kernel.development.bcm2711.
-$(KERNEL_OUT): $(W)/stamp-libs
+$(KERNEL_OUT): $(W)/stamp-libs $(W)/stamp-ours FORCE
 	PIE_REPRO_OBJROOT=$(KB)/$(SOC)/obj $(XNU_MAKE) KERNEL_CONFIGS=DEVELOPMENT MACHINE_CONFIGS=$(UC) BUILD_DSYM=0 \
 		INCFLAGS_EXTERN="-I$(T)/src/piecrypto/include -I$(T)/xnu/EXTERNAL_HEADERS -I$(CURDIR)/kexts/GPIO/include" \
 		OBJROOT=$(KB)/$(SOC)/obj SYMROOT=$(KB)/$(SOC)/sym DSTROOT=$(KB)/$(SOC)/dst \
 		KERNEL_BUILD_OBJROOT=/usr/src/pie/obj/DEVELOPMENT_ARM64_$(UC)
 
-.PHONY: kernel
+# xnu's own make decides what to rebuild.
+FORCE:
+.PHONY: kernel FORCE

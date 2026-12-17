@@ -1,0 +1,27 @@
+From: darwin-rpi4-port
+Subject: [PATCH] arm pmap: bootstrap tables large enough for an 8 GB Raspberry Pi 4
+
+With 4K pages each L1 entry maps 1 GB. The 20-page BOOTSTRAP_TABLE_SIZE allows 9 L1
+entries, about 8 GB of kernel plus physical aperture; the 8 GB Pi 4's RAM span
+(0-0x1fff80000) plus the kernel and the physmap slop need more, and the DEVELOPMENT
+check in arm_vm_init() panicked before the serial console existed, so the boot
+looked like a silent hang. Use 34 pages, the ARM_LARGE_MEMORY value (up to ~15 GB).
+Applies on top of blueberrypieos/xnu 12377.121.6+pie17. Evidence: docs/DEVLOG.md 2026-12-17.
+
+--- a/xnu/osfmk/arm/pmap/pmap.h	2026-12-17 20:46:13.092885413 +0100
++++ b/xnu/osfmk/arm/pmap/pmap.h	2026-12-17 20:46:13.103603111 +0100
+@@ -117,7 +117,13 @@
+  */
+ #define BOOTSTRAP_TABLE_SIZE (ARM_PGBYTES * 34)
+ #else /* defined(ARM_LARGE_MEMORY) */
+-#define BOOTSTRAP_TABLE_SIZE (ARM_PGBYTES * 20)
++/*
++ * darwin-rpi4-port: 2 L1 tables plus 2*16 L2 tables (1 GB each with 4K pages), as for
++ * ARM_LARGE_MEMORY. 20 pages (Blueberry Pie) cover about 8 GB of kernel + physmap, and an
++ * 8 GB Raspberry Pi 4 (RAM span 0-0x1fff80000) needs more: arm_vm_init() panicked with
++ * "BOOTSTRAP_TABLE_SIZE too small for memory config" before the console was up.
++ */
++#define BOOTSTRAP_TABLE_SIZE (ARM_PGBYTES * 34)
+ #endif /* defined(ARM_LARGE_MEMORY) */
+ 
+ typedef uint64_t tt_entry_t; /* translation table entry type */

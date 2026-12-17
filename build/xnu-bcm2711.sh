@@ -25,7 +25,7 @@ test "$(git -C "$SRC" rev-parse HEAD)" = "$COMMIT" || { echo "unexpected commit"
 git -C "$SRC" submodule update -q --init --depth 1 --jobs 8
 git -C "$SRC" submodule status
 
-make -f "$REPO/build/xnu-bcm2711.mk" -C "$SRC" kernel JOBS="$JOBS"
+make -f "$REPO/build/xnu-bcm2711.mk" -C "$SRC" kernel JOBS="$JOBS" OURS="$REPO"
 
 K=$SRC/debian/build/kernels/bcm2711/obj/DEVELOPMENT_ARM64_BCM2711/kernel.development.bcm2711
 mkdir -p "$REPO/out/xnu"
