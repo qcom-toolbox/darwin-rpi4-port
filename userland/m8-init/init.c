@@ -14,12 +14,19 @@
 #define SYS_open         5
 #define SYS_close        6
 #define SYS_wait4        7
+#define SYS_sync         36
 #define SYS_dup2         90
 #define SYS_select       93
 #define SYS_execve       59
 #define SYS_ioctl        54
 #define SYS_setsid       147
 #define SYS_mount        167
+#define SYS_statfs64     345
+/* struct statfs (64-bit inode layout, <sys/mount.h>): f_mntfromname is at byte 1112
+ * (after 4+4 + 5*8 + 8 fsid + 4 owner + 4 type + 4 flags + 4 fssubtype + 16 fstypename
+ * + 1024 f_mntonname); the struct is 2168 bytes. */
+#define STATFS64_SIZE        2168
+#define STATFS64_MNTFROMNAME 1112
 #define MNT_UPDATE       0x00010000
 #define TIOCSCTTY        0x20007461UL     /* _IO('t', 97) */
 #define O_RDWR           0x0002
@@ -123,7 +130,26 @@ static void remount_root_rw(void)
 	for (unsigned i = 0; i < sizeof(args.hfs_args); i++) {
 		args.hfs_args[i] = 0;
 	}
-	args.fspec = here("/dev/md0");
+	/*
+	 * fspec: mount_common() namei()s any non-NULL device path, even on MNT_UPDATE
+	 * (vfs_syscalls.c "Lookup device and authorize access to it"). "/dev/md0" only worked
+	 * because the RAM disk node exists; on a disk root the root mount's f_mntfromname is the
+	 * placeholder "root_device", and both failed with ENOENT (M9). An update needs no device,
+	 * so pass NULL, which skips the lookup. statfs64 is printed only as a diagnostic.
+	 */
+	static uint8_t sfs[STATFS64_SIZE];
+	struct ret st = sys(SYS_statfs64, (long)"/", (long)sfs, 0, 0);
+	if (st.err) {
+		puts_("M8: init: statfs64(/) failed, errno ");
+		putdec(st.x0);
+		puts_("\n");
+		return;
+	}
+	const char *dev = (const char *)&sfs[STATFS64_MNTFROMNAME];
+	puts_("M8: init: root mounted from ");
+	puts_(dev);
+	puts_("\n");
+	args.fspec = 0;
 	struct ret r = sys(SYS_mount, (long)"hfs", (long)"/", MNT_UPDATE, (long)&args);
 	if (r.err) {
 		puts_("M8: init: remount / read-write failed, errno ");
@@ -232,8 +258,14 @@ void start(void)
 	remount_root_rw();
 	run("/bin/hello", 0, 0);
 	run("/bin/sh", "-i", 1);
-	puts_("M8: init: done; idling\n");
+	/*
+	 * With a disk root (M9) written data must reach the disk before power is cut: sync
+	 * once the shell has ended, then every 30 s, as the BSD update(8) daemon did.
+	 */
+	sys(SYS_sync, 0, 0, 0, 0);
+	puts_("M8: init: done; synced; idling (sync every 30 s)\n");
 	for (;;) {
-		sleep_s(60);
+		sleep_s(30);
+		sys(SYS_sync, 0, 0, 0, 0);
 	}
 }

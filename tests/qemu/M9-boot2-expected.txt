@@ -1,0 +1,4 @@
+# M9 boot 2 on QEMU raspi4b: same SD image, a fresh boot; the file from boot 1 is read back.
+hfs: mounted M9Root on device
+M9_PERSIST_42
+M8: init: /bin/sh exited 0

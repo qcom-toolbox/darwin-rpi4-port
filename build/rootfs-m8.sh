@@ -8,6 +8,10 @@
 # project is one of pietoolchain's prebuilt ports (userland/*/debs, downloaded binaries)
 # is refused. See docs/M8-plan.md and the ADR 0002 correction.
 # Output: out/m8-root.hfs, out/m8.bundle, out/m8-root.manifest
+#
+# M9 (disk root): ROOT_ON=disk builds the same root as a file system image (IMG, SIZE, LABEL)
+# for a partition of MBR type 0xAF, and a bundle WITHOUT a RAM disk: the kernel then mounts
+# the first IOMedia with Content Apple_HFS (MBR 0xAF maps to it in KernelConfigTables).
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -17,10 +21,16 @@ PT=${PIETOOLCHAIN_SRC:-/root/build/darwin-toolchain/pietoolchain}
 PKGROOT=$PT/debian/build/build/pkgroot
 HFSPLUS=${HFSPLUS:-/root/opt/libdmg-hfsplus/bin/hfsplus}
 KERNEL=$REPO/out/xnu/kernel.development.bcm2711
-IMG=$REPO/out/m8-root.hfs
-BUNDLE=$REPO/out/m8.bundle
-MANIFEST=$REPO/out/m8-root.manifest
-BOOTARGS=${BOOTARGS:-"rd=md0 debug=0x8 serial=3 -v"}
+ROOT_ON=${ROOT_ON:-ramdisk}          # ramdisk (M8) or disk (M9)
+IMG=${IMG:-$REPO/out/m8-root.hfs}
+BUNDLE=${BUNDLE:-$REPO/out/m8.bundle}
+MANIFEST=${MANIFEST:-$REPO/out/m8-root.manifest}
+LABEL=${LABEL:-M8Root}
+if [ "$ROOT_ON" = disk ]; then
+	BOOTARGS=${BOOTARGS:-"debug=0x8 serial=3 -v"}
+else
+	BOOTARGS=${BOOTARGS:-"rd=md0 debug=0x8 serial=3 -v"}
+fi
 SIZE=${SIZE:-48M}
 
 [ -f "$KERNEL" ] || { echo "no $KERNEL (run build/xnu-bcm2711.sh)" >&2; exit 1; }
@@ -75,7 +85,7 @@ closure "$REPO/userland/hello/hello" "$REPO/userland/sh/sh" "${TOOL_FILES[@]/#/$
 
 rm -f "$IMG"
 truncate -s "$SIZE" "$IMG"
-mkfs.hfsplus -v M8Root "$IMG" >/dev/null
+mkfs.hfsplus -v "$LABEL" "$IMG" >/dev/null
 for d in /bin /sbin /dev /tmp /etc /usr /usr/bin /usr/lib /usr/lib/system; do
 	"$HFSPLUS" "$IMG" mkdir "$d"
 done
@@ -90,7 +100,11 @@ for name in "${!FILE_OF[@]}"; do
 done
 "$HFSPLUS" "$IMG" ls /usr/lib/system | tail -n +2 | wc -l | sed 's/^/files in \/usr\/lib\/system: /'
 
-python3 "$REPO/bootloader/american-pie/mkbundle.py" -o "$BUNDLE" -k "$KERNEL" -r "$IMG" -a "$BOOTARGS"
+if [ "$ROOT_ON" = disk ]; then
+	python3 "$REPO/bootloader/american-pie/mkbundle.py" -o "$BUNDLE" -k "$KERNEL" -a "$BOOTARGS"
+else
+	python3 "$REPO/bootloader/american-pie/mkbundle.py" -o "$BUNDLE" -k "$KERNEL" -r "$IMG" -a "$BOOTARGS"
+fi
 sort -o "$MANIFEST" "$MANIFEST"
 wc -l <"$MANIFEST" | sed 's/^/manifest entries: /'
 sha256sum "$IMG" "$BUNDLE"

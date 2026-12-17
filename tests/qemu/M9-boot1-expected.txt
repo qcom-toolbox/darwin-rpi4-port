@@ -1,0 +1,9 @@
+# M9 boot 1 on QEMU raspi4b: no RAM disk; the kernel finds the MBR 0xAF partition
+# (Content Apple_HFS) on the SD card and mounts it as root; a file is written and synced.
+Darwin Kernel Version 25.5.0
+hfs: mounted M9Root on device
+M8: init: remounted / read-write
+M8: PASS: dyld + libSystem work
+M9_PERSIST_42
+M8: init: /bin/sh exited 0
+M8: init: done; synced

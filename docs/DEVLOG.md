@@ -317,3 +317,15 @@
   - Then init, dyld/libSystem PASS and the `darwin-rpi4#` prompt; no panic.
 - Both hardware workarounds are now gone: no total_mem, no disable-pcie. tests/hw/first-boot-expected.txt requires the PCIe/xHCI/USB-storage lines.
 - QEMU regression with patch 0002: M8rw/M8a/M8b PASS so far (M8c still running).
+
+## 2026-12-17: M9 in QEMU: a persistent HFS+ disk root
+
+- Root selection: with no `rd=` the kernel waits for an IOMedia with Content `Apple_HFS` (IOKitBSDInit.cpp). The kernel's built-in IOFDiskPartitionScheme personality (KernelConfigTables.cpp) maps MBR type **0xAF → Apple_HFS**. So an MBR partition of type 0xAF holding HFS+ is found as root with no boot-arg. The Pi's SD card has no such partition.
+- build/rootfs-m8.sh: new ROOT_ON=disk mode (IMG/SIZE/LABEL). It builds the same root as a partition image and a bundle **without** a RAM disk (no rd=md0).
+- tests/qemu/mk-m9-sd.sh: out/m9-root.hfs (64 MB, M9Root) inside a 128 MiB SD image (MBR, partition 1 type af at 1 MiB).
+- In QEMU raspi4b the SD card sits on the mmcnr host, so `pie_sdio=0` (a Blueberry Pie boot-arg) gives it to the SD driver. Kernel log: `RPiSDHCI: XY QEMU! … 128 MB`, `Waiting on … Content Apple_HFS`, `Got boot device = …/IOFDiskPartitionScheme/Untitled 1@1`, `BSD root: disk0s1`, `hfs: mounted M9Root`.
+- init changes:
+  1. The read-write remount failed with ENOENT on the disk root. mount_common() namei()s any non-NULL device path, even with MNT_UPDATE. `/dev/md0` only worked because the RAM disk node exists; the root mount's f_mntfromname is the placeholder `root_device`. init now passes fspec = NULL (no lookup) and prints f_mntfromname (statfs64) as a diagnostic.
+  2. sync() after the shell ends, then every 30 s.
+- Two boots from the same SD image: boot 1 writes `/m9.txt` (**7/7 PASS**), boot 2 reads `M9_PERSIST_42` back (**3/3 PASS**). Persistence works in QEMU.
+- The M8 RAM-disk regression with the new init is running.

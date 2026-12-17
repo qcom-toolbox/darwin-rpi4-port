@@ -1,0 +1,3 @@
+# M9 boot 1: write a file on the disk root, then leave the shell (init syncs)
+echo M9_PERSIST_$((6*7)) > /m9.txt && cat /m9.txt
+exit 0
