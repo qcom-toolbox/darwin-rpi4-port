@@ -38,6 +38,11 @@ rm -rf "$OUT"
 mkdir -p "$OUT/overlays"
 cp "$CACHE/start4.elf" "$CACHE/fixup4.dat" "$CACHE/bcm2711-rpi-4-b.dtb" "$OUT/"
 cp "$CACHE/overlays/disable-bt.dtbo" "$OUT/overlays/"
+# Our own overlays (bootloader/overlays/*.dts), compiled here; enabled only through EXTRA_CONFIG.
+command -v dtc >/dev/null || sudo -n apt-get install -y -q device-tree-compiler >/dev/null
+for s in "$REPO"/bootloader/overlays/*.dts; do
+	dtc -q -@ -I dts -O dtb -o "$OUT/overlays/$(basename "${s%.dts}").dtbo" "$s"
+done
 cp "$REPO/bootloader/american-pie/american-pie.bin" "$OUT/"
 cp "$BUNDLE" "$OUT/xnu.bundle"
 cat >"$OUT/config.txt" <<'EOF'

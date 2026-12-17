@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Raspberry Pi 4: mark the PCIe root complex (VL805 USB 3) disabled, so the kernel's
+// RPiPCIe driver does not start. Used while debugging the hardware SError at
+// RPiPCIe::start (docs/DEVLOG.md, 2026-12-17): QEMU raspi4b disables the same node,
+// and boots fine. The firmware applies it with `dtoverlay=disable-pcie`; the USB drive
+// itself is read only by the firmware, so booting from USB is unaffected.
+/dts-v1/;
+/plugin/;
+
+/ {
+	compatible = "brcm,bcm2711";
+
+	fragment@0 {
+		target-path = "/scb/pcie@7d500000";
+		__overlay__ {
+			status = "disabled";
+		};
+	};
+};

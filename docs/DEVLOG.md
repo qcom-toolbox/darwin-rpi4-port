@@ -218,3 +218,24 @@
 - No HDMI output either (not even pieboot's `-v` text), so the screen gives no information.
 - Firmware differs from Blueberry Pie's: they ship raspberrypi/firmware @12eeaa12 (1.20260521, June 2026); start4.elf, fixup4.dat and the DTB all have other hashes than our @65b6a5a7 (2026-12-14).
 - Experiment 1 staged: `total_mem=1024` (stage-pi-boot.sh got EXTRA_CONFIG). If the kernel then prints, the 8 GB layout is the cause. If not, experiment 2 is Blueberry Pie's firmware @12eeaa12.
+
+## 2026-12-17: hardware experiment 1 (total_mem=1024): the kernel boots, then an SError in RPiPCIe
+
+- Repeat boot with the original config (8 GB): identical to the first (silent after `entering kernel`). Consistent.
+- **With `total_mem=1024` the kernel runs on the real Pi 4.** RAM is reported as 0x0-0x3b280000. Output:
+  - `Darwin Kernel Version 25.5.0 … DEVELOPMENT_ARM64_BCM2711`, `RPiPlatformExpert: PSCI 0.2`, `RPiGIC: 256 interrupts` (QEMU: 224), MAC framework, BSD networking;
+  - RPiSDHCI finds an SD card (60014 MB, 50 MHz ADMA2). The SDIO Wi-Fi chip enumerates: ID 02d0:a9a6 (CYW43455), 3 functions, 41.666 MHz 4-bit;
+  - md0 is root, `hfs: mounted M8Root`, `load_init_program … /sbin/launchd`;
+  - **all 4 CPUs booted and active** (panic report CPU event history: CPU_BOOTED 0-3). First hardware evidence for M6;
+  - `cpu_features0: 0x10000`: ID_AA64ISAR0_EL1 on the real BCM2711 has CRC32 only, **no AES/SHA** (QEMU's A72 reports 0x11120). This confirms the M0 report's "no crypto extensions" and the kernel's `+nocrypto`.
+- So the **8 GB layout is the cause of the silent hang** (the kernel never reached its console). Not fixed, only avoided with total_mem=1024.
+- Then, about 16 s in, a panic on CPU 2 (and CPU 1 after the automatic reboot): `Unhandled implementation specific error`. American Pi(e) printed the previous boot's panic log after the reset, as designed.
+- tools/symbolize.sh (new; xnu code is in __TEXT_EXEC, so nm types it s/S) with the unstripped kernel:
+  - `fleh_serror → sleh_serror+0x204 → panic`: an **SError** (asynchronous external abort);
+  - taken during `RPiPCIe::start+0xac ← IOService::startCandidate`, right after the driver's first register read (`rd(PCIE_MISC_REVISION)`);
+  - other CPUs were idle or in nd6_timeout.
+- QEMU never ran this driver: QEMU's raspi4b disables the PCIe node (the "brcm,bcm2711-pcie has been disabled" warning in every QEMU log).
+- Our DTB and Blueberry Pie's (firmware @12eeaa12) are identical for /scb, pcie@7d500000 and memory, so this is not an addressing change from the newer firmware.
+- Hypothesis, not verified: after a USB boot the firmware leaves the PCIe controller in a state where its registers fault.
+- Experiment 2 staged: `total_mem=1024` plus `dtoverlay=disable-pcie` (new bootloader/overlays/disable-pcie.dts, compiled by stage-pi-boot.sh; fdtoverlay check: pcie disabled, serial0 still PL011).
+- Open: the 8 GB hang; the PCIe SError (USB 3 needs PCIe); no init output was seen before the panic.
