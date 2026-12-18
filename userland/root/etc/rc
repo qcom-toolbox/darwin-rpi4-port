@@ -3,6 +3,9 @@
 # the root read-write, while it already serves the bootstrap port. When rc exits, init starts
 # the launchd daemons (local.update: sync every 30 s) and a root shell on the console.
 echo "rc: root: $(df / | tail -1 | cut -c1-12)"
+# mkfs.hfsplus leaves the volume's root folder without an owner (shown as uid 99), and
+# Blueberry Pie's seatd refuses a socket path through a directory not owned by root (G4).
+chown root:wheel / && chmod 755 /
 /bin/hello
 hostname darwin-rpi4
 echo "rc: done"

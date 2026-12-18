@@ -684,3 +684,30 @@
   - retail XNU binaries cannot run on the A72 (M0);
   - so an open stack such as Weston is the only graphical layer possible on this Darwin.
   - The owner chose to carry on with G4.
+
+## 2026-12-18: G4, part 2: Weston on the Pi stops at seatd; where to continue
+
+- Pi (drive: root a420bc9b…, PIBOOT 12 files verified): `sh /etc/gfx-up`, then `sh /etc/weston-up`.
+  - Weston 16 loads the **pie backend** and IOSurface works (`accepting IOSurface buffers … in 11 formats`); pixman renderer.
+  - Then `Could not connect to socket /var/run/seatd.sock`, `libseat: could not open seat`, `fatal: failed to create compositor backend`.
+  - (One attempt was mistyped: `sh /etc/weston-upsh`.)
+- Causes found in QEMU (the headless backend never opens a seat, which is why the first QEMU test missed this):
+  1. Blueberry Pie's seatd needs `-p PID`: "Serve one connection from this PID. Required on PIE." (seatd.c:189).
+     - Fixed: /etc/weston-up starts the process that becomes Weston first (`sh -c "sleep 1; exec weston …" &`), then `seatd -p $! -g video`.
+  2. seatd then said `Refusing socket path /var/run/seatd.sock: Permission denied`. debian/src/pie.c pie_enter_socket_dir() requires every directory on the path to be owned by uid 0 and not group/other-writable.
+     - `ls -ld /` showed **uid 99**: mkfs.hfsplus leaves the volume's root folder without an owner, and libdmg-hfsplus has no chown.
+     - /etc/rc now runs `chown root:wheel / && chmod 755 /`, but the root had **no chown**. Added chown to userland/tools (file_cmds).
+  - A QEMU re-run with chown was in progress when the session stopped. Its result is unknown.
+- In QEMU, the pie backend fails later anyway (`pie: display protocol 1 needs planes, surfaces, timelines and atomic or copy presentation`): pie-gpud has no display there. So the next real Weston test is on the Pi.
+
+### To continue (next session)
+
+1. `wsl -d Ubuntu-26.04 -u root -- bash userland/tools/check.sh` (chown built), then rebuild the RAM-disk root (`bash build/rootfs-m8.sh`).
+   In QEMU, check that `ls -ld /` shows `root wheel` after boot and that seatd.log no longer refuses the socket path. Use `sh /etc/gfx-up >/dev/null; sh /etc/weston-up`: Weston should get past libseat and stop only at the display.
+2. M8 suite (`wsl -d Ubuntu -- bash tests/qemu/run-m8-suite.sh`); then the hardware root:
+   `ROOT_ON=disk IMG=$PWD/out/m9-hw-root.hfs BUNDLE=$PWD/out/m9-hw.bundle MANIFEST=$PWD/out/m9-hw-root.manifest LABEL=M9Root SIZE=2G bash build/rootfs-m8.sh`;
+   PIBOOT: `FALLBACK_BUNDLE=out/m8.bundle bash build/stage-pi-boot.sh out/m9-hw.bundle`.
+3. Drive on the PC: `build/prepare-m9-partition.ps1 -DiskNumber 4 -ExpectName ASM1153E -ExpectSizeGB 111.8 -Image out\m9-hw-root.hfs -Rewrite` (elevated), copy out/pi-boot/* to PIBOOT, verify against out/pi-boot.manifest.
+4. Pi: `sh /etc/gfx-up`, wait for the prompt, `sh /etc/weston-up`. Expect a full-screen weston-terminal on HDMI, typed into with the USB keyboard (tests/hw/g4-expected.txt).
+- Open items: the root keeps no symlinks from packages (fontconfig conf.d links, framework Current links); /tmp is 755, not 1777; the XNU `/private` layout is mapped, not reproduced.
+- Owner's priorities: Wi-Fi, Bluetooth, audio and V3D GPU acceleration (G5) come after the main goal.

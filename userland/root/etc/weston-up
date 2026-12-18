@@ -10,10 +10,12 @@ BACKEND=${1:-pie}
 export XDG_RUNTIME_DIR=/var/run/weston
 mkdir -p $XDG_RUNTIME_DIR && chmod 700 $XDG_RUNTIME_DIR
 export LIBSEAT_BACKEND=seatd HOME=/var/root SHELL=/bin/sh
-/usr/sbin/seatd -g video >/var/log/seatd.log 2>&1 &
-sleep 1
-/usr/bin/weston --backend=$BACKEND --renderer=pixman --shell=kiosk-shell.so --socket=wayland-0 \
-	--log=/var/log/weston.log &
+# Blueberry Pie's seatd serves one connection, from the PID given with -p ("Required on PIE"):
+# start the process that becomes Weston (exec keeps its PID) first, hand its PID to seatd, and
+# let it wait a second so that seatd's socket is there when Weston connects.
+sh -c "sleep 1; exec /usr/bin/weston --backend=$BACKEND --renderer=pixman --shell=kiosk-shell.so \
+	--socket=wayland-0 --log=/var/log/weston.log" &
+/usr/sbin/seatd -p $! -g video >/var/log/seatd.log 2>&1 &
 n=0
 while [ ! -S $XDG_RUNTIME_DIR/wayland-0 ] && [ $n -lt 20 ]; do sleep 1; n=$((n + 1)); done
 if [ -S $XDG_RUNTIME_DIR/wayland-0 ]; then
@@ -23,5 +25,6 @@ if [ -S $XDG_RUNTIME_DIR/wayland-0 ]; then
 else
 	echo "weston-up: no Wayland socket after 20 s"
 fi
+echo "weston-up: /var/log/seatd.log:"; cat /var/log/seatd.log
 echo "weston-up: /var/log/weston.log:"; cat /var/log/weston.log
 echo "weston-up: /var/log/weston-terminal.log:"; cat /var/log/weston-terminal.log 2>/dev/null

@@ -10,7 +10,7 @@ FILE_CMDS_COMMIT  := 6a87df50d2eda509e42b331e7e70bdfb74e43860
 TEXT_CMDS_COMMIT  := a11b2099c424209f312fcc18f46fc189650ed385
 
 SHELL_CMDS_WANT := uname sleep env pwd echo date hostname printenv true false yes basename dirname which kill
-FILE_CMDS_WANT  := mkdir rm cp mv ln chmod touch stat
+FILE_CMDS_WANT  := mkdir rm cp mv ln chmod chown touch stat
 TEXT_CMDS_WANT  := cat head uniq tr cut sed
 
 # M8d: tools that link Blueberry Pie's ports, built from source by build/ports.sh and unpacked
