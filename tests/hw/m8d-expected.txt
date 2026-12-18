@@ -1,0 +1,10 @@
+# M8d on the real Pi 4 (USB disk root, partition 2 = out/m9-hw-root.hfs 481a2500...): run
+#   ls -l /usr/lib/system/libsystem_c.dylib ; ls /usr/lib/system | grep -c dylib
+#   echo one two three | wc -w ; du -s /usr/lib/system ; df /
+# Also: /etc/net-up now waits for the Ethernet link before DHCP.
+-rwxr-xr-x  1 0  0
+29
+       3
+/usr/lib/system
+root_device
+net-up: en0 link up after

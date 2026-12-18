@@ -471,3 +471,16 @@
   - First run: 3 FAILs were my expectations (ls shows owners as `0 0` because there is no /etc/passwd; df names the root `root_device`).
   - A duplicated FAIL line came from my own `grep -A2`, not from the harness, which exits 1 on any FAIL.
 - Phase B (the other 16 ports) is building; libipsec is built from the `ipsec` repo.
+
+## 2026-12-18: M8d phase B: all 22 ports rebuilt from source
+
+- The other 16 ports, built with build/ports.sh in this order: xxhash, lz4, libmd, libsbuf, libsysmon, libiconv, libxml2, libedit, OpenBSM, OpenPAM, libipsec (repo `ipsec`), openssl, libarchive, ICU, CF, IOKitUser.
+  - A first loop launched from PowerShell built nothing (my quoting); run from a script file it worked.
+- **31 of their 32 packages are byte-for-byte identical to the downloads**, including openssl 3.5.9 (146 + 67 files), ICU 76142.5.1.200 (211 + 3), CoreFoundation 1153.18 (3 + 60) and IOKitUser 100231.120.3 (3 + 12).
+- The exception is libiconv 115.120.2+ds2-1 (runtime package):
+  - all 689 files it shares with the download are identical, libiconv.2.dylib included;
+  - our build has **42 extra** i18n data files (csmapper/esdb tables for the Mac Arabic, Celtic, Devanagari, Farsi, Gaelic, Gujarati, Gurmukhi, Hebrew, Inuit, Keyboard, Symbol and Thai encodings, GB12345 and DEC MCS);
+  - none are missing. Why their build lacks them is not investigated.
+- So all 22 prebuilt ports that pietoolchain downloads are now reproduced from source (out/ports/*.deb), and 43 of their 44 packages are verified identical.
+- Hardware: partition 2 rewritten with the M8d root (out/m9-hw-root.hfs 481a2500…, SHA-256 verified after writing); it also has the link-waiting net-up. PIBOOT is unchanged (same kernel bundle 8a33154a…). tests/hw/m8d-expected.txt added.
+- M8 regression on the M8d root: M8rw 6/6, M8a 10/10, M8b 6/6 PASS (M8c running).
