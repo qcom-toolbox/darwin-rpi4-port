@@ -43,6 +43,11 @@ make -s -C "$REPO/userland/m8-init"
 make -s -C "$REPO/userland/hello"
 make -s -C "$REPO/userland/sh"
 make -s -C "$REPO/userland/smptest"
+make -s -C "$REPO/userland/kextload"
+make -s -C "$REPO/userland/net"
+NET_ROOT=$REPO/userland/net/obj/root
+KEXTS=$REPO/out/kexts
+[ -d "$KEXTS/PIEEthernet.kext" ] || { echo "no $KEXTS (run KEXTS=1 build/xnu-bcm2711.sh)" >&2; exit 1; }
 make -s -C "$REPO/userland/tools"
 TOOLS_ROOT=$REPO/userland/tools/obj/root
 
@@ -79,16 +84,20 @@ echo "/sbin/launchd <- userland/m8-init" >>"$MANIFEST"
 echo "/bin/hello <- userland/hello" >>"$MANIFEST"
 echo "/bin/sh <- userland/sh (shell_cmds @1a96a6fa, NO_HISTORY)" >>"$MANIFEST"
 echo "/bin/smptest <- userland/smptest" >>"$MANIFEST"
+echo "/sbin/kextload <- userland/kextload" >>"$MANIFEST"
+for t in ifconfig ping route; do echo "/sbin/$t <- userland/net (network_cmds @22e2d044)" >>"$MANIFEST"; done
+echo "/etc/net-up <- userland/root" >>"$MANIFEST"
+for k in System IONetworkingFamily PIEEthernet; do echo "/System/Library/Extensions/$k.kext <- out/kexts (build/xnu-bcm2711.sh KEXTS=1)" >>"$MANIFEST"; done
 resolve /usr/lib/dyld
 mapfile -t TOOL_FILES < <(cd "$TOOLS_ROOT" && find . -type f | sed 's|^\.||' | sort)
 for t in "${TOOL_FILES[@]}"; do echo "$t <- userland/tools" >>"$MANIFEST"; done
 echo "/etc/motd <- userland/root" >>"$MANIFEST"
-closure "$REPO/userland/hello/hello" "$REPO/userland/sh/sh" "$REPO/userland/smptest/smptest" "${TOOL_FILES[@]/#/$TOOLS_ROOT}"
+closure "$REPO/userland/hello/hello" "$REPO/userland/sh/sh" "$REPO/userland/smptest/smptest" "$REPO/userland/kextload/kextload" "$NET_ROOT"/sbin/* "${TOOL_FILES[@]/#/$TOOLS_ROOT}"
 
 rm -f "$IMG"
 truncate -s "$SIZE" "$IMG"
 mkfs.hfsplus -v "$LABEL" "$IMG" >/dev/null
-for d in /bin /sbin /dev /tmp /etc /usr /usr/bin /usr/lib /usr/lib/system; do
+for d in /bin /sbin /dev /tmp /etc /usr /usr/bin /usr/lib /usr/lib/system /System /System/Library /System/Library/Extensions; do
 	"$HFSPLUS" "$IMG" mkdir "$d"
 done
 add() { "$HFSPLUS" "$IMG" add "$1" "$2"; "$HFSPLUS" "$IMG" chmod "$3" "$2"; }
@@ -96,6 +105,14 @@ add "$REPO/userland/m8-init/launchd" /sbin/launchd 755
 add "$REPO/userland/hello/hello" /bin/hello 755
 add "$REPO/userland/sh/sh" /bin/sh 755
 add "$REPO/userland/smptest/smptest" /bin/smptest 755
+add "$REPO/userland/kextload/kextload" /sbin/kextload 755
+for t in ifconfig ping route; do add "$NET_ROOT/sbin/$t" "/sbin/$t" 755; done
+add "$REPO/userland/root/etc/net-up" /etc/net-up 755
+for k in System IONetworkingFamily PIEEthernet; do
+	"$HFSPLUS" "$IMG" mkdir "/System/Library/Extensions/$k.kext"   # addall needs the target to exist
+	"$HFSPLUS" "$IMG" addall "$KEXTS/$k.kext" "/System/Library/Extensions/$k.kext" >/dev/null
+done
+"$HFSPLUS" "$IMG" ls /System/Library/Extensions
 for t in "${TOOL_FILES[@]}"; do add "$TOOLS_ROOT$t" "$t" 755; done
 add "$REPO/userland/root/etc/motd" /etc/motd 644
 for name in "${!FILE_OF[@]}"; do

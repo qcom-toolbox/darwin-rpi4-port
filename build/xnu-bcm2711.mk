@@ -73,6 +73,18 @@ $(KERNEL_OUT): $(W)/stamp-libs $(W)/stamp-ours FORCE
 		OBJROOT=$(KB)/$(SOC)/obj SYMROOT=$(KB)/$(SOC)/sym DSTROOT=$(KB)/$(SOC)/dst \
 		KERNEL_BUILD_OBJROOT=/usr/src/pie/obj/DEVELOPMENT_ARM64_$(UC)
 
+# 4. M10 Ethernet: System.kext (the kernel's interface kexts, from this build's symbol sets),
+# IONetworkingFamily.kext and PIEEthernet.kext (RPiGENET + RPiPHY for the Pi 4), as in
+# Blueberry Pie's debian/rules, BCM2711 only. Output: $(KX)/{system/bcm2711,IONetworkingFamily,Ethernet}.
+KX := $(W)/kexts
+kexts: $(KERNEL_OUT)
+	PIE_REPRO_SOURCE=$(T)/src KERNEL_BUILD=$(KB) KEXT_OBJ=$(KX)/IONetworkingFamily KEXT_SOCS=$(SOC) \
+		$(K)/build-ionetworking-kext.sh
+	$(MAKE) -s -f $(K)/kext.mk KEXT=PIEEthernet KEXT_OBJ=$(KX)/Ethernet KEXT_PLIST=$(CURDIR)/kexts/Ethernet/Info.plist \
+		KEXT_SOURCES="$(addprefix $(CURDIR)/kexts/Ethernet/,RPiGENET.cpp RPiGEM.cpp RPiPHY.cpp VirtioMMIONet.cpp)" \
+		KEXT_LIBDIRS="$(KX)/IONetworkingFamily" KERNEL_BUILD=$(KB) KEXT_SOCS=$(SOC) all
+	$(K)/mksystemkext.sh $(KB)/$(SOC)/obj/DEVELOPMENT_ARM64_$(UC)/config $(KX)/system/$(SOC)
+
 # xnu's own make decides what to rebuild.
 FORCE:
-.PHONY: kernel FORCE
+.PHONY: kernel kexts FORCE

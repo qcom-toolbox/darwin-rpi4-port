@@ -14,7 +14,7 @@ SRC=${QEMU_SRC:-$HOME/build/qemu-$QEMU_TAG}
 PREFIX=${QEMU_PREFIX:-$HOME/opt/qemu-$QEMU_TAG}
 
 sudo apt-get install -y -q git build-essential ninja-build pkg-config python3-venv \
-    libglib2.0-dev libpixman-1-dev flex bison
+    libglib2.0-dev libpixman-1-dev flex bison libslirp-dev
 
 if [ ! -d "$SRC/.git" ]; then
 	git clone -q --depth 1 --branch "$QEMU_TAG" https://gitlab.com/qemu-project/qemu.git "$SRC"
@@ -24,7 +24,7 @@ test "$(git -C "$SRC" rev-parse HEAD)" = "$QEMU_COMMIT" || { echo "unexpected QE
 mkdir -p "$SRC/build"
 cd "$SRC/build"
 ../configure --prefix="$PREFIX" --target-list=aarch64-softmmu \
-    --disable-docs --disable-werror --disable-gtk --disable-sdl --disable-vnc
+    --disable-docs --disable-werror --disable-gtk --disable-sdl --disable-vnc --enable-slirp
 make -j"$(nproc)"
 make install
 

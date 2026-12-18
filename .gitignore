@@ -20,3 +20,5 @@
 # Hardware serial captures (they contain board identifiers such as the MAC address)
 /tests/hw/logs/
 /userland/smptest/smptest
+/userland/kextload/kextload
+/userland/net/obj/

@@ -1,0 +1,6 @@
+# M10 Ethernet smoke test on QEMU virt (virtio-net, user networking): load the stack, configure
+# the address QEMU's DHCP would give (10.0.2.15/24), ping the gateway.
+sh /etc/net-up
+/sbin/ifconfig en0 10.0.2.15 netmask 255.255.255.0 up
+/sbin/route add default 10.0.2.2
+/sbin/ping -c 3 10.0.2.2

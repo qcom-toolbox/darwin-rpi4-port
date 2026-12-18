@@ -26,6 +26,14 @@ git -C "$SRC" submodule update -q --init --depth 1 --jobs 8
 git -C "$SRC" submodule status
 
 make -f "$REPO/build/xnu-bcm2711.mk" -C "$SRC" kernel JOBS="$JOBS" OURS="$REPO"
+if [ "${KEXTS:-0}" = 1 ]; then
+	make -f "$REPO/build/xnu-bcm2711.mk" -C "$SRC" kexts JOBS="$JOBS" OURS="$REPO"
+	KX=$SRC/debian/build/kexts
+	rm -rf "$REPO/out/kexts" && mkdir -p "$REPO/out/kexts"
+	cp -R "$KX/system/bcm2711/System.kext" "$KX/IONetworkingFamily/IONetworkingFamily.kext" \
+		"$KX/Ethernet/PIEEthernet.kext" "$REPO/out/kexts/"
+	find "$REPO/out/kexts" -maxdepth 3 -name Info.plist | sort
+fi
 
 K=$SRC/debian/build/kernels/bcm2711/obj/DEVELOPMENT_ARM64_BCM2711/kernel.development.bcm2711
 mkdir -p "$REPO/out/xnu"

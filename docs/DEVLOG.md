@@ -393,3 +393,17 @@
   - `M6: PASS`.
 - So the scheduler runs work on all four Cortex-A72 cores in parallel, and LL/SC atomics, mutexes and cache coherency are correct across cores on the real BCM2711. tests/hw/m6-expected.txt was added.
 - Console note: a console window closed with Ctrl+] leaves an empty PowerShell window; starting a fresh console replaces it.
+
+## 2026-12-18: M10 Ethernet, part 1: kexts, a CF-free kext loader, network tools
+
+- How Blueberry Pie loads kexts (debian/changelog, blueberrypieos/kext-tools @0c023f0): /etc/rc runs their kextload/kextd. kextload sends an **mkext 2** archive to `kext_request()`: the kext, its library kexts, and the running kernel's interface kexts from System.kext. The kernel links them with kxld, starts them, and matches their personalities.
+  - Their tools link CoreFoundation and IOKit.framework, which are prebuilt ports in our SDK. But they only use CF/IOKit to edit and serialize the plist.
+- build/xnu-bcm2711.mk `kexts` target (from their debian/rules, BCM2711 only), run by `KEXTS=1 build/xnu-bcm2711.sh`, into out/kexts:
+  - System.kext (mksystemkext.sh: KPI pseudo-kexts with symbol sets, including PIE.kext = com.blueberrypieos.kpi.platform);
+  - IONetworkingFamily.kext (3.4);
+  - PIEEthernet.kext (com.blueberrypieos.driver.Ethernet: RPiGENET `brcm,bcm2711-genet-v5`, RPiGEM, VirtioMMIONet `virtio,mmio`).
+- userland/kextload: **our own CF-free kextload** (libSystem only, 51 KB). It writes the mkext 2 header, file entries and XML plist as text (each Info.plist's top-level dict plus the _MKEXT keys), sends a Load request with matching, and prints the kernel log and the result. The format is from their BSD-2 mkext.c and kext.h, cited in the source.
+- userland/net: ifconfig, ping, route from blueberrypieos/network_cmds @22e2d044 with its Debian patch series; network_cmds_lib built from source. All link only libSystem.
+- Root (rootfs-m8.sh): /sbin/{kextload,ifconfig,ping,route}, /etc/net-up (loads the 7 interface kexts plus IONetworkingFamily plus PIEEthernet, then ifconfig -a), /System/Library/Extensions/{System,IONetworkingFamily,PIEEthernet}.kext. 73 manifest entries, no prebuilt ports.
+- tests/qemu/run-virt.sh: INPUT typing, expected-line checks, NET=1 (virtio-net on QEMU user networking).
+  - The first run failed: our QEMU had no `user` network backend. build/qemu.sh now installs libslirp-dev and configures with --enable-slirp; QEMU is being rebuilt.

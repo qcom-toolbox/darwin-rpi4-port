@@ -1,0 +1,11 @@
+#!/bin/sh
+# M10: load the Ethernet stack (IONetworkingFamily + PIEEthernet: GENET on the Pi 4,
+# virtio-net on QEMU virt) with our CF-free /sbin/kextload, then list the interfaces.
+#   sh /etc/net-up
+E=/System/Library/Extensions
+P=$E/System.kext/PlugIns
+/sbin/kextload -b com.blueberrypieos.driver.Ethernet \
+	$P/Libkern.kext $P/Mach.kext $P/BSDKernel.kext $P/IOKit.kext $P/Private.kext \
+	$P/Unsupported.kext $P/PIE.kext $E/IONetworkingFamily.kext $E/PIEEthernet.kext
+sleep 3
+/sbin/ifconfig -a
