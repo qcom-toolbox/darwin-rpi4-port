@@ -484,3 +484,14 @@
 - So all 22 prebuilt ports that pietoolchain downloads are now reproduced from source (out/ports/*.deb), and 43 of their 44 packages are verified identical.
 - Hardware: partition 2 rewritten with the M8d root (out/m9-hw-root.hfs 481a2500…, SHA-256 verified after writing); it also has the link-waiting net-up. PIBOOT is unchanged (same kernel bundle 8a33154a…). tests/hw/m8d-expected.txt added.
 - M8 regression on the M8d root: M8rw 6/6, M8a 10/10, M8b 6/6, M8c 7/7, all PASS.
+
+## 2026-12-18: M8d works on the real Raspberry Pi 4; net-up gets a lease first time
+
+- Booted from the USB drive with the M8d root (481a2500…). The owner pasted the test commands in one go, so the console echo interleaves with the output; every result is correct:
+  - `ls -l` printed `-rwxr-xr-x  1 0  0  932480 Dec 18  2026 …/libsystem_c.dylib`;
+  - `ls | grep -c dylib` printed 29;
+  - `wc -w` printed 3;
+  - `du -s /usr/lib/system` printed 12168;
+  - `df /` printed `root_device 4194304 512-blocks, 100752 used, 3%`, mounted on /.
+- `sh /etc/net-up`: `RPiGENET: link up, 1000 Mb/s, full duplex`, then `net-up: en0 link up after 4 s`, then the DHCP lease 192.168.1.100/24 from 192.168.1.1 on the **first attempt** (earlier, dhcpc had started before the link was up). The link-wait fix is confirmed on hardware.
+- tests/hw/m8d-expected.txt: all lines found in the log.
