@@ -432,3 +432,12 @@
   - The hardware image with it is built (out/m9-hw-root.hfs), but **not yet on the drive** and not yet re-tested on hardware.
 - Not yet known: why the link took that long. It may have been the owner re-seating the cable; no timestamps.
 - tests/hw/m10-ethernet-expected.txt added.
+
+## 2026-12-18: M10 video, part 1: no picture on HDMI0, even from the firmware
+
+- The owner's monitor is on HDMI0 (next to USB-C), the right port. They have never seen a picture there, not even the firmware's.
+- Framebuffer per hardware boot, from the logs:
+  - 17 Dec boots: mostly `pieboot: framebuffer … 1824x984` (1920x1080 minus overscan), some 640x480 and 1184x624. Even then the owner saw nothing.
+  - All boots since about 20:30 on 17 Dec, including today: `bcm2708_fb.fbwidth=0 fbheight=0`; the firmware detected no display at power-on, and American Pi(e) got no framebuffer.
+- Because the firmware itself shows nothing, the first suspect is the HDMI link or settings, not our code. Experiment staged (EXTRA_CONFIG): `hdmi_force_hotplug=1`, `hdmi_drive=2` (HDMI, not DVI), `hdmi_group=1` + `hdmi_mode=16` (CEA 1080p60), `disable_overscan=1`.
+- If this works, the firmware's rainbow square appears at power-on, then American Pi(e)'s `-v` text, then the kernel's console.
