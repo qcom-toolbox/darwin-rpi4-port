@@ -13,9 +13,21 @@ SHELL_CMDS_WANT := uname sleep env pwd echo date hostname printenv true false ye
 FILE_CMDS_WANT  := mkdir rm cp mv ln chmod touch stat
 TEXT_CMDS_WANT  := cat head uniq tr cut sed
 
+# M8d: tools that link Blueberry Pie's ports, built from source by build/ports.sh and unpacked
+# into out/ports-root (never the SDK's downloaded copies).
+PORTS_ROOT ?= $(abspath $(CURDIR)/../../out/ports-root)
+PORT_LIBS  := -lutil -lcurses -lxo -lz -lbz2 -llzma
+FILE_CMDS_PORTS_WANT := ls du df
+TEXT_CMDS_PORTS_WANT := tail wc grep
+
 OBJ := $(CURDIR)/obj
 
-all: shell_cmds file_cmds text_cmds
+all: shell_cmds file_cmds text_cmds ports-tools
+
+ports-tools: fetch-file_cmds fetch-text_cmds
+	[ -d $(PORTS_ROOT)/usr/lib ] || { echo "no $(PORTS_ROOT) (build/ports.sh, then build/ports-root.sh)" >&2; exit 1; }
+	$(MAKE) -f $(CURDIR)/tools.mk S=$(BUILD)/file_cmds OBJ=$(OBJ) WANT="$(FILE_CMDS_PORTS_WANT)" ALLOWED_LIBS="$(PORT_LIBS)" PORTS_ROOT=$(PORTS_ROOT)
+	$(MAKE) -f $(CURDIR)/tools.mk S=$(BUILD)/text_cmds OBJ=$(OBJ) WANT="$(TEXT_CMDS_PORTS_WANT)" ALLOWED_LIBS="$(PORT_LIBS)" PORTS_ROOT=$(PORTS_ROOT)
 
 fetch-%:
 	[ -d $(BUILD)/$*/.git ] || git clone -q https://github.com/blueberrypieos/$* $(BUILD)/$*
@@ -28,4 +40,4 @@ shell_cmds file_cmds text_cmds: %: fetch-%
 clean:
 	rm -rf $(OBJ)
 
-.PHONY: all clean shell_cmds file_cmds text_cmds
+.PHONY: all clean shell_cmds file_cmds text_cmds ports-tools

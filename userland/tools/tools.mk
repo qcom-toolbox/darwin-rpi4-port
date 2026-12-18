@@ -19,8 +19,17 @@ CFLAGS  := -arch arm64 -mcpu=cortex-a72+nocrypto -isysroot $(SDK) -mmacosx-versi
            -isystem $(SDK)/usr/local/include -Wno-deprecated-non-prototype
 LDFLAGS := -arch arm64 -isysroot $(SDK) -mmacosx-version-min=26.5 -Wl,-adhoc_codesign
 
+# M8d: libraries a tool may link besides libSystem, taken from PORTS_ROOT (our from-source
+# builds of Blueberry Pie's ports, build/ports.sh, unpacked) and never from the SDK's copies.
+ALLOWED_LIBS ?=
+PORTS_ROOT   ?=
+ifneq ($(strip $(ALLOWED_LIBS)),)
+CFLAGS  += -I$(PORTS_ROOT)/usr/include
+LDFLAGS += -L$(PORTS_ROOT)/usr/lib -Wl,-search_paths_first
+endif
+
 $(foreach t,$(WANT),$(if $(filter $(t),$(TOOLS)),,$(error $(t) is not a tool of $(S))))
-$(foreach t,$(WANT),$(if $(strip $($(t)_LIBS)),$(error $(t) links $($(t)_LIBS): not libSystem-only)))
+$(foreach t,$(WANT),$(if $(filter-out $(ALLOWED_LIBS),$($(t)_LIBS)),$(error $(t) links $(filter-out $(ALLOWED_LIBS),$($(t)_LIBS)): not allowed)))
 $(foreach t,$(WANT),$(if $(filter %.y %.l %.cc %.cpp,$($(t)_SRCS)),$(error $(t) needs yacc/lex/C++)))
 
 define tool_rules
@@ -30,7 +39,7 @@ $(OBJ)/$(1)/%.o: $(S)/%.c
 	$(CC) $(CFLAGS) $$($(1)_FLAGS) -c $$< -o $$@
 $(OBJ)/root/$$($(1)_DIR)/$(1): $$($(1)_OBJS)
 	@mkdir -p $$(dir $$@)
-	$(CC) $(LDFLAGS) $$^ -o $$@
+	$(CC) $(LDFLAGS) $$^ $$($(1)_LIBS) -o $$@
 endef
 $(foreach t,$(WANT),$(eval $(call tool_rules,$(t))))
 

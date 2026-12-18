@@ -457,3 +457,17 @@
   - Typing on it: the owner reports it works. The log shows the typed `wwwwww` (`/bin/sh: wwwwww: not found`) and `uname -a` with its output, echoed on the console.
 - With Ethernet, the 1080p HDMI console and the USB keyboard all working, the Pi runs as a standalone Darwin machine (keyboard + monitor + network); the serial cable is no longer needed for use, only for logs.
 - tests/hw/m10-keyboard-expected.txt added.
+
+## 2026-12-18: M8d phase A: six ports rebuilt from source, identical to the downloads; ls/grep/tail/wc/du/df
+
+- build/ports.sh builds a Blueberry Pie port from source at the exact version pietoolchain pins (git tag `blueberry-pie-os/<version>`, debian/patches applied with quilt; `PIE_FULL_SOURCE=1 dpkg-buildpackage -a darwin-arm64 -b -us -uc -d`). It then unpacks ours and the downloaded .deb and compares every file's SHA-256.
+- **All 12 packages of phase A are byte-for-byte IDENTICAL to the downloads:**
+  - libutil 73+ds1-2 (2 + 5 files), ncurses 79+ds1-1 (2543 + 13), libxo 1.7.5+ds1-1 (32 + 3), zlib 1.2.12+ds1-2 (2 + 5), bzip2 49+ds1-1 (11 + 2), xz 5.8.1+ds2-1 (14 + 16).
+  - So Blueberry Pie's builds are reproducible, and these downloads are independently verified.
+- build/ports-root.sh unpacks our builds into out/ports-root.
+- userland/tools: an ALLOWED_LIBS/PORTS_ROOT mode links against out/ports-root, never the SDK's copies. Built: ls (libutil, ncurses), df (libxo, libutil), du, tail (libutil), wc (libxo), grep (zlib, bzip2, xz). check.sh: 35 tools; 6 link from-source port libraries; nothing else beyond libSystem.
+- rootfs-m8.sh resolve(): port libraries come from out/ports-root, recorded in the manifest as "built from source". The prebuilt-port refusal stays for pkgroot. 88 manifest entries.
+- QEMU raspi4b tests/qemu/M8d-*: `ls -l`, `ls | grep -c dylib` (29), `wc -w` (3), `tail`, `du -s`, `df /` (root_device): **7/7 PASS**.
+  - First run: 3 FAILs were my expectations (ls shows owners as `0 0` because there is no /etc/passwd; df names the root `root_device`).
+  - A duplicated FAIL line came from my own `grep -A2`, not from the harness, which exits 1 on any FAIL.
+- Phase B (the other 16 ports) is building; libipsec is built from the `ipsec` repo.

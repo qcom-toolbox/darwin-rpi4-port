@@ -52,10 +52,17 @@ KEXTS=$REPO/out/kexts
 make -s -C "$REPO/userland/tools"
 TOOLS_ROOT=$REPO/userland/tools/obj/root
 
-# install_name -> pkgroot file, refusing ports.
+# install_name -> file. Port libraries come from out/ports-root (our from-source builds,
+# build/ports.sh; M8d); anything else from pietoolchain's pkgroot, refusing its prebuilt ports.
+PORTS_ROOT=${PORTS_ROOT:-$REPO/out/ports-root}
 declare -A FILE_OF
 resolve() {
 	local name=$1 hit proj
+	if [ -e "$PORTS_ROOT$name" ]; then
+		FILE_OF[$name]=$PORTS_ROOT$name
+		echo "$name <- out/ports-root (built from source, build/ports.sh)" >>"$MANIFEST"
+		return
+	fi
 	hit=$(find "$PKGROOT" -path "*$name" -not -type d -print -quit)
 	[ -n "$hit" ] || { echo "rootfs-m8: $name not found in pkgroot" >&2; exit 1; }
 	proj=${hit#"$PKGROOT"/}; proj=${proj%%/*}

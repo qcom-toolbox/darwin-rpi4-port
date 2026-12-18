@@ -1,0 +1,10 @@
+# M8d on QEMU raspi4b: ls (libutil, ncurses), grep (zlib, bzip2, xz), wc (libxo), tail (libutil),
+# du (libutil), df (libxo, libutil) run from the shell. Owners show as 0 0 (no /etc/passwd yet);
+# df shows the root as root_device, the kernel's name for it.
+-rwxr-xr-x  1 0  0
+/usr/lib/system/libsystem_c.dylib
+29
+       3
+M8c motd:
+/usr/lib/system
+root_device
