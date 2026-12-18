@@ -3,7 +3,9 @@
  * kextload (darwin-rpi4-port): load kernel extensions without CoreFoundation or IOKit.framework,
  * so that nothing on the root comes from prebuilt binaries (docs/M8-plan.md, ADR 0002).
  *
- *   kextload [-n] -b BUNDLE.ID KEXT_DIR...
+ *   kextload [-nv] -b BUNDLE.ID KEXT_DIR...
+ *
+ * The kernel's log of the load is printed with -v, or when the load fails.
  *
  * Every kext the load needs is named on the command line: the kernel's interface kexts
  * (System.kext/PlugIns/... for the com.apple.kpi.* and com.blueberrypieos.kpi.* libraries),
@@ -144,14 +146,15 @@ static void xml_escape(struct buf *b, const char *s)
 int main(int argc, char **argv)
 {
 	const char *id = NULL;
-	int no_matching = 0, i = 1;
+	int no_matching = 0, verbose = 0, i = 1;
 	for (; i < argc && argv[i][0] == '-'; i++) {
 		if (!strcmp(argv[i], "-b") && i + 1 < argc) id = argv[++i];
 		else if (!strcmp(argv[i], "-n")) no_matching = 1;
-		else die("%s", "usage: kextload [-n] -b BUNDLE.ID KEXT_DIR...");
+		else if (!strcmp(argv[i], "-v")) verbose = 1;
+		else die("%s", "usage: kextload [-nv] -b BUNDLE.ID KEXT_DIR...");
 	}
 	int nkexts = argc - i;
-	if (!id || nkexts < 1 || nkexts > MAX_KEXTS) die("%s", "usage: kextload [-n] -b BUNDLE.ID KEXT_DIR...");
+	if (!id || nkexts < 1 || nkexts > MAX_KEXTS) die("%s", "usage: kextload [-nv] -b BUNDLE.ID KEXT_DIR...");
 
 	struct buf mk = {0}, pl = {0};
 	uint8_t zero[MKEXT_HDR] = {0};
@@ -205,7 +208,9 @@ int main(int argc, char **argv)
 			puts_b(&pl, "</string>");
 		}
 		puts_b(&pl, "</dict>");
-		printf("kextload: + %s%s\n", dir, exec_off >= 0 ? "" : " (no executable)");
+		if (verbose) {
+			printf("kextload: + %s%s\n", dir, exec_off >= 0 ? "" : " (no executable)");
+		}
 		free(exe);
 		free(xml);
 	}
@@ -240,8 +245,16 @@ int main(int argc, char **argv)
 	/* user_log_flags 0xffff: ask for the kernel's load messages in log_data. */
 	kern_return_t kr = kext_request(mach_host_self(), 0xffffu, (vm_offset_t)mk.p, (mach_msg_type_number_t)mk.len,
 	    &resp, &resp_n, &logd, &log_n, &op);
-	if (logd && log_n) {
-		printf("kextload: kernel log:\n%.*s\n", (int)log_n, (const char *)logd);
+	if (logd && log_n && (verbose || kr != KERN_SUCCESS || op != 0)) {
+		/* The log is a serialized OSArray (flags, then message strings): print the strings. */
+		const char *p = (const char *)logd, *end = p + log_n;
+		while ((p = strstr(p, "<string")) != NULL && p < end) {
+			const char *s = strchr(p, '>');
+			const char *e = s ? strstr(s, "</string>") : NULL;
+			if (!e || e > end) break;
+			printf("kernel: %.*s\n", (int)(e - s - 1), s + 1);
+			p = e;
+		}
 	}
 	if (kr != KERN_SUCCESS) {
 		printf("kextload: kext_request failed: 0x%x\n", kr);

@@ -407,3 +407,16 @@
 - Root (rootfs-m8.sh): /sbin/{kextload,ifconfig,ping,route}, /etc/net-up (loads the 7 interface kexts plus IONetworkingFamily plus PIEEthernet, then ifconfig -a), /System/Library/Extensions/{System,IONetworkingFamily,PIEEthernet}.kext. 73 manifest entries, no prebuilt ports.
 - tests/qemu/run-virt.sh: INPUT typing, expected-line checks, NET=1 (virtio-net on QEMU user networking).
   - The first run failed: our QEMU had no `user` network backend. build/qemu.sh now installs libslirp-dev and configures with --enable-slirp; QEMU is being rebuilt.
+
+## 2026-12-18: M10 Ethernet, part 2: works in QEMU (virtio-net), DHCP added
+
+- QEMU's build lacked user-mode networking ("network backend 'user' is not compiled into this binary"). build/qemu.sh: libslirp-dev plus --enable-slirp; QEMU rebuilt.
+- First run: our kextload loaded everything. The kernel log reported dependencies resolved, IONetworkingFamily linked by kxld (91 pages) and started, PIEEthernet linked (26 pages), 3 personalities sent and matching started, result 0x0.
+  - But VirtioMMIONet refused QEMU's legacy virtio-mmio. run-virt.sh now passes `-global virtio-mmio.force-legacy=false`.
+- Then en0 appeared (`ether 52:54:00:12:34:56`); a static address plus route plus `ping -c 3 10.0.2.2` gave **3/3, 0% loss**.
+- userland/dhcpc: Blueberry Pie's DHCP client @0818ded0, libSystem only. /etc/net-up = kextload + `dhcpc -1 -t 30 en0` + `ifconfig en0`. The root has /var/run/dhcpc and /var/db.
+- kextload: the kernel log (a serialized OSArray) is printed as `kernel: …` lines, and only with -v or on failure.
+  - The first net-up piped kextload into `tail`, which is not on the root (it needs libutil, so it waits for M8d), so its output went nowhere; the pipe was removed.
+  - A Python edit of mine first aborted on its own uniqueness check (the usage string occurs twice) and nothing was changed; it was redone.
+- tests/qemu/M10net-virt-*: QEMU virt NET=1, `sh /etc/net-up` then `ping -c 3 10.0.2.2`: **4/4 PASS** (loaded, ether, inet 10.0.2.15 by DHCP, 3/3 ping).
+- Hardware root image rebuilt with the network stack (2 GiB); M8 regression running.

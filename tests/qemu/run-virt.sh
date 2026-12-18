@@ -18,7 +18,8 @@ mkdir -p "$ROOT/tests/qemu/logs"
 LOG=$ROOT/tests/qemu/logs/virt-$(date -u +%Y%m%dT%H%M%SZ).log
 echo "# virt mem=$MEM bundle=$(basename "$BUNDLE") append='$APPEND' net=${NET:-0}" >"$LOG"
 NETARGS=()
-[ "${NET:-0}" = 1 ] && NETARGS=(-netdev user,id=n0 -device virtio-net-device,netdev=n0)
+# PIEEthernet's VirtioMMIONet needs modern (version 2) virtio-mmio, not QEMU's legacy default.
+[ "${NET:-0}" = 1 ] && NETARGS=(-global virtio-mmio.force-legacy=false -netdev user,id=n0 -device virtio-net-device,netdev=n0)
 
 feed() {
 	if [ -n "${INPUT:-}" ]; then

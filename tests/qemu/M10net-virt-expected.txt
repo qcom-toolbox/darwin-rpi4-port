@@ -1,0 +1,5 @@
+# M10 on QEMU virt: kexts load through our kextload, en0 gets 10.0.2.15 by DHCP, ping works.
+kextload: com.blueberrypieos.driver.Ethernet: result 0x0 (loaded)
+ether 52:54:00:12:34:56
+inet 10.0.2.15
+3 packets transmitted, 3 packets received, 0.0% packet loss

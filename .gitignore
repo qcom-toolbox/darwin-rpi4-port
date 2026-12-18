@@ -22,3 +22,4 @@
 /userland/smptest/smptest
 /userland/kextload/kextload
 /userland/net/obj/
+/userland/dhcpc/obj/

@@ -45,6 +45,7 @@ make -s -C "$REPO/userland/sh"
 make -s -C "$REPO/userland/smptest"
 make -s -C "$REPO/userland/kextload"
 make -s -C "$REPO/userland/net"
+make -s -C "$REPO/userland/dhcpc"
 NET_ROOT=$REPO/userland/net/obj/root
 KEXTS=$REPO/out/kexts
 [ -d "$KEXTS/PIEEthernet.kext" ] || { echo "no $KEXTS (run KEXTS=1 build/xnu-bcm2711.sh)" >&2; exit 1; }
@@ -87,17 +88,18 @@ echo "/bin/smptest <- userland/smptest" >>"$MANIFEST"
 echo "/sbin/kextload <- userland/kextload" >>"$MANIFEST"
 for t in ifconfig ping route; do echo "/sbin/$t <- userland/net (network_cmds @22e2d044)" >>"$MANIFEST"; done
 echo "/etc/net-up <- userland/root" >>"$MANIFEST"
+echo "/sbin/dhcpc <- userland/dhcpc (blueberrypieos/dhcpc @0818ded0)" >>"$MANIFEST"
 for k in System IONetworkingFamily PIEEthernet; do echo "/System/Library/Extensions/$k.kext <- out/kexts (build/xnu-bcm2711.sh KEXTS=1)" >>"$MANIFEST"; done
 resolve /usr/lib/dyld
 mapfile -t TOOL_FILES < <(cd "$TOOLS_ROOT" && find . -type f | sed 's|^\.||' | sort)
 for t in "${TOOL_FILES[@]}"; do echo "$t <- userland/tools" >>"$MANIFEST"; done
 echo "/etc/motd <- userland/root" >>"$MANIFEST"
-closure "$REPO/userland/hello/hello" "$REPO/userland/sh/sh" "$REPO/userland/smptest/smptest" "$REPO/userland/kextload/kextload" "$NET_ROOT"/sbin/* "${TOOL_FILES[@]/#/$TOOLS_ROOT}"
+closure "$REPO/userland/hello/hello" "$REPO/userland/sh/sh" "$REPO/userland/smptest/smptest" "$REPO/userland/kextload/kextload" "$NET_ROOT"/sbin/* "$REPO/userland/dhcpc/obj/dhcpc" "${TOOL_FILES[@]/#/$TOOLS_ROOT}"
 
 rm -f "$IMG"
 truncate -s "$SIZE" "$IMG"
 mkfs.hfsplus -v "$LABEL" "$IMG" >/dev/null
-for d in /bin /sbin /dev /tmp /etc /usr /usr/bin /usr/lib /usr/lib/system /System /System/Library /System/Library/Extensions; do
+for d in /bin /sbin /dev /tmp /etc /usr /usr/bin /usr/lib /usr/lib/system /System /System/Library /System/Library/Extensions /var /var/run /var/run/dhcpc /var/db; do
 	"$HFSPLUS" "$IMG" mkdir "$d"
 done
 add() { "$HFSPLUS" "$IMG" add "$1" "$2"; "$HFSPLUS" "$IMG" chmod "$3" "$2"; }
@@ -108,6 +110,7 @@ add "$REPO/userland/smptest/smptest" /bin/smptest 755
 add "$REPO/userland/kextload/kextload" /sbin/kextload 755
 for t in ifconfig ping route; do add "$NET_ROOT/sbin/$t" "/sbin/$t" 755; done
 add "$REPO/userland/root/etc/net-up" /etc/net-up 755
+add "$REPO/userland/dhcpc/obj/dhcpc" /sbin/dhcpc 755
 for k in System IONetworkingFamily PIEEthernet; do
 	"$HFSPLUS" "$IMG" mkdir "/System/Library/Extensions/$k.kext"   # addall needs the target to exist
 	"$HFSPLUS" "$IMG" addall "$KEXTS/$k.kext" "/System/Library/Extensions/$k.kext" >/dev/null
