@@ -3,3 +3,11 @@
 # /usr/libexec/pie-gpud/pie-gpud-displaytest flip 10   (and watch HDMI)
 PIEGfx: SoC=2711
 com.blueberrypieos.system.gpud
+display driver piegpu-vc4 loaded
+[drm] Initialized vc4
+display service checked in name=com.blueberrypieos.system.gpud.display
+SetConsoleMode 1920x1080 result=0
+ConsoleShown result=0
+Hello version=1 available=1
+gpud-planes: seconds=10 commits=
+display underflows=0

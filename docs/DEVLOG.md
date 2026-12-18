@@ -654,3 +654,10 @@
 - **pie-gpud now draws the console through vc4 itself**, instead of the firmware's framebuffer.
 - `/usr/libexec/pie-gpud/pie-gpud-displaytest info`: `Hello version=1 available=1 recovery=1 capabilities=879`, `output=35 name=HDMI-A-1 modes=50`.
 - `flip 10` did not run: it was typed while gfx-up was still running, and only the `info` line reached the shell. To be run again.
+- `pie-gpud-displaytest flip 10`, run twice by the owner:
+  - `gpud-planes: seconds=10 commits=595 EBUSY=0 missed_sequences=1 result=0` (59.5 commits/s at 1080p60);
+  - `display underflows=0 missed_windows=0 spurious_interrupts=0 retiring=0`;
+  - `PIEGfx: close role=2 result=0`.
+  - **The owner saw a colour on the HDMI screen**: the test planes, drawn through vc4.
+  - Two `PIEGfx: active call … waited_ns≈17–38 ms … last_active=16 ReleaseMemoryBatch` lines: register calls waited behind a memory release.
+- **M11 G3 passes on hardware**: pie-gpud with vc4, from source, drives HDMI. tests/hw/g3-expected.txt: all lines found.
