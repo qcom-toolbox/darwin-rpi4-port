@@ -1,0 +1,2 @@
+# M6: SMP test from the shell
+/bin/smptest

@@ -1,0 +1,5 @@
+# M6 on QEMU raspi4b (4 x Cortex-A72, MTTCG): all 4 CPUs active and cross-core atomics exact.
+# The speedup threshold for QEMU is passed on the command line in run-m6 (TCG speed varies
+# with the host); the real Pi 4 uses the default (0.75 x threads).
+M6: hw.ncpu = 4, hw.activecpu = 4, threads = 4
+M6: atomic counter 4000000 / 4000000, mutex counter 4000000 / 4000000

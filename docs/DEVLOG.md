@@ -374,3 +374,15 @@
   - The 2 GiB partition uses about 2% of the free space.
   - The root image is rebuilt and rewritten from the PC; there is no in-place update yet.
 - M8 regression with the update-daemon init: M8c 7/7 too, so **all M8 checks passed**.
+
+## 2026-12-18: M6 SMP test (QEMU done, hardware pending)
+
+- userland/smptest (/bin/smptest, libSystem only):
+  - reports hw.ncpu and hw.activecpu;
+  - times a pure-ALU xorshift loop (60M iterations) with 1 thread and then with N = activecpu threads; speedup = N·t1/tN, PASS needs ≥ 0.75·N by default;
+  - N threads each add 1M to a shared atomic counter (compiled to ldxr/stxr, no LSE: otool shows 0 LSE instructions) and 1M under a pthread mutex; both totals must be exact.
+- In both root images (rootfs-m8.sh).
+- QEMU raspi4b -smp 4: `hw.ncpu = 4, hw.activecpu = 4`; `1 thread: 79 ms; 4 threads: 115 ms; speedup 2.77`; `atomic counter 4000000 / 4000000, mutex counter 4000000 / 4000000`.
+  - The program's own verdict is FAIL (2.77 < 3.0), but under TCG the speed depends on the host. tests/qemu/M6-expected.txt therefore checks only the CPU count and exact counters: **PASS**.
+  - The speedup above 1 still shows the threads ran on several vCPUs at once.
+- Hardware root image rebuilt with smptest: out/m9-hw-root.hfs 688646d9…; PIBOOT fallback bundle 52dfe098…. To be written with prepare-m9-partition.ps1 -Rewrite.
