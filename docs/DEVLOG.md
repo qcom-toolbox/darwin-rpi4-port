@@ -420,3 +420,4 @@
   - A Python edit of mine first aborted on its own uniqueness check (the usage string occurs twice) and nothing was changed; it was redone.
 - tests/qemu/M10net-virt-*: QEMU virt NET=1, `sh /etc/net-up` then `ping -c 3 10.0.2.2`: **4/4 PASS** (loaded, ether, inet 10.0.2.15 by DHCP, 3/3 ping).
 - Hardware root image rebuilt with the network stack (2 GiB); M8 regression running.
+- M8 regression with the network-enabled root: M8rw 6/6, M8a 10/10, M8b 6/6, M8c 7/7, **all PASS**. Partition 2 rewritten with it (SHA-256 d8db4d0e… verified); PIBOOT 10/10.
