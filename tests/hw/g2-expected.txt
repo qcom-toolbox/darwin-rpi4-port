@@ -1,0 +1,4 @@
+# G2 on the real Pi 4: boot with dtoverlay=vc4-kms-v3d (EXTRA_CONFIG experiment), root
+# out/m9-hw-root.hfs 2b070b6d...; then type   sh /etc/gfx-up
+IOSurface: started
+kextload: com.blueberrypieos.driver.PIEGfx: result 0x0 (loaded)

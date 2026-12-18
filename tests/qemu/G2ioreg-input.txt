@@ -1,0 +1,2 @@
+# G2 ioreg check: the gpu node (PIEGfx matches it) and its status, as the kernel sees it
+ioreg -p IODeviceTree -n gpu -l

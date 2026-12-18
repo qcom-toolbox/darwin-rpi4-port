@@ -566,3 +566,25 @@
 - QEMU with the KMS tree: the **kernel panics at boot**, `Unhandled implementation specific error` in `RPiL2InterruptController::start` (symbolized).
   - The overlay enables the HDMI block's L2 interrupt controller (`brcm,bcm2711-l2-intc` @7ef00100), which QEMU's raspi4b does not emulate. So it is a QEMU limit, not a kernel bug; Blueberry Pie ships this overlay with this kernel on the Pi 4.
   - PIEGfx finding the GPU is therefore hardware-only, as the M11 report expected (§4).
+
+## 2026-12-18: G2 on the real Pi 4: kexts load, PIEGfx does not attach; ioreg added to find out why
+
+- Drive: partition 2 = G2 root 2b070b6d… (verified). PIBOOT: 11 files, verified by hash; config.txt with `dtoverlay=vc4-kms-v3d` (EXTRA_CONFIG) and the overlay file.
+- Pi, `sh /etc/gfx-up` (twice: once at a prompt from before the serial window opened, once after a power cycle):
+  - `IOSurface: started: scan-out mask 0x3fffffff, limits 4039 MB in all, 2019 MB a process`;
+  - `kextload: com.blueberrypieos.driver.PIEGfx: result 0x0 (loaded)`;
+  - `IOSurface: display pool: 96 MB at 0x800000`;
+  - `PIEGfx service not found`.
+  - PIEGfxController never started: it logs `PIEGfx: SoC=…` or `device discovery failed` at start, and neither appeared.
+- Clues, which conflict:
+  - American Pi(e)'s framebuffer was 1824x984 (1920x1080 minus overscan), where the HDMI-config boots without the overlay had 1920x1080. So the firmware's display set-up changed.
+  - But the FDT handed over had exactly the same extent as before (end 0x2da43fca; 99028 bytes after conversion), and the boot-args carry no `snd_bcm2835.enable_hdmi=0` (the overlay's addition, seen in QEMU's merged tree).
+  - Whether the firmware applied the overlay is therefore not established.
+- American Pi(e) converts every FDT node to the ADT, disabled ones included, and copies `status` (main.c convert_device). pieboot 0.1.4 is still pieboot's newest release.
+- To see it directly:
+  - **ioreg**: Apple IOKitTools-125 via blueberrypieos/iokittools tag 125+ds1-1 (@dd1343b1), built from source with `build/ports.sh iokittools=125+ds1-1`.
+    - The compile and link succeed. Their packaging then fails at `pie-cdhash` (called with no files, for their trust cache), so the built binary is taken (out/g2/ioreg c052f2bf…).
+    - It links IOKit, CoreFoundation, ncurses and libSystem.
+    - QEMU (normal tree): `ioreg -p IODeviceTree -n gpu -l` shows `"compatible" = <"brcm,bcm2711-vc5">` and `"status" = <"disabled">`. tests/qemu/G2ioreg-*: 2/2 PASS.
+  - `uart_2ndstage=1`: the firmware logs its own steps, including overlays, on the serial port.
+- Staged for the next hardware boot: root b4ef9a1f… (with ioreg); PIBOOT config.txt with uart_2ndstage=1 and dtoverlay=vc4-kms-v3d.

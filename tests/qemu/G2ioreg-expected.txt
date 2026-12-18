@@ -1,0 +1,4 @@
+# QEMU raspi4b, normal device tree: ioreg (from source) reads the kernel device tree; the gpu
+# node (brcm,bcm2711-vc5) is there, disabled.
+"compatible" = <"brcm,bcm2711-vc5">
+"status" = <"disabled">

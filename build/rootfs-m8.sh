@@ -124,6 +124,13 @@ if [ -d "$G2/PIEGfx.kext" ]; then
 	echo "/usr/sbin/piegfxctl <- out/g2 (blueberrypieos/piegfx 3, from source)" >>"$MANIFEST"
 	echo "/etc/gfx-up <- userland/root" >>"$MANIFEST"
 fi
+# ioreg (Apple IOKitTools-125 via blueberrypieos/iokittools 125+ds1-1, built from source by
+# build/ports.sh; its packaging step fails at pie-cdhash, so the built binary is taken):
+# shows the kernel's device tree and I/O Registry.
+if [ -f "$G2/ioreg" ]; then
+	G2_PROGS+=("$G2/ioreg")
+	echo "/usr/sbin/ioreg <- out/g2 (blueberrypieos/iokittools 125+ds1-1 @dd1343b1, from source)" >>"$MANIFEST"
+fi
 resolve /usr/lib/dyld
 mapfile -t TOOL_FILES < <(cd "$TOOLS_ROOT" && find . -type f | sed 's|^\.||' | sort)
 for t in "${TOOL_FILES[@]}"; do echo "$t <- userland/tools" >>"$MANIFEST"; done
@@ -167,6 +174,7 @@ if [ ${#G2_KEXTS[@]} -gt 0 ]; then
 	add "$G2/piegfxctl" /usr/sbin/piegfxctl 755
 	add "$REPO/userland/root/etc/gfx-up" /etc/gfx-up 755
 fi
+[ -f "$G2/ioreg" ] && add "$G2/ioreg" /usr/sbin/ioreg 755
 "$HFSPLUS" "$IMG" ls /System/Library/Extensions
 for t in "${TOOL_FILES[@]}"; do add "$TOOLS_ROOT$t" "$t" 755; done
 add "$REPO/userland/root/etc/motd" /etc/motd 644
