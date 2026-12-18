@@ -495,3 +495,20 @@
   - `df /` printed `root_device 4194304 512-blocks, 100752 used, 3%`, mounted on /.
 - `sh /etc/net-up`: `RPiGENET: link up, 1000 Mb/s, full duplex`, then `net-up: en0 link up after 4 s`, then the DHCP lease 192.168.1.100/24 from 192.168.1.1 on the **first attempt** (earlier, dhcpc had started before the link was up). The link-wait fix is confirmed on hardware.
 - tests/hw/m8d-expected.txt: all lines found in the log.
+
+## 2026-12-18: M11 investigation: a Wayland desktop is feasible with Blueberry Pie's stack
+
+- Written result: docs/M11-graphics-investigation.md. Nothing built yet.
+- Found in github.com/blueberrypieos (157 repos):
+  - piegfx (PIEGfx.kext, BCM2711 supported) and pieosurface (IOSurface.kext) in the kernel;
+  - piedisplay (the pie-gpud daemon);
+  - piegpu (the Linux DRM core, vc4 and V3D running in user space inside pie-gpud);
+  - Mesa, Vulkan only (V3DV);
+  - Weston with a `pie` backend and the pixman renderer;
+  - pie-login;
+  - their init, which is also a bootstrap server.
+- Checked against our system: 16 KiB process pages on 4 KiB hardware (PAGE_RATIO), kernel ≥ +pie17, pie-console-copy-abi 2, pietoolchain 0.3.6: all met.
+  - Gap: pie-gpud publishes Mach services, so PID 1 must be a bootstrap server. Plan: switch to Blueberry Pie's init (G1).
+- Staged plan G1–G6: init → kexts → pie-gpud+vc4 → Weston+terminal → V3D Vulkan → login.
+  - [HYP] QEMU raspi4b emulates neither HVS nor V3D, so G3, G5 and G6 are hardware-only.
+- The retail-binary census track stays deferred: it needs Apple's binaries.
