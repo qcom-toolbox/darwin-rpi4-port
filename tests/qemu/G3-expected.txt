@@ -1,0 +1,4 @@
+# G3 on QEMU raspi4b (no display hardware for PIEGfx): pie-gpud starts as a launchd job of
+# Blueberry Pie's init and stays running.
+kextload: com.blueberrypieos.driver.PIEGfx: result 0x0 (loaded)
+com.blueberrypieos.system.gpud

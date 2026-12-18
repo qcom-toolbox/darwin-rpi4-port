@@ -127,6 +127,24 @@ fi
 # ioreg (Apple IOKitTools-125 via blueberrypieos/iokittools 125+ds1-1, built from source by
 # build/ports.sh; its packaging step fails at pie-cdhash, so the built binary is taken):
 # shows the kernel's device tree and I/O Registry.
+# G3 (when built): IOSurface.framework, pie-gpud and its tests, piegpu-core and the vc4 driver,
+# from out/ports (build/ports.sh CROSS=1 ...), unpacked whole (symlinks left out: the binaries
+# use the frameworks' Versions/A paths).
+G3_DEBS=(pieosurfaceframework_2 piedisplay_2 piedisplay-tests_2 piegpu-core_2 piegpu-vc4_2)
+G3_TREE=$(mktemp -d)
+G3_FILES=()
+if [ -f "$REPO/out/ports/piegpu-vc4_2_darwin-arm64.deb" ]; then
+	for d in "${G3_DEBS[@]}"; do
+		dpkg-deb -x "$REPO/out/ports/${d}_darwin-arm64.deb" "$G3_TREE"
+		echo "${d} <- out/ports (built from source, build/ports.sh CROSS=1)" >>"$MANIFEST"
+	done
+	rm -rf "$G3_TREE/usr/share"
+	mapfile -t G3_FILES < <(find "$G3_TREE" -type f | sort)
+	echo "/etc/passwd /etc/master.passwd /etc/group <- userland/root" >>"$MANIFEST"
+	for f in "${G3_FILES[@]}"; do
+		file -b "$f" | grep -q Mach-O && G2_PROGS+=("$f")
+	done
+fi
 if [ -f "$G2/ioreg" ]; then
 	G2_PROGS+=("$G2/ioreg")
 	echo "/usr/sbin/ioreg <- out/g2 (blueberrypieos/iokittools 125+ds1-1 @dd1343b1, from source)" >>"$MANIFEST"
@@ -135,6 +153,7 @@ resolve /usr/lib/dyld
 mapfile -t TOOL_FILES < <(cd "$TOOLS_ROOT" && find . -type f | sed 's|^\.||' | sort)
 for t in "${TOOL_FILES[@]}"; do echo "$t <- userland/tools" >>"$MANIFEST"; done
 echo "/etc/motd <- userland/root" >>"$MANIFEST"
+for f in "${G3_FILES[@]}"; do FILE_OF[${f#"$G3_TREE"}]=$f; done
 INIT_PROGS=()
 [ "$INIT" = pie ] && INIT_PROGS=("$PORTS_ROOT/sbin/launchd" "$PORTS_ROOT/bin/launchctl" "$REPO/userland/sync/sync")
 closure "${INIT_PROGS[@]}" "${G2_PROGS[@]}" "$REPO/userland/hello/hello" "$REPO/userland/sh/sh" "$REPO/userland/smptest/smptest" "$REPO/userland/kextload/kextload" "$NET_ROOT"/sbin/* "$REPO/userland/dhcpc/obj/dhcpc" "${TOOL_FILES[@]/#/$TOOLS_ROOT}"
@@ -142,10 +161,20 @@ closure "${INIT_PROGS[@]}" "${G2_PROGS[@]}" "$REPO/userland/hello/hello" "$REPO/
 rm -f "$IMG"
 truncate -s "$SIZE" "$IMG"
 mkfs.hfsplus -v "$LABEL" "$IMG" >/dev/null
-for d in /bin /sbin /dev /tmp /etc /usr /usr/bin /usr/lib /usr/lib/system /System /System/Library /System/Library/Extensions /var /var/run /var/run/dhcpc /var/db /var/root /System/Library/LaunchDaemons /usr/sbin; do
+for d in /bin /sbin /dev /tmp /etc /usr /usr/bin /usr/lib /usr/lib/system /System /System/Library /System/Library/Extensions /var /var/run /var/run/dhcpc /var/db /var/root /System/Library/LaunchDaemons /usr/sbin /var/log /var/empty; do
 	"$HFSPLUS" "$IMG" mkdir "$d"
 done
 add() { "$HFSPLUS" "$IMG" add "$1" "$2"; "$HFSPLUS" "$IMG" chmod "$3" "$2"; }
+# hfsplus add does not create parent directories (frameworks live in deep ones: G2).
+declare -A MADE
+mkdirs() {
+	local d=$1 parts="" p
+	IFS=/ read -ra P <<<"${d#/}"
+	for p in "${P[@]}"; do
+		parts="$parts/$p"
+		[ -n "${MADE[$parts]:-}" ] || { "$HFSPLUS" "$IMG" mkdir "$parts" >/dev/null 2>&1 || true; MADE[$parts]=1; }
+	done
+}
 add "$INIT_BIN" /sbin/launchd 755
 if [ "$INIT" = pie ]; then
 	add "$PORTS_ROOT/bin/launchctl" /bin/launchctl 755
@@ -153,6 +182,7 @@ if [ "$INIT" = pie ]; then
 	add "$REPO/userland/root/etc/rc" /etc/rc 644
 	add "$REPO/userland/root/etc/rc.shutdown" /etc/rc.shutdown 644
 	add "$REPO/userland/root/etc/profile" /etc/profile 644
+	for f in passwd master.passwd group; do add "$REPO/userland/root/etc/$f" /etc/$f 644; done
 	add "$REPO/userland/root/System/Library/LaunchDaemons/local.update.plist" /System/Library/LaunchDaemons/local.update.plist 644
 fi
 add "$REPO/userland/hello/hello" /bin/hello 755
@@ -175,20 +205,21 @@ if [ ${#G2_KEXTS[@]} -gt 0 ]; then
 	add "$REPO/userland/root/etc/gfx-up" /etc/gfx-up 755
 fi
 [ -f "$G2/ioreg" ] && add "$G2/ioreg" /usr/sbin/ioreg 755
+# G3: whole packages from our from-source builds; the pie-gpud job file goes to /etc/gpud.
+declare -A ADDED
+for f in "${G3_FILES[@]}"; do
+	dst=${f#"$G3_TREE"}
+	case "$dst" in /System/Library/LaunchDaemons/com.blueberrypieos.system.gpud.plist) dst=/etc/gpud/${dst##*/} ;; esac
+	mkdirs "$(dirname "$dst")"
+	mode=644; [ -x "$f" ] && mode=755
+	add "$f" "$dst" $mode
+	ADDED[$dst]=1 ADDED[${f#"$G3_TREE"}]=1    # also its package path: not added a second time there
+done
 "$HFSPLUS" "$IMG" ls /System/Library/Extensions
 for t in "${TOOL_FILES[@]}"; do add "$TOOLS_ROOT$t" "$t" 755; done
 add "$REPO/userland/root/etc/motd" /etc/motd 644
-# hfsplus add does not create parent directories (frameworks live in deep ones: G2).
-declare -A MADE
-mkdirs() {
-	local d=$1 parts="" p
-	IFS=/ read -ra P <<<"${d#/}"
-	for p in "${P[@]}"; do
-		parts="$parts/$p"
-		[ -n "${MADE[$parts]:-}" ] || { "$HFSPLUS" "$IMG" mkdir "$parts" >/dev/null 2>&1 || true; MADE[$parts]=1; }
-	done
-}
 for name in "${!FILE_OF[@]}"; do
+	[ -z "${ADDED[$name]:-}" ] || continue
 	mkdirs "$(dirname "$name")"
 	add "${FILE_OF[$name]}" "$name" 755
 done

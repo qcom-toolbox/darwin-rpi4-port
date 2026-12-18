@@ -33,6 +33,9 @@ make -C "$G/piegfx" KERNEL_DEV="$DEV" KEXT_SOCS=bcm2711 O="$G/out/PIEGfx" >"$G/P
 	|| { grep -E "error|Error" "$G/PIEGfx.log" | head -30; tail -8 "$G/PIEGfx.log"; exit 1; }
 grep "kernel symbols" "$G/PIEGfx.log" || echo "PIEGfx: up to date (kextcheck passed when it was built)"
 
+# piegfx-dev into the dev root too (headers; G3's builds use it through build/cross-root.sh).
+make -C "$G/piegfx" KERNEL_DEV="$DEV" KEXT_SOCS=bcm2711 O="$G/out/PIEGfx" install DESTDIR="$DEV" >>"$G/PIEGfx.log" 2>&1
+
 rm -rf "$REPO/out/g2/IOSurface.kext" "$REPO/out/g2/PIEGfx.kext"
 cp -R "$G/out/IOSurface/IOSurface.kext" "$G/out/PIEGfx/kext/PIEGfx.kext" "$REPO/out/g2/"
 cp "$G/out/PIEGfx/tools/piegfxctl" "$REPO/out/g2/"

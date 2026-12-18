@@ -53,7 +53,9 @@ for arg in "$@"; do
 	fi
 	for n in $names; do rm -f "$WORK/$n"; done
 	# PIE_FULL_SOURCE=1: build from the git checkout (pie-source-guard otherwise wants the .dsc).
-	(cd "$src" && PIE_FULL_SOURCE=1 dpkg-buildpackage -a darwin-arm64 -b -us -uc -d >"$WORK/$port.build.log" 2>&1) \
+	# CROSS=1: build against build/cross-root.sh's cross-root (our from-source -dev files only).
+	cross=(); [ "${CROSS:-0}" = 1 ] && cross=(PIE_CROSS_ROOT="${CROSS_ROOT:-/root/build/cross-root}")
+	(cd "$src" && env "${cross[@]}" PIE_FULL_SOURCE=1 dpkg-buildpackage -a darwin-arm64 -b -us -uc -d >"$WORK/$port.build.log" 2>&1) \
 		|| { echo "$port: build FAILED, see $WORK/$port.build.log"; tail -15 "$WORK/$port.build.log"; exit 1; }
 
 	# The packages this build made, by the names pietoolchain pins (or debian/control names).

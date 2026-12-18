@@ -1,11 +1,21 @@
 #!/bin/sh
-# M11 G2: load IOSurface.kext and PIEGfx.kext (Blueberry Pie's pieosurface 2 and piegfx 3,
+# M11 G2/G3: load IOSurface.kext and PIEGfx.kext (Blueberry Pie's pieosurface 2 and piegfx 3,
 # built from source against our kernel; IOSurface comes in as PIEGfx's library) with our
-# CF-free /sbin/kextload, then ask PIEGfx what it found.   sh /etc/gfx-up
+# CF-free /sbin/kextload, show what PIEGfx found, then (G3) start pie-gpud, the display and GPU
+# daemon, as a launchd job: its job file waits in /etc/gpud so that init does not start it at
+# boot before the kexts are there.   sh /etc/gfx-up
 E=/System/Library/Extensions
 P=$E/System.kext/PlugIns
 /sbin/kextload -b com.blueberrypieos.driver.PIEGfx \
 	$P/Libkern.kext $P/Mach.kext $P/BSDKernel.kext $P/IOKit.kext $P/Private.kext \
 	$P/Unsupported.kext $P/PIE.kext $E/IOSurface.kext $E/PIEGfx.kext
 sleep 2
-/usr/sbin/piegfxctl info
+/usr/sbin/piegfxctl info | head -3
+J=/etc/gpud/com.blueberrypieos.system.gpud.plist
+if [ -f $J ]; then
+	/bin/launchctl load $J
+	sleep 5
+	/bin/launchctl list
+	echo "gfx-up: /var/log/pie-gpud.log:"
+	cat /var/log/pie-gpud.log
+fi

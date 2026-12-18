@@ -1,0 +1,12 @@
+# /etc/group: the system groups (G3). init looks a launchd job's GroupName up here; video (93,
+# Blueberry Pie's number) is the group pie-gpud admits to the display and GPU services.
+nobody:*:-2:
+nogroup:*:-1:
+wheel:*:0:root
+daemon:*:1:root
+kmem:*:2:root
+sys:*:3:root
+tty:*:4:root
+operator:*:5:root
+staff:*:20:root
+video:*:93:

@@ -619,3 +619,23 @@
 - **M11 G2 passes on hardware.** tests/hw/g2-expected.txt: all lines found.
 - Not yet known: what the HDMI screen showed with KMS (the owner did not report it). Whether vc4-kms-v3d becomes the default config is to be decided after that; for now it is EXTRA_CONFIG.
 - The owner reports the boot text visible on HDMI with the KMS overlay. `dtoverlay=vc4-kms-v3d` is now in the default config.txt (build/stage-pi-boot.sh); uart_2ndstage=1 stays an EXTRA_CONFIG option for diagnosis.
+
+## 2026-12-18: G3, part 1: pie-gpud and the vc4 driver built from source; pie-gpud runs as a launchd job
+
+- Cross-root: pietoolchain's package builds read darwin-arm64 build dependencies from PIE_CROSS_ROOT, which pie-cross-deps normally fills with packages **downloaded** from Blueberry Pie's repository.
+  - build/cross-root.sh assembles /root/build/cross-root from our own builds only: the G2 dev root (our kernel-dev root, plus the IOSurface and PIEGfx installs; g2.sh now also installs piegfx-dev there) and every out/ports package.
+  - build/ports.sh CROSS=1 builds against it.
+- Built from source (`CROSS=1 build/ports.sh …`, the cross-root refreshed between them):
+  - pieosurfaceframework 2 (IOSurface.framework, iosurfacectl);
+  - piedisplay 2 (pie-gpud, pie-gpuctl, the launchd job; piedisplay-tests: pie-gpud-displaytest, gputest, gpud-planes and test scripts);
+  - piegpu 2 (piegpu-core: libpiegpu-core.dylib, the Linux DRM core under linuxkpi; piegpu-vc4, piegpu-v3d and piegpu-panfrost bundles).
+  - piegpu is GPL-2.0-only as a whole (Linux drivers); its own files are BSD-2.
+- Root (rootfs-m8.sh):
+  - the packages, unpacked whole: pieosurfaceframework, piedisplay, piedisplay-tests, piegpu-core, piegpu-vc4. Not V3D: GPU acceleration is the owner's Priority 3.
+  - The job file goes to /etc/gpud, not /System/Library/LaunchDaemons, so that init does not start pie-gpud at boot before the kexts. My first build also put it at the package path (through the dependency resolver's pre-seed), and init started it at boot; fixed.
+  - New: /etc/passwd, /etc/master.passwd, /etc/group (root, nobody, daemon; wheel…staff, video 93). init looks a job's UserName and GroupName up with getpwnam/getgrnam, and `ls -l` now shows `root wheel`.
+  - Also /var/log and /var/empty.
+- /etc/gfx-up: kexts, `piegfxctl info | head -3`, `launchctl load /etc/gpud/com.blueberrypieos.system.gpud.plist`, `launchctl list`, then /var/log/pie-gpud.log.
+- QEMU raspi4b (no display hardware for PIEGfx): `launchctl list` shows com.blueberrypieos.system.gpud running.
+  - Its log, from the first run (when init had started it before the kexts): `PIEGfx not published after waited_ms=10000`, `exiting for service restart` (status 69), restarted by KeepAlive.
+  - tests/qemu/G3-*: 2/2 PASS.
