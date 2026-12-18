@@ -697,7 +697,7 @@
   2. seatd then said `Refusing socket path /var/run/seatd.sock: Permission denied`. debian/src/pie.c pie_enter_socket_dir() requires every directory on the path to be owned by uid 0 and not group/other-writable.
      - `ls -ld /` showed **uid 99**: mkfs.hfsplus leaves the volume's root folder without an owner, and libdmg-hfsplus has no chown.
      - /etc/rc now runs `chown root:wheel / && chmod 755 /`, but the root had **no chown**. Added chown to userland/tools (file_cmds).
-  - A QEMU re-run with chown was in progress when the session stopped. Its result is unknown.
+  - QEMU re-run with chown (36 tools built): `ls -ld /` shows `root wheel`; seatd.log `Created seat seat0`, `seatd started`. Weston then stops only at the display (`pie: display protocol 1 needs planes…`), as expected without display hardware. **Both seatd fixes are verified in QEMU**; step 1 below is done for the RAM-disk root.
 - In QEMU, the pie backend fails later anyway (`pie: display protocol 1 needs planes, surfaces, timelines and atomic or copy presentation`): pie-gpud has no display there. So the next real Weston test is on the Pi.
 
 ### To continue (next session)
