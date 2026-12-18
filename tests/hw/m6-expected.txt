@@ -1,0 +1,4 @@
+# M6 on the real Pi 4 (M9 disk root with /bin/smptest): type /bin/smptest at the prompt.
+M6: hw.ncpu = 4, hw.activecpu = 4, threads = 4
+M6: atomic counter 4000000 / 4000000, mutex counter 4000000 / 4000000
+M6: PASS

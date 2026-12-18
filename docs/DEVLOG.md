@@ -386,3 +386,10 @@
   - The program's own verdict is FAIL (2.77 < 3.0), but under TCG the speed depends on the host. tests/qemu/M6-expected.txt therefore checks only the CPU count and exact counters: **PASS**.
   - The speedup above 1 still shows the threads ran on several vCPUs at once.
 - Hardware root image rebuilt with smptest: out/m9-hw-root.hfs 688646d9…; PIBOOT fallback bundle 52dfe098…. To be written with prepare-m9-partition.ps1 -Rewrite.
+- **M6 reached on the real Raspberry Pi 4 (2026-12-18).** Partition 2 was rewritten with the smptest root (-Rewrite; read-back SHA-256 688646d9… = image); PIBOOT 10/10 verified. At the shell, `/bin/smptest` gave:
+  - `hw.ncpu = 4, hw.activecpu = 4, threads = 4`;
+  - `1 thread: 240 ms; 4 threads: 241 ms; speedup 3.99 (ideal 4)`;
+  - `atomic counter 4000000 / 4000000, mutex counter 4000000 / 4000000`;
+  - `M6: PASS`.
+- So the scheduler runs work on all four Cortex-A72 cores in parallel, and LL/SC atomics, mutexes and cache coherency are correct across cores on the real BCM2711. tests/hw/m6-expected.txt was added.
+- Console note: a console window closed with Ctrl+] leaves an empty PowerShell window; starting a fresh console replaces it.
