@@ -445,3 +445,15 @@
 - The HDMI settings are now part of the default config.txt (build/stage-pi-boot.sh), no longer an experiment. Which of the four settings was decisive was not isolated; force-hotplug plus HDMI mode is the likely pair.
 - tests/hw/m10-video-expected.txt added. Still to check: what exactly is on screen (American Pi(e)'s text, the kernel console, the shell?) and whether typed output reaches the screen.
 - Owner's observation on the screen: **the kernel's boot text and the `darwin-rpi4#` prompt** appear on HDMI. xnu's text console (video console, `-v`) works on the 1080p framebuffer, and the shell on /dev/console reaches the screen as well as the serial line. Input still comes only over serial (no USB keyboard yet).
+
+## 2026-12-18: M10 USB keyboard works on the real Raspberry Pi 4 (no new code)
+
+- The path already exists in the BCM2711 kernel:
+  - PIEUSBHID (Blueberry Pie, built in) parses HID reports into **evdev** (their port of FreeBSD's input events);
+  - `bsd/dev/evdev/evdev_console.c` (built under config_rpi) maps keys (US layout; Shift, Ctrl, Alt, Caps Lock with LED) to characters and feeds the console tty through `cons_cinput()`;
+  - every device with keyboard keys is a console keyboard (`ev_console` set at attach).
+- Hardware test: the owner plugged an Apple USB keyboard into the running Pi.
+  - Log: `XHCI: port 1 route 4: 05ac:1006 … hub, 3 ports` (the keyboard's built-in hub), `port 1 route 24: 05ac:0250 … low speed`, `USB HID on interface 0/1: Apple Inc. Apple Keyboard, /dev/input/event0/1`.
+  - Typing on it: the owner reports it works. The log shows the typed `wwwwww` (`/bin/sh: wwwwww: not found`) and `uname -a` with its output, echoed on the console.
+- With Ethernet, the 1080p HDMI console and the USB keyboard all working, the Pi runs as a standalone Darwin machine (keyboard + monitor + network); the serial cable is no longer needed for use, only for logs.
+- tests/hw/m10-keyboard-expected.txt added.

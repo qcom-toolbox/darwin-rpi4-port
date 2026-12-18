@@ -1,0 +1,7 @@
+# M10 USB keyboard on the real Pi 4: plug a USB keyboard in at the prompt, type   uname -a
+# on it (the typed line and the output also appear on the serial log and on HDMI).
+XHCI: port
+USB HID on interface 0:
+/dev/input/event0
+darwin-rpi4# uname -a
+Darwin  25.5.0 Darwin Kernel Version 25.5.0
