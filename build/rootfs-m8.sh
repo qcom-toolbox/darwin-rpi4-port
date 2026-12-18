@@ -31,7 +31,7 @@ if [ "$ROOT_ON" = disk ]; then
 else
 	BOOTARGS=${BOOTARGS:-"rd=md0 debug=0x8 serial=3 -v"}
 fi
-SIZE=${SIZE:-48M}
+SIZE=${SIZE:-160M}    # G4: Weston, fonts and keymaps (was 48M)
 # PID 1: pie (G1, default) = Blueberry Pie's init 8 (a bootstrap server, launchd jobs; built
 # from source by build/ports.sh init=8, unpacked by build/ports-root.sh) with our /etc/rc,
 # /etc/profile and the local.update job; m8 = our static userland/m8-init (fallback).
@@ -138,7 +138,19 @@ if [ -f "$REPO/out/ports/piegpu-vc4_2_darwin-arm64.deb" ]; then
 		dpkg-deb -x "$REPO/out/ports/${d}_darwin-arm64.deb" "$G3_TREE"
 		echo "${d} <- out/ports (built from source, build/ports.sh CROSS=1)" >>"$MANIFEST"
 	done
-	rm -rf "$G3_TREE/usr/share"
+	# G4 (when built, build/g4.sh): Weston 16 and its run-time closure, all from source.
+	if [ -f "$REPO/out/ports/weston_16.0.1+ds1-3_darwin-arm64.deb" ]; then
+		for n in libffi libwayland libxkbcommon xkeyboard-config libpixman libudev libevdev libmtdev \
+		         libepoll-shim libinput libseat seatd libdisplay-info libpng libfreetype libexpat \
+		         fontconfig fonts-dejavu libcairo libvulkan libweston-16-0 weston pie-session; do
+			d=$(ls "$REPO"/out/ports/"${n}"_*_darwin-arm64.deb 2>/dev/null | head -1)
+			[ -n "$d" ] || { echo "rootfs-m8: G4 package $n not built" >&2; exit 1; }
+			dpkg-deb -x "$d" "$G3_TREE"
+			echo "$(basename "$d" .deb) <- out/ports (built from source, build/g4.sh)" >>"$MANIFEST"
+		done
+	fi
+	# docs and manuals stay off; data that Weston, fontconfig and xkbcommon read stays.
+	rm -rf "$G3_TREE/usr/share/doc" "$G3_TREE/usr/share/man" "$G3_TREE/usr/share/info"
 	mapfile -t G3_FILES < <(find "$G3_TREE" -type f | sort)
 	echo "/etc/passwd /etc/master.passwd /etc/group <- userland/root" >>"$MANIFEST"
 	for f in "${G3_FILES[@]}"; do
@@ -203,6 +215,7 @@ done
 if [ ${#G2_KEXTS[@]} -gt 0 ]; then
 	add "$G2/piegfxctl" /usr/sbin/piegfxctl 755
 	add "$REPO/userland/root/etc/gfx-up" /etc/gfx-up 755
+	add "$REPO/userland/root/etc/weston-up" /etc/weston-up 755
 fi
 [ -f "$G2/ioreg" ] && add "$G2/ioreg" /usr/sbin/ioreg 755
 # G3: whole packages from our from-source builds; the pie-gpud job file goes to /etc/gpud.
@@ -210,6 +223,8 @@ declare -A ADDED
 for f in "${G3_FILES[@]}"; do
 	dst=${f#"$G3_TREE"}
 	case "$dst" in /System/Library/LaunchDaemons/com.blueberrypieos.system.gpud.plist) dst=/etc/gpud/${dst##*/} ;; esac
+	# Packages use XNU's layout (/etc -> /private/etc); our root has real /etc and /var.
+	case "$dst" in /private/etc/*|/private/var/*) dst=${dst#/private} ;; esac
 	mkdirs "$(dirname "$dst")"
 	mode=644; [ -x "$f" ] && mode=755
 	add "$f" "$dst" $mode

@@ -1,0 +1,3 @@
+# G4 on QEMU raspi4b: Weston 16 (from source) runs with the headless backend and the pixman
+# renderer; weston-terminal connects to it.
+weston-up: Weston is up after

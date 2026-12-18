@@ -661,3 +661,26 @@
   - **The owner saw a colour on the HDMI screen**: the test planes, drawn through vc4.
   - Two `PIEGfx: active call … waited_ns≈17–38 ms … last_active=16 ReleaseMemoryBatch` lines: register calls waited behind a memory release.
 - **M11 G3 passes on hardware**: pie-gpud with vc4, from source, drives HDMI. tests/hw/g3-expected.txt: all lines found.
+
+## 2026-12-18: G4, part 1: Weston 16 and its closure built from source; Weston runs in QEMU
+
+- build/g4.sh builds 23 packages in dependency order (computed from the repos' Build-Depends, `:native` build tools left out), each against the cross-root of everything before it:
+  - libffi, wayland, wayland-protocols, pie-wayland-protocols, libxkbcommon, pixman, libudev, libevdev, mtdev, epoll-shim, libinput, seatd;
+  - libdisplay-info, libpng, freetype, libexpat, fontconfig, cairo, vulkan-headers, vulkan-loader, **weston 16.0.1+ds1-3**;
+  - run time only: xkeyboard-config, fonts-dejavu.
+  - The first run stopped at wayland: `meson: not found`. ports.sh builds with `-d` (dependencies not checked), and the build machine lacked the `:native` tools. Installed from Ubuntu's archive into Ubuntu-26.04 (build-machine tools; nothing goes onto the Pi): autoconf automake bison cmake gcc g++ glslang-tools gperf hwdata libexpat1-dev libtool libwayland-bin meson ninja-build perl pkgconf python3 scdoc. Then all 23 built.
+- Root (rootfs-m8.sh):
+  - the run-time packages unpacked whole (24, pie-session's weston.ini included; docs and manuals left out); RAM-disk root now 160M (58 MB used).
+  - Packages use XNU's layout (`/private/etc`, `/private/var`), and our root has real /etc and /var, so the builder maps them. The first run had no /etc/fonts, and weston-terminal said `Fontconfig error: Cannot load default config file`.
+  - Symlinks are still left out (fontconfig's conf.d links included).
+- /etc/weston-up [pie|headless]: XDG_RUNTIME_DIR=/var/run/weston (0700), `seatd -g video`, then `weston --backend=… --renderer=pixman --shell=kiosk-shell.so`; when the socket appears, weston-terminal.
+- QEMU raspi4b, headless:
+  - `weston 16.0.1`, `OS: Darwin, 25.5.0`, `Using config file '/etc/xdg/weston/weston.ini'`, `Using Pixman renderer`, `Output 'headless' enabled`, `Loading module '/usr/lib/weston/kiosk-shell.so'`.
+  - weston-terminal connects and only reports missing dnd cursors (no cursor theme).
+  - `iosurface: timeline creation failed. pie_iosurface_v1 is off` (the kexts were not loaded in this test).
+  - tests/qemu/G4-*: PASS.
+- The owner asked why Wayland, if the goal is XNU. The answer, recorded:
+  - Apple publishes XNU and the low-level userland, but not WindowServer, Quartz, Metal or AppKit;
+  - retail XNU binaries cannot run on the A72 (M0);
+  - so an open stack such as Weston is the only graphical layer possible on this Darwin.
+  - The owner chose to carry on with G4.
