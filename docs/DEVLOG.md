@@ -536,3 +536,9 @@
   - `BSD root: disk1s2`, then `init: Blueberry Pie OS init starting`;
   - `rc: root: /dev/disk1s2`, `M8: PASS: dyld + libSystem work`, `rc: done`;
   - the `darwin-rpi4#` prompt.
+- Hardware commands (pasted at once, so the echo interleaves):
+  - `launchctl list` shows `10 - local.update`;
+  - `hostname` prints darwin-rpi4;
+  - `echo g1 > /g1-hw.txt`, then `exit`: a new prompt at once (the respawned console shell);
+  - `cat /g1-hw.txt` prints g1.
+- **G1 passes on the real Pi 4.** tests/hw/g1-expected.txt: all lines found.
