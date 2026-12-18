@@ -483,4 +483,4 @@
   - none are missing. Why their build lacks them is not investigated.
 - So all 22 prebuilt ports that pietoolchain downloads are now reproduced from source (out/ports/*.deb), and 43 of their 44 packages are verified identical.
 - Hardware: partition 2 rewritten with the M8d root (out/m9-hw-root.hfs 481a2500…, SHA-256 verified after writing); it also has the link-waiting net-up. PIBOOT is unchanged (same kernel bundle 8a33154a…). tests/hw/m8d-expected.txt added.
-- M8 regression on the M8d root: M8rw 6/6, M8a 10/10, M8b 6/6 PASS (M8c running).
+- M8 regression on the M8d root: M8rw 6/6, M8a 10/10, M8b 6/6, M8c 7/7, all PASS.
