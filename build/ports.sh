@@ -4,6 +4,9 @@
 # with those downloads.
 #
 #   wsl -d Ubuntu-26.04 -u root -- bash build/ports.sh PORT...      e.g. libutil ncurses
+#   ... build/ports.sh PORT=VERSION ...   a package that pietoolchain does not pin (G1 on):
+#                                         tag blueberry-pie-os/VERSION, every Package in
+#                                         debian/control, no download to compare with
 #
 # For each port: clone github.com/blueberrypieos/PORT at tag blueberry-pie-os/VERSION, apply
 # its debian/patches series, `dpkg-buildpackage -a darwin-arm64 -b -us -uc -d`, and put the
@@ -21,10 +24,15 @@ mkdir -p "$WORK" "$OUT"
 dpkg --print-foreign-architectures | grep -qx darwin-arm64 || dpkg --add-architecture darwin-arm64
 command -v quilt >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -q quilt >/dev/null
 
-for port in "$@"; do
+for arg in "$@"; do
+	port=${arg%%=*}
 	debs=$PT/userland/$port/debs
-	[ -f "$debs" ] || { echo "$port: no $debs" >&2; exit 1; }
-	ver=$(awk '{print $1}' "$debs" | sed 's|.*/||' | head -1 | sed -E 's/^[^_]+_([^_]+)_.*/\1/')
+	if [ "$arg" != "$port" ]; then
+		ver=${arg#*=}; debs=""
+	else
+		[ -f "$debs" ] || { echo "$port: no $debs (not pinned by pietoolchain: give PORT=VERSION)" >&2; exit 1; }
+		ver=$(awk '{print $1}' "$debs" | sed 's|.*/||' | head -1 | sed -E 's/^[^_]+_([^_]+)_.*/\1/')
+	fi
 	tag="blueberry-pie-os/$ver"
 	src=$WORK/$port
 	repo=$port
@@ -38,13 +46,18 @@ for port in "$@"; do
 	if [ -f "$src/debian/patches/series" ] && [ ! -d "$src/.pc" ]; then
 		(cd "$src" && QUILT_PATCHES=debian/patches quilt push -a -q >/dev/null)
 	fi
-	rm -f "$WORK"/"${port}"*_darwin-arm64.deb "$WORK"/*"${port}"*-dev_*_darwin-arm64.deb
+	if [ -n "$debs" ]; then
+		names=$(awk '{print $1}' "$debs" | sed 's|.*/||')
+	else
+		names=$(awk '/^Package:/{print $2"_'"$ver"'_darwin-arm64.deb"}' "$src/debian/control")
+	fi
+	for n in $names; do rm -f "$WORK/$n"; done
 	# PIE_FULL_SOURCE=1: build from the git checkout (pie-source-guard otherwise wants the .dsc).
 	(cd "$src" && PIE_FULL_SOURCE=1 dpkg-buildpackage -a darwin-arm64 -b -us -uc -d >"$WORK/$port.build.log" 2>&1) \
 		|| { echo "$port: build FAILED, see $WORK/$port.build.log"; tail -15 "$WORK/$port.build.log"; exit 1; }
 
-	# The packages this build made, by the names pietoolchain pins.
-	for line in $(awk '{print $1}' "$debs" | sed 's|.*/||'); do
+	# The packages this build made, by the names pietoolchain pins (or debian/control names).
+	for line in $names; do
 		ours=$WORK/$line
 		[ -f "$ours" ] || { echo "$port: build made no $line" >&2; ls "$WORK"/*.deb >&2; exit 1; }
 		cp "$ours" "$OUT/"

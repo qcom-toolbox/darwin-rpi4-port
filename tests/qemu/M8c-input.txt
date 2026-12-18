@@ -7,3 +7,4 @@ which sed
 date -u -r 0
 touch /tmp/m8c 2>/dev/null && echo M8_ROOT_$((1))_RW || echo M8_ROOT_$((1))_RO
 exit 0
+echo M8_RESPAWNED_$((1+1))

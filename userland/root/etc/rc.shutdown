@@ -1,0 +1,4 @@
+#!/bin/sh
+# G1: run by init before a reboot or halt, after the launchd jobs were stopped.
+/bin/sync
+echo "rc.shutdown: synced"

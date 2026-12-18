@@ -1,0 +1,8 @@
+#!/bin/sh
+# G1: /etc/rc, run by Blueberry Pie's init (/sbin/launchd) with /bin/sh after it has remounted
+# the root read-write, while it already serves the bootstrap port. When rc exits, init starts
+# the launchd daemons (local.update: sync every 30 s) and a root shell on the console.
+echo "rc: root: $(df / | tail -1 | cut -c1-12)"
+/bin/hello
+hostname darwin-rpi4
+echo "rc: done"

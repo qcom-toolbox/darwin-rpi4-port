@@ -1,8 +1,9 @@
 # M8c on QEMU raspi4b: base tools (userland/tools) run from /bin/sh, with pipes.
+# G1: PID 1 is Blueberry Pie's init; its equivalents replace the lines of our M8 init.
 DARWIN ARM64
 M8c motd: welcome to
 dEf
 /bin/sh 100755
 /usr/bin/sed
 Thu Jan  1 00:00:00 UTC 1970
-M8: init: /bin/sh exited 0
+M8_RESPAWNED_2

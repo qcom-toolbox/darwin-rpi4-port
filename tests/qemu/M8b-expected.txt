@@ -1,8 +1,10 @@
 # M8b on QEMU raspi4b: /bin/sh (FreeBSD sh from shell_cmds, dynamic, no libedit) runs on
 # /dev/console and answers commands typed into the UART (tests/qemu/M8b-input.txt).
-M8: init: running /bin/sh -i
+# G1: PID 1 is Blueberry Pie's init; its equivalents replace the lines of our M8 init.
+# After `exit 3` the next line runs in the shell that init starts again.
+darwin-rpi4# echo M8_SHELL_
 M8_SHELL_42
 M8_PWD=/usr/lib/system
 M8_GLOB=libsystem_kernel.dylib
 M8: PASS: dyld + libSystem work
-M8: init: /bin/sh exited 3
+M8_RESPAWNED_2

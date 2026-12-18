@@ -1,8 +1,10 @@
 # M8 read-write root on QEMU raspi4b: init remounts the HFS+ md0 root read-write
 # (mount(2) MNT_UPDATE) and the shell creates, copies, renames, links and removes files.
-M8: init: remounted / read-write
+# G1: PID 1 is Blueberry Pie's init; its equivalents replace the lines of our M8 init.
+# init names the root /dev/md0 only through a successful read-write remount.
+rc: root: /dev/md0
 HELLO-RW
 M8c motd:
 HELLORW
 M8_RM_42
-M8: init: /bin/sh exited 0
+M8_RESPAWNED_2

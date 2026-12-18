@@ -1,0 +1,12 @@
+# G1 on QEMU raspi4b: Blueberry Pie's init 8 as PID 1 (bootstrap server), /etc/rc, the
+# local.update launchd daemon (running: launchctl shows a PID and no exit status), a respawning
+# root shell with our prompt. A job's output goes to /dev/null unless its plist says otherwise.
+Blueberry Pie OS init starting
+rc: root: 
+M8: hello from a dynamic Darwin program
+rc: done
+	-	local.update
+darwin-rpi4# hostname
+darwin-rpi4
+g1-write
+Darwin

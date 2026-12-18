@@ -1,4 +1,5 @@
 # M9 boot 2 on QEMU raspi4b: same SD image, a fresh boot; the file from boot 1 is read back.
+# G1: PID 1 is Blueberry Pie's init; its equivalents replace the lines of our M8 init.
 hfs: mounted M9Root on device
 M9_PERSIST_42
-M8: init: /bin/sh exited 0
+M8_RESPAWNED_2

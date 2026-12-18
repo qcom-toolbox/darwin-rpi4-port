@@ -512,3 +512,27 @@
 - Staged plan G1–G6: init → kexts → pie-gpud+vc4 → Weston+terminal → V3D Vulkan → login.
   - [HYP] QEMU raspi4b emulates neither HVS nor V3D, so G3, G5 and G6 are hardware-only.
 - The retail-binary census track stays deferred: it needs Apple's binaries.
+
+## 2026-12-18: G1: Blueberry Pie's init is PID 1 (QEMU all PASS; boots on the real Pi)
+
+- Built from source: blueberrypieos/init tag blueberry-pie-os/8 (`build/ports.sh init=8`; ports.sh got a PORT=VERSION mode for packages pietoolchain does not pin). /sbin/launchd and /bin/launchctl link libSystem and libbsm.0.dylib (OpenBSM, rebuilt in M8d).
+- It is a small init that is also the **bootstrap server**: services check in and are looked up by name, and it runs launchd jobs and launchctl. pie-gpud needs this (M11).
+- Our boot moved into files the init uses:
+  - /etc/rc runs hello and sets the hostname darwin-rpi4;
+  - /etc/rc.shutdown syncs;
+  - /etc/profile sets PS1 (init's fallback console shell is a login `-sh`, since there is no getty/login);
+  - /System/Library/LaunchDaemons/local.update.plist syncs every 30 s, replacing our init's update child;
+  - /bin/sync is Apple's system_cmds sync.c (userland/sync, pinned to @5617d9cb).
+- build/rootfs-m8.sh: `INIT=pie` (default) or `INIT=m8` (our old static init, kept as a fallback). The root also gets /var/root (init's ROOT_HOME) and /System/Library/LaunchDaemons.
+- init's own HFS+ remount passes the root's /dev name (devname). It worked on md0 and on the USB disk (`rc: root: /dev/disk1s2`); our M8 init had used fspec NULL.
+- A job's stdout goes to /dev/null unless its plist names a path, so the job's own "update:" line never reached the console. That was my first G1 FAIL; the test now checks `launchctl list` instead.
+- The M8/M9 tests looked for our init's messages. Each such line was replaced by an equivalent check:
+  - init's start line;
+  - `rc: done` after hello;
+  - the /dev root name (which only a successful read-write remount gives);
+  - a line typed after `exit`, which runs in the shell init starts again.
+- QEMU: G1 9/9, M8rw 6/6, M8a 9/9, M8b 6/6, M8c 7/7, M9 exit 6/6+3/3 and power cut 2/2+2/2: **all PASS**.
+- Hardware: partition 2 = out/m9-hw-root.hfs e081bb6b… (verified). Boot log:
+  - `BSD root: disk1s2`, then `init: Blueberry Pie OS init starting`;
+  - `rc: root: /dev/disk1s2`, `M8: PASS: dyld + libSystem work`, `rc: done`;
+  - the `darwin-rpi4#` prompt.

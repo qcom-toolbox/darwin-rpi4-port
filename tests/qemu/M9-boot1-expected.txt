@@ -1,9 +1,10 @@
 # M9 boot 1 on QEMU raspi4b: no RAM disk; the kernel finds the MBR 0xAF partition
 # (Content Apple_HFS) on the SD card and mounts it as root; a file is written and synced.
+# G1: PID 1 is Blueberry Pie's init; its equivalents replace the lines of our M8 init.
+# The write reaches the disk through the local.update job (sync every 30 s).
 Darwin Kernel Version 25.5.0
 hfs: mounted M9Root on device
-M8: init: remounted / read-write
+rc: root: /dev/
 M8: PASS: dyld + libSystem work
 M9_PERSIST_42
-M8: init: /bin/sh exited 0
-M8: init: shell ended; synced
+M8_RESPAWNED_2

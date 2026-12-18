@@ -1,3 +1,4 @@
 # M9 boot 2: the file written in boot 1 must still be there
 cat /m9.txt
 exit 0
+echo M8_RESPAWNED_$((1+1))

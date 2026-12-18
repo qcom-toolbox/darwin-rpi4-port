@@ -1,0 +1,5 @@
+# G1: the root shell from Blueberry Pie's init; launchd jobs; root writable; hostname from /etc/rc
+launchctl list
+hostname
+echo g1-write > /tmp/g1.txt; cat /tmp/g1.txt
+uname -s

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<!-- G1: update(8) as a launchd daemon: sync every 30 s, so writes reach the disk without a
+     clean shutdown (what our M8 init did in a child of its own). -->
+<dict>
+	<key>Label</key>
+	<string>local.update</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>-c</string>
+		<string>while sleep 30; do /bin/sync; done</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+</dict>
+</plist>

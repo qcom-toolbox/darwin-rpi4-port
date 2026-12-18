@@ -1,0 +1,9 @@
+# G1 on the real Pi 4 (partition 2 = out/m9-hw-root.hfs e081bb6b...): Blueberry Pie's init 8 as
+# PID 1. Type:  launchctl list ; hostname ; echo g1 > /g1-hw.txt ; exit ; cat /g1-hw.txt
+init: Blueberry Pie OS init starting
+rc: root: /dev/
+M8: PASS: dyld + libSystem work
+rc: done
+	-	local.update
+darwin-rpi4# hostname
+darwin-rpi4

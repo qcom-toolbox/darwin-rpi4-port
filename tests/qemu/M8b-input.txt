@@ -4,3 +4,4 @@ cd /usr/lib/system && echo "M8_PWD=$PWD"
 for f in libsystem_k*; do echo "M8_GLOB=$f"; done
 /bin/hello
 exit 3
+echo M8_RESPAWNED_$((1+1))

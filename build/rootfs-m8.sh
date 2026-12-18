@@ -32,6 +32,10 @@ else
 	BOOTARGS=${BOOTARGS:-"rd=md0 debug=0x8 serial=3 -v"}
 fi
 SIZE=${SIZE:-48M}
+# PID 1: pie (G1, default) = Blueberry Pie's init 8 (a bootstrap server, launchd jobs; built
+# from source by build/ports.sh init=8, unpacked by build/ports-root.sh) with our /etc/rc,
+# /etc/profile and the local.update job; m8 = our static userland/m8-init (fallback).
+INIT=${INIT:-pie}
 
 [ -f "$KERNEL" ] || { echo "no $KERNEL (run build/xnu-bcm2711.sh)" >&2; exit 1; }
 [ -d "$PKGROOT" ] || { echo "no $PKGROOT (run build/darwin-toolchain.sh sdk)" >&2; exit 1; }
@@ -40,6 +44,7 @@ SIZE=${SIZE:-48M}
 PORTS=$(cd "$PT/userland" && ls -d */debs | sed 's|/debs||' | tr '\n' ' ')
 
 make -s -C "$REPO/userland/m8-init"
+make -s -C "$REPO/userland/sync"
 make -s -C "$REPO/userland/hello"
 make -s -C "$REPO/userland/sh"
 make -s -C "$REPO/userland/smptest"
@@ -88,7 +93,18 @@ closure() {
 
 mkdir -p "$REPO/out"
 : >"$MANIFEST"
-echo "/sbin/launchd <- userland/m8-init" >>"$MANIFEST"
+PORTS_ROOT=${PORTS_ROOT:-$REPO/out/ports-root}
+if [ "$INIT" = pie ]; then
+	[ -x "$PORTS_ROOT/sbin/launchd" ] || { echo "no $PORTS_ROOT/sbin/launchd (build/ports.sh init=8; build/ports-root.sh)" >&2; exit 1; }
+	INIT_BIN=$PORTS_ROOT/sbin/launchd
+	echo "/sbin/launchd <- out/ports-root (blueberrypieos/init 8, built from source)" >>"$MANIFEST"
+	echo "/bin/launchctl <- out/ports-root (blueberrypieos/init 8, built from source)" >>"$MANIFEST"
+	for f in /etc/rc /etc/rc.shutdown /etc/profile /System/Library/LaunchDaemons/local.update.plist; do echo "$f <- userland/root" >>"$MANIFEST"; done
+	echo "/bin/sync <- userland/sync (system_cmds @5617d9cb)" >>"$MANIFEST"
+else
+	INIT_BIN=$REPO/userland/m8-init/launchd
+	echo "/sbin/launchd <- userland/m8-init" >>"$MANIFEST"
+fi
 echo "/bin/hello <- userland/hello" >>"$MANIFEST"
 echo "/bin/sh <- userland/sh (shell_cmds @1a96a6fa, NO_HISTORY)" >>"$MANIFEST"
 echo "/bin/smptest <- userland/smptest" >>"$MANIFEST"
@@ -101,16 +117,26 @@ resolve /usr/lib/dyld
 mapfile -t TOOL_FILES < <(cd "$TOOLS_ROOT" && find . -type f | sed 's|^\.||' | sort)
 for t in "${TOOL_FILES[@]}"; do echo "$t <- userland/tools" >>"$MANIFEST"; done
 echo "/etc/motd <- userland/root" >>"$MANIFEST"
-closure "$REPO/userland/hello/hello" "$REPO/userland/sh/sh" "$REPO/userland/smptest/smptest" "$REPO/userland/kextload/kextload" "$NET_ROOT"/sbin/* "$REPO/userland/dhcpc/obj/dhcpc" "${TOOL_FILES[@]/#/$TOOLS_ROOT}"
+INIT_PROGS=()
+[ "$INIT" = pie ] && INIT_PROGS=("$PORTS_ROOT/sbin/launchd" "$PORTS_ROOT/bin/launchctl" "$REPO/userland/sync/sync")
+closure "${INIT_PROGS[@]}" "$REPO/userland/hello/hello" "$REPO/userland/sh/sh" "$REPO/userland/smptest/smptest" "$REPO/userland/kextload/kextload" "$NET_ROOT"/sbin/* "$REPO/userland/dhcpc/obj/dhcpc" "${TOOL_FILES[@]/#/$TOOLS_ROOT}"
 
 rm -f "$IMG"
 truncate -s "$SIZE" "$IMG"
 mkfs.hfsplus -v "$LABEL" "$IMG" >/dev/null
-for d in /bin /sbin /dev /tmp /etc /usr /usr/bin /usr/lib /usr/lib/system /System /System/Library /System/Library/Extensions /var /var/run /var/run/dhcpc /var/db; do
+for d in /bin /sbin /dev /tmp /etc /usr /usr/bin /usr/lib /usr/lib/system /System /System/Library /System/Library/Extensions /var /var/run /var/run/dhcpc /var/db /var/root /System/Library/LaunchDaemons; do
 	"$HFSPLUS" "$IMG" mkdir "$d"
 done
 add() { "$HFSPLUS" "$IMG" add "$1" "$2"; "$HFSPLUS" "$IMG" chmod "$3" "$2"; }
-add "$REPO/userland/m8-init/launchd" /sbin/launchd 755
+add "$INIT_BIN" /sbin/launchd 755
+if [ "$INIT" = pie ]; then
+	add "$PORTS_ROOT/bin/launchctl" /bin/launchctl 755
+	add "$REPO/userland/sync/sync" /bin/sync 755
+	add "$REPO/userland/root/etc/rc" /etc/rc 644
+	add "$REPO/userland/root/etc/rc.shutdown" /etc/rc.shutdown 644
+	add "$REPO/userland/root/etc/profile" /etc/profile 644
+	add "$REPO/userland/root/System/Library/LaunchDaemons/local.update.plist" /System/Library/LaunchDaemons/local.update.plist 644
+fi
 add "$REPO/userland/hello/hello" /bin/hello 755
 add "$REPO/userland/sh/sh" /bin/sh 755
 add "$REPO/userland/smptest/smptest" /bin/smptest 755
