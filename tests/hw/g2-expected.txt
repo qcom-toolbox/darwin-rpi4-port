@@ -1,4 +1,12 @@
-# G2 on the real Pi 4: boot with dtoverlay=vc4-kms-v3d (EXTRA_CONFIG experiment), root
-# out/m9-hw-root.hfs 2b070b6d...; then type   sh /etc/gfx-up
+# G2 on the real Pi 4: PIBOOT config.txt with dtoverlay=vc4-kms-v3d and the firmware's
+# overlays/overlay_map.dtb (which maps it to vc4-kms-v3d-pi4.dtbo); root with IOSurface.kext,
+# PIEGfx.kext, piegfxctl (and ioreg). Type   sh /etc/gfx-up
+Loaded overlay 'vc4-kms-v3d-pi4'
+RPiL2: interrupt-controller
 IOSurface: started
 kextload: com.blueberrypieos.driver.PIEGfx: result 0x0 (loaded)
+PIEGfx: SoC=2711
+target 0 roles 0x4
+target 2 roles 0x2
+brcm,bcm2711-hvs
+brcm,2711-v3d

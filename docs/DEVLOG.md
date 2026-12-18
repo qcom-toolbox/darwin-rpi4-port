@@ -599,3 +599,22 @@
 - `ioreg -p IODeviceTree -n gpu -l` on the Pi: the gpu node has `"status" = <"disabled">`. That confirms it: the kernel never offered PIEGfxController a match.
 - This boot's framebuffer was 1920x1080 again. The earlier 1824x984 boot is not explained by the overlay (which never loaded); cause unknown.
 - Fix: build/stage-pi-boot.sh also ships the pinned firmware's overlays/overlay_map.dtb (SHA-256 2d4617de… recorded). Its entry is `vc4-kms-v3d { bcm2711 = "vc4-kms-v3d-pi4"; … }`. Staged: PIBOOT with the map. Not yet on the drive.
+
+## 2026-12-18: G2 passes on the real Pi 4: PIEGfx finds the HVS display and the V3D GPU
+
+- PIBOOT with overlay_map.dtb (12 files verified). Firmware log: `Loaded overlay 'disable-bt'`, `Loaded overlay 'vc4-kms-v3d-pi4'`.
+  - The boot-args now carry the overlay's `snd_bcm2835.enable_hdmi=0 video=HDMI-A-1:1920x1080M@60D`.
+  - American Pi(e) still got a 1920x1080 framebuffer.
+- The kernel's `RPiL2: interrupt-controller 1A00100, latched, 32 interrupts` starts on the Pi. It is the same driver whose start faults on QEMU raspi4b, which lacks the block.
+- `sh /etc/gfx-up`:
+  - IOSurface and PIEGfx load;
+  - **`PIEGfx: saved boot display state, 1 channels, 9 words`** and **`PIEGfx: SoC=2711, 33 regions, 19 interrupts`**;
+  - `piegfxctl info` prints `ABI 1 SoC 2711 regions 33 interrupts 19 conditions 0x1`.
+- Targets (include/PIEGfx.h):
+  - **target 0 = V3D**: roles 0x4 (GPU client), DMA mask 0x3fffffff, flags 0x3 (available, retirement ready);
+  - **target 2 = HVS**: roles 0x2 (display client), DMA 0xffffffff, flags 0x7 (available, retirement ready, reach verified);
+  - condition 0x1: console recovery available.
+- Regions: hvs 0xfe400000, pixelvalves 0–4, the dvp clock, hdmi0/hdmi1 (10 reg blocks each), both HDMI i2c, and v3d 0xfec00000 and 0xfec04000. Interrupts: hvs, 5 pixelvalves, 6 per HDMI port, v3d.
+- 21 `PIEGfx: refusing … 16K window overlaps …` lines: a deliberate check (PIEGfxDevices.cpp). A region whose 16 KiB user mapping would also expose a neighbouring device (spi, a uart, dpi, the HDMI L2 interrupt controller) loses kPIEGfxRegionMappable. These are listed with flags 0.
+- **M11 G2 passes on hardware.** tests/hw/g2-expected.txt: all lines found.
+- Not yet known: what the HDMI screen showed with KMS (the owner did not report it). Whether vc4-kms-v3d becomes the default config is to be decided after that; for now it is EXTRA_CONFIG.
