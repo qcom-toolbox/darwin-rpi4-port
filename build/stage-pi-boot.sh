@@ -40,7 +40,7 @@ mkdir -p "$OUT/overlays"
 cp "$CACHE/start4.elf" "$CACHE/fixup4.dat" "$CACHE/bcm2711-rpi-4-b.dtb" "$OUT/"
 cp "$CACHE/overlays/disable-bt.dtbo" "$OUT/overlays/"
 # M11 G2: vc4-kms-v3d-pi4 enables the gpu (brcm,bcm2711-vc5), hvs and v3d nodes that PIEGfx
-# matches, as Blueberry Pie's Pi 4 config.txt does. Opt-in for now: EXTRA_CONFIG=dtoverlay=vc4-kms-v3d
+# matches, as Blueberry Pie's Pi 4 config.txt does (`dtoverlay=vc4-kms-v3d` below).
 cp "$CACHE/overlays/vc4-kms-v3d-pi4.dtbo" "$OUT/overlays/"
 # overlay_map.dtb: the firmware's table that turns `dtoverlay=vc4-kms-v3d` into the Pi 4 file
 # vc4-kms-v3d-pi4.dtbo. Without it the firmware looks for overlays/vc4-kms-v3d.dtbo, does not
@@ -74,6 +74,10 @@ hdmi_drive=2
 hdmi_group=1
 hdmi_mode=16
 disable_overscan=1
+# M11 G2: the KMS overlay enables the display (HVS, HDMI) and V3D GPU nodes for PIEGfx; the
+# firmware maps the name to vc4-kms-v3d-pi4.dtbo through overlays/overlay_map.dtb. The boot
+# text stays visible on HDMI with it (owner, 2026-12-18).
+dtoverlay=vc4-kms-v3d
 EOF
 # EXTRA_CONFIG: more config.txt lines for one hardware experiment (recorded in the file).
 if [ -n "${EXTRA_CONFIG:-}" ]; then

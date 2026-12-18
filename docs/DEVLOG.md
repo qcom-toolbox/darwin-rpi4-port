@@ -618,3 +618,4 @@
 - 21 `PIEGfx: refusing … 16K window overlaps …` lines: a deliberate check (PIEGfxDevices.cpp). A region whose 16 KiB user mapping would also expose a neighbouring device (spi, a uart, dpi, the HDMI L2 interrupt controller) loses kPIEGfxRegionMappable. These are listed with flags 0.
 - **M11 G2 passes on hardware.** tests/hw/g2-expected.txt: all lines found.
 - Not yet known: what the HDMI screen showed with KMS (the owner did not report it). Whether vc4-kms-v3d becomes the default config is to be decided after that; for now it is EXTRA_CONFIG.
+- The owner reports the boot text visible on HDMI with the KMS overlay. `dtoverlay=vc4-kms-v3d` is now in the default config.txt (build/stage-pi-boot.sh); uart_2ndstage=1 stays an EXTRA_CONFIG option for diagnosis.
