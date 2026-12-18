@@ -1,0 +1,8 @@
+# M10 Ethernet on the real Pi 4 (cable to a DHCP router): type   sh /etc/net-up   then
+#   /sbin/ping -c 3 <the router address dhcpc prints>
+kextload: com.blueberrypieos.driver.Ethernet: result 0x0 (loaded)
+RPiGENET: PHY 600d:84a2 at MDIO address 1
+RPiGENET: GENET v5
+RPiGENET: link up, 1000 Mb/s, full duplex
+dhcpc: en0:
+3 packets transmitted, 3 packets received, 0.0% packet loss

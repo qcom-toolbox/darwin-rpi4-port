@@ -1,12 +1,23 @@
 #!/bin/sh
 # M10: load the Ethernet stack (IONetworkingFamily + PIEEthernet: GENET on the Pi 4,
-# virtio-net on QEMU virt) with our CF-free /sbin/kextload, get an address for en0 by DHCP,
-# then show it.   sh /etc/net-up
+# virtio-net on QEMU virt) with our CF-free /sbin/kextload, wait for the link, get an
+# address for en0 by DHCP, then show it.   sh /etc/net-up
 E=/System/Library/Extensions
 P=$E/System.kext/PlugIns
 /sbin/kextload -b com.blueberrypieos.driver.Ethernet \
 	$P/Libkern.kext $P/Mach.kext $P/BSDKernel.kext $P/IOKit.kext $P/Private.kext \
 	$P/Unsupported.kext $P/PIE.kext $E/IONetworkingFamily.kext $E/PIEEthernet.kext
-sleep 3
+/sbin/ifconfig en0 up
+# On the Pi 4 the PHY's autonegotiation took longer than dhcpc's own 10 s wait for the
+# link (DEVLOG 2026-12-18): wait up to 60 s for "status: active" first (no grep on the root).
+n=0
+while [ $n -lt 60 ]; do
+	case "$(/sbin/ifconfig en0 2>/dev/null)" in
+	*"status: active"*) echo "net-up: en0 link up after ${n} s"; break ;;
+	esac
+	sleep 1
+	n=$((n + 1))
+done
+[ $n -lt 60 ] || echo "net-up: en0 link still down after 60 s (cable? switch port?)"
 /sbin/dhcpc -1 -t 30 en0
 /sbin/ifconfig en0

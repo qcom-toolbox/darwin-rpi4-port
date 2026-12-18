@@ -421,3 +421,14 @@
 - tests/qemu/M10net-virt-*: QEMU virt NET=1, `sh /etc/net-up` then `ping -c 3 10.0.2.2`: **4/4 PASS** (loaded, ether, inet 10.0.2.15 by DHCP, 3/3 ping).
 - Hardware root image rebuilt with the network stack (2 GiB); M8 regression running.
 - M8 regression with the network-enabled root: M8rw 6/6, M8a 10/10, M8b 6/6, M8c 7/7, **all PASS**. Partition 2 rewritten with it (SHA-256 d8db4d0e… verified); PIBOOT 10/10.
+
+## 2026-12-18: M10 Ethernet works on the real Raspberry Pi 4
+
+- Cable from the Pi to the owner's router; partition 2 = the network root (d8db4d0e…); `sh /etc/net-up`.
+- `kextload: com.blueberrypieos.driver.Ethernet: result 0x0 (loaded)`, then `RPiGENET: PHY 600d:84a2 at MDIO address 1` (the BCM54213PE) and `RPiGENET: GENET v5, <the Pi's MAC>, rgmii-rxid`; en0 attached.
+- First attempt: `dhcpc: en0: link down` and `no DHCP lease`. The PHY's autonegotiation outlasted dhcpc's own 10 s wait for the link. The owner then saw no switch light, and the ping gave `No route to host`. Later the log showed `RPiGENET: link up, 1000 Mb/s, full duplex`.
+- `/sbin/dhcpc -1 -t 30 en0` run again: `en0: 192.168.1.100/24, router 192.168.1.1, 2 name server(s), lease 86400 s`. `ping -c 3 192.168.1.1`: **3/3, 0% loss, 0.94-2.16 ms**. Gigabit Ethernet with DHCP works on hardware.
+- Fix: /etc/net-up now brings en0 up and waits up to 60 s for `status: active` in ifconfig's output (shell `case`, since there is no grep on the root) before dhcpc. QEMU virt: `net-up: en0 link up after 0 s`, 5/5 PASS.
+  - The hardware image with it is built (out/m9-hw-root.hfs), but **not yet on the drive** and not yet re-tested on hardware.
+- Not yet known: why the link took that long. It may have been the owner re-seating the cable; no timestamps.
+- tests/hw/m10-ethernet-expected.txt added.
