@@ -1,0 +1,5 @@
+# G3 on the real Pi 4 (partition 2 = out/m9-hw-root.hfs 582c2532...; PIBOOT default config with
+# vc4-kms-v3d). Type:  sh /etc/gfx-up ; /usr/libexec/pie-gpud/pie-gpud-displaytest info ;
+# /usr/libexec/pie-gpud/pie-gpud-displaytest flip 10   (and watch HDMI)
+PIEGfx: SoC=2711
+com.blueberrypieos.system.gpud
