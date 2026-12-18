@@ -24,7 +24,7 @@ make -s -C "$REPO/bootloader/american-pie"
 
 mkdir -p "$CACHE/overlays"
 touch "$SUMS"
-for f in start4.elf fixup4.dat bcm2711-rpi-4-b.dtb overlays/disable-bt.dtbo overlays/vc4-kms-v3d-pi4.dtbo; do
+for f in start4.elf fixup4.dat bcm2711-rpi-4-b.dtb overlays/disable-bt.dtbo overlays/vc4-kms-v3d-pi4.dtbo overlays/overlay_map.dtb; do
 	[ -f "$CACHE/$f" ] || curl -fsSL -o "$CACHE/$f" "$BASE/$f"
 	sum=$(sha256sum "$CACHE/$f" | cut -d' ' -f1)
 	want=$(awk -v f="$f" '$2 == f { print $1 }' "$SUMS")
@@ -42,6 +42,10 @@ cp "$CACHE/overlays/disable-bt.dtbo" "$OUT/overlays/"
 # M11 G2: vc4-kms-v3d-pi4 enables the gpu (brcm,bcm2711-vc5), hvs and v3d nodes that PIEGfx
 # matches, as Blueberry Pie's Pi 4 config.txt does. Opt-in for now: EXTRA_CONFIG=dtoverlay=vc4-kms-v3d
 cp "$CACHE/overlays/vc4-kms-v3d-pi4.dtbo" "$OUT/overlays/"
+# overlay_map.dtb: the firmware's table that turns `dtoverlay=vc4-kms-v3d` into the Pi 4 file
+# vc4-kms-v3d-pi4.dtbo. Without it the firmware looks for overlays/vc4-kms-v3d.dtbo, does not
+# find it and carries on without the overlay (its UART log, DEVLOG 2026-12-18 G2).
+cp "$CACHE/overlays/overlay_map.dtb" "$OUT/overlays/"
 # Our own overlays (bootloader/overlays/*.dts), compiled here; enabled only through EXTRA_CONFIG.
 command -v dtc >/dev/null || sudo -n apt-get install -y -q device-tree-compiler >/dev/null
 for s in "$REPO"/bootloader/overlays/*.dts; do

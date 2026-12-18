@@ -588,3 +588,14 @@
     - QEMU (normal tree): `ioreg -p IODeviceTree -n gpu -l` shows `"compatible" = <"brcm,bcm2711-vc5">` and `"status" = <"disabled">`. tests/qemu/G2ioreg-*: 2/2 PASS.
   - `uart_2ndstage=1`: the firmware logs its own steps, including overlays, on the serial port.
 - Staged for the next hardware boot: root b4ef9a1f… (with ioreg); PIBOOT config.txt with uart_2ndstage=1 and dtoverlay=vc4-kms-v3d.
+
+## 2026-12-18: G2: why PIEGfx did not attach: the KMS overlay was never loaded
+
+- Drive: root b4ef9a1f… (with ioreg); PIBOOT with uart_2ndstage=1 and dtoverlay=vc4-kms-v3d (11 files verified).
+- Firmware's own UART log:
+  - `Loaded overlay 'disable-bt'`;
+  - then `brfs: File read: /mfs/sd/overlays/vc4-kms-v3d.dtbo`, and **no** `Loaded overlay` line for it.
+  - We shipped only vc4-kms-v3d-pi4.dtbo. The firmware picks the -pi4 variant through overlays/overlay_map.dtb, which we did not ship either, so it looked for the plain name, did not find it, and booted without the overlay.
+- `ioreg -p IODeviceTree -n gpu -l` on the Pi: the gpu node has `"status" = <"disabled">`. That confirms it: the kernel never offered PIEGfxController a match.
+- This boot's framebuffer was 1920x1080 again. The earlier 1824x984 boot is not explained by the overlay (which never loaded); cause unknown.
+- Fix: build/stage-pi-boot.sh also ships the pinned firmware's overlays/overlay_map.dtb (SHA-256 2d4617de… recorded). Its entry is `vc4-kms-v3d { bcm2711 = "vc4-kms-v3d-pi4"; … }`. Staged: PIBOOT with the map. Not yet on the drive.
