@@ -639,3 +639,18 @@
 - QEMU raspi4b (no display hardware for PIEGfx): `launchctl list` shows com.blueberrypieos.system.gpud running.
   - Its log, from the first run (when init had started it before the kexts): `PIEGfx not published after waited_ms=10000`, `exiting for service restart` (status 69), restarted by KeepAlive.
   - tests/qemu/G3-*: 2/2 PASS.
+
+## 2026-12-18: G3 on the real Pi 4: pie-gpud's vc4 driver takes the HDMI console over
+
+- Drive: root 582c2532… (verified), PIBOOT default config with vc4-kms-v3d (12 files verified). Before writing: M8 4/4 and G1 9/9 PASS on the G3 root.
+- `sh /etc/gfx-up` on the Pi; pie-gpud was started by `launchctl load` (PID 21). /var/log/pie-gpud.log:
+  - `native role=1 targets=1 regions=31 interrupts=18` (display), `native role=2 targets=1 regions=2 interrupts=1` (GPU);
+  - `display driver piegpu-vc4 loaded from /usr/lib/pie-gpud/drivers/piegpu-vc4.bundle`; `gpu driver none loaded … no driver accepted this role` (V3D bundle not installed, by choice);
+  - vc4 bound hvs@F00000, hdmi@1A00700, hdmi@1A05700 and the 5 pixelvalves; `[drm] Initialized vc4 0.0.0 for gpu on minor 0`; `vc4: start result=0 elapsed_us=177761`;
+  - `display service checked in name=com.blueberrypieos.system.gpud.display` (the bootstrap service of Blueberry Pie's init);
+  - `GPU backend unavailable result=-19 … display service remains enabled`; `GPU service checked in … target_available=0`;
+  - `[drm] HPD HDMI-A-1 … connected=1`, HDMI-A-2 not connected;
+  - console: `CRTC=83 mode=1920x1080 1920x1080@60`, `SetConsoleMode 1920x1080 result=0` (8 MB from the 96 MB display pool, bus 0xc0800000), `stop unclaimed incoming HVS channel=1`, `ConsoleShown result=0`, `console: setup 1920x1080 result=0`. The console set-up ran three times.
+- **pie-gpud now draws the console through vc4 itself**, instead of the firmware's framebuffer.
+- `/usr/libexec/pie-gpud/pie-gpud-displaytest info`: `Hello version=1 available=1 recovery=1 capabilities=879`, `output=35 name=HDMI-A-1 modes=50`.
+- `flip 10` did not run: it was typed while gfx-up was still running, and only the `info` line reached the shell. To be run again.
