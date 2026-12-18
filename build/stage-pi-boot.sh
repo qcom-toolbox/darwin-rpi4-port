@@ -24,7 +24,7 @@ make -s -C "$REPO/bootloader/american-pie"
 
 mkdir -p "$CACHE/overlays"
 touch "$SUMS"
-for f in start4.elf fixup4.dat bcm2711-rpi-4-b.dtb overlays/disable-bt.dtbo; do
+for f in start4.elf fixup4.dat bcm2711-rpi-4-b.dtb overlays/disable-bt.dtbo overlays/vc4-kms-v3d-pi4.dtbo; do
 	[ -f "$CACHE/$f" ] || curl -fsSL -o "$CACHE/$f" "$BASE/$f"
 	sum=$(sha256sum "$CACHE/$f" | cut -d' ' -f1)
 	want=$(awk -v f="$f" '$2 == f { print $1 }' "$SUMS")
@@ -39,6 +39,9 @@ rm -rf "$OUT"
 mkdir -p "$OUT/overlays"
 cp "$CACHE/start4.elf" "$CACHE/fixup4.dat" "$CACHE/bcm2711-rpi-4-b.dtb" "$OUT/"
 cp "$CACHE/overlays/disable-bt.dtbo" "$OUT/overlays/"
+# M11 G2: vc4-kms-v3d-pi4 enables the gpu (brcm,bcm2711-vc5), hvs and v3d nodes that PIEGfx
+# matches, as Blueberry Pie's Pi 4 config.txt does. Opt-in for now: EXTRA_CONFIG=dtoverlay=vc4-kms-v3d
+cp "$CACHE/overlays/vc4-kms-v3d-pi4.dtbo" "$OUT/overlays/"
 # Our own overlays (bootloader/overlays/*.dts), compiled here; enabled only through EXTRA_CONFIG.
 command -v dtc >/dev/null || sudo -n apt-get install -y -q device-tree-compiler >/dev/null
 for s in "$REPO"/bootloader/overlays/*.dts; do

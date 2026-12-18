@@ -113,18 +113,29 @@ for t in ifconfig ping route; do echo "/sbin/$t <- userland/net (network_cmds @2
 echo "/etc/net-up <- userland/root" >>"$MANIFEST"
 echo "/sbin/dhcpc <- userland/dhcpc (blueberrypieos/dhcpc @0818ded0)" >>"$MANIFEST"
 for k in System IONetworkingFamily PIEEthernet; do echo "/System/Library/Extensions/$k.kext <- out/kexts (build/xnu-bcm2711.sh KEXTS=1)" >>"$MANIFEST"; done
+# M11 G2 (when built): IOSurface.kext, PIEGfx.kext and piegfxctl from out/g2 (pieosurface 2 and
+# piegfx 3 from source against our kernel; build/g2.sh), and /etc/gfx-up.
+G2=$REPO/out/g2
+G2_KEXTS=() G2_PROGS=()
+if [ -d "$G2/PIEGfx.kext" ]; then
+	G2_KEXTS=(IOSurface PIEGfx) G2_PROGS=("$G2/piegfxctl")
+	echo "/System/Library/Extensions/IOSurface.kext <- out/g2 (blueberrypieos/pieosurface 2, from source)" >>"$MANIFEST"
+	echo "/System/Library/Extensions/PIEGfx.kext <- out/g2 (blueberrypieos/piegfx 3, from source)" >>"$MANIFEST"
+	echo "/usr/sbin/piegfxctl <- out/g2 (blueberrypieos/piegfx 3, from source)" >>"$MANIFEST"
+	echo "/etc/gfx-up <- userland/root" >>"$MANIFEST"
+fi
 resolve /usr/lib/dyld
 mapfile -t TOOL_FILES < <(cd "$TOOLS_ROOT" && find . -type f | sed 's|^\.||' | sort)
 for t in "${TOOL_FILES[@]}"; do echo "$t <- userland/tools" >>"$MANIFEST"; done
 echo "/etc/motd <- userland/root" >>"$MANIFEST"
 INIT_PROGS=()
 [ "$INIT" = pie ] && INIT_PROGS=("$PORTS_ROOT/sbin/launchd" "$PORTS_ROOT/bin/launchctl" "$REPO/userland/sync/sync")
-closure "${INIT_PROGS[@]}" "$REPO/userland/hello/hello" "$REPO/userland/sh/sh" "$REPO/userland/smptest/smptest" "$REPO/userland/kextload/kextload" "$NET_ROOT"/sbin/* "$REPO/userland/dhcpc/obj/dhcpc" "${TOOL_FILES[@]/#/$TOOLS_ROOT}"
+closure "${INIT_PROGS[@]}" "${G2_PROGS[@]}" "$REPO/userland/hello/hello" "$REPO/userland/sh/sh" "$REPO/userland/smptest/smptest" "$REPO/userland/kextload/kextload" "$NET_ROOT"/sbin/* "$REPO/userland/dhcpc/obj/dhcpc" "${TOOL_FILES[@]/#/$TOOLS_ROOT}"
 
 rm -f "$IMG"
 truncate -s "$SIZE" "$IMG"
 mkfs.hfsplus -v "$LABEL" "$IMG" >/dev/null
-for d in /bin /sbin /dev /tmp /etc /usr /usr/bin /usr/lib /usr/lib/system /System /System/Library /System/Library/Extensions /var /var/run /var/run/dhcpc /var/db /var/root /System/Library/LaunchDaemons; do
+for d in /bin /sbin /dev /tmp /etc /usr /usr/bin /usr/lib /usr/lib/system /System /System/Library /System/Library/Extensions /var /var/run /var/run/dhcpc /var/db /var/root /System/Library/LaunchDaemons /usr/sbin; do
 	"$HFSPLUS" "$IMG" mkdir "$d"
 done
 add() { "$HFSPLUS" "$IMG" add "$1" "$2"; "$HFSPLUS" "$IMG" chmod "$3" "$2"; }
@@ -148,10 +159,29 @@ for k in System IONetworkingFamily PIEEthernet; do
 	"$HFSPLUS" "$IMG" mkdir "/System/Library/Extensions/$k.kext"   # addall needs the target to exist
 	"$HFSPLUS" "$IMG" addall "$KEXTS/$k.kext" "/System/Library/Extensions/$k.kext" >/dev/null
 done
+for k in "${G2_KEXTS[@]}"; do
+	"$HFSPLUS" "$IMG" mkdir "/System/Library/Extensions/$k.kext"
+	"$HFSPLUS" "$IMG" addall "$G2/$k.kext" "/System/Library/Extensions/$k.kext" >/dev/null
+done
+if [ ${#G2_KEXTS[@]} -gt 0 ]; then
+	add "$G2/piegfxctl" /usr/sbin/piegfxctl 755
+	add "$REPO/userland/root/etc/gfx-up" /etc/gfx-up 755
+fi
 "$HFSPLUS" "$IMG" ls /System/Library/Extensions
 for t in "${TOOL_FILES[@]}"; do add "$TOOLS_ROOT$t" "$t" 755; done
 add "$REPO/userland/root/etc/motd" /etc/motd 644
+# hfsplus add does not create parent directories (frameworks live in deep ones: G2).
+declare -A MADE
+mkdirs() {
+	local d=$1 parts="" p
+	IFS=/ read -ra P <<<"${d#/}"
+	for p in "${P[@]}"; do
+		parts="$parts/$p"
+		[ -n "${MADE[$parts]:-}" ] || { "$HFSPLUS" "$IMG" mkdir "$parts" >/dev/null 2>&1 || true; MADE[$parts]=1; }
+	done
+}
 for name in "${!FILE_OF[@]}"; do
+	mkdirs "$(dirname "$name")"
 	add "${FILE_OF[$name]}" "$name" 755
 done
 "$HFSPLUS" "$IMG" ls /usr/lib/system | tail -n +2 | wc -l | sed 's/^/files in \/usr\/lib\/system: /'

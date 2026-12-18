@@ -1,0 +1,3 @@
+# G2 on QEMU raspi4b: IOSurface.kext and PIEGfx.kext (from source, our kernel) load with our
+# kextload; PIEGfx is the loaded bundle and pulls IOSurface in as its library.
+kextload: com.blueberrypieos.driver.PIEGfx: result 0x0 (loaded)

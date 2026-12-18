@@ -542,3 +542,27 @@
   - `echo g1 > /g1-hw.txt`, then `exit`: a new prompt at once (the respawned console shell);
   - `cat /g1-hw.txt` prints g1.
 - **G1 passes on the real Pi 4.** tests/hw/g1-expected.txt: all lines found.
+
+## 2026-12-18: G2: IOSurface.kext and PIEGfx.kext built against our kernel; they load in QEMU
+
+- build/kernel-dev.sh assembles out/kernel-dev, the kernel development root that Blueberry Pie's blueberry-pie-os-kernel-dev package holds, from **our** kernel build (the same steps as the end of their xnu debian/rules):
+  - the PIE private headers;
+  - `debian/sdk-delta.sh` (the kernel SDK minus pietoolchain's SDK);
+  - System.kext for bcm2711.
+  - 309 files.
+- build/g2.sh: pieosurface tag 2 → IOSurface.kext; piegfx tag 3 → PIEGfx.kext + piegfxctl. KEXT_SOCS=bcm2711.
+  - It builds in /root/build/g2: the kext SDK copy failed on /mnt/c, where root cannot overwrite the SDK's read-only (444) headers.
+  - pietoolchain's kextcheck.py, run against our System.kext:
+    - IOSurface: 93 kernel symbols, all exported (bsd, iokit, libkern, mach, unsupported, kpi.platform);
+    - PIEGfx: 143, all exported (the same plus IOSurface);
+    - the relocations fit kxld.
+  - **M11 open question 1 answered: PIEGfx links against our kernel unchanged.**
+- Root: both kexts, /usr/sbin/piegfxctl, /etc/gfx-up (kextload -b PIEGfx with IOSurface in the archive, then `piegfxctl info`).
+  - piegfxctl's closure brings IOKit.framework, CoreFoundation and libicucore (all from our M8d builds).
+  - rootfs-m8.sh now creates parent directories: hfsplus `add` does not, so the first run had no IOKit.framework, and dyld said so.
+- QEMU raspi4b (normal device tree): `IOSurface: started: scan-out mask 0x3fffffff, limits 375 MB`, `kextload: com.blueberrypieos.driver.PIEGfx: result 0x0 (loaded)`, `IOSurface: display pool: 96 MB at 0x800000` (American Pi(e)'s pool). **G2 QEMU 1/1 PASS.**
+  - `piegfxctl info` printed `PIEGfx service not found`: PIEGfxController matches the device-tree node `brcm,bcm2711-vc5` (/gpu). In the stock Pi 4 tree that node, hvs and v3d are `status = "disabled"`.
+- Blueberry Pie's Pi 4 config.txt has `dtoverlay=vc4-kms-v3d` (rpi-firmware debian/config.txt). The pinned firmware's overlays/vc4-kms-v3d-pi4.dtbo was added to build/stage-pi-boot.sh (SHA-256 recorded) and to tests/qemu/fetch-dtb.sh (bcm2711-rpi-4-b-kms.dtb). In config.txt it is opt-in for now, through EXTRA_CONFIG.
+- QEMU with the KMS tree: the **kernel panics at boot**, `Unhandled implementation specific error` in `RPiL2InterruptController::start` (symbolized).
+  - The overlay enables the HDMI block's L2 interrupt controller (`brcm,bcm2711-l2-intc` @7ef00100), which QEMU's raspi4b does not emulate. So it is a QEMU limit, not a kernel bug; Blueberry Pie ships this overlay with this kernel on the Pi 4.
+  - PIEGfx finding the GPU is therefore hardware-only, as the M11 report expected (§4).

@@ -1,0 +1,2 @@
+# G2: load IOSurface + PIEGfx, then piegfxctl info
+sh /etc/gfx-up

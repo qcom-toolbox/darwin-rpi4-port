@@ -21,7 +21,11 @@ fetch() { # remote path, local name
 }
 fetch bcm2711-rpi-4-b.dtb bcm2711-rpi-4-b.dtb
 fetch overlays/disable-bt.dtbo disable-bt.dtbo
+fetch overlays/vc4-kms-v3d-pi4.dtbo vc4-kms-v3d-pi4.dtbo
 
 command -v fdtoverlay >/dev/null || sudo -n apt-get install -y -q device-tree-compiler >/dev/null
 fdtoverlay -i "$DIR/bcm2711-rpi-4-b.dtb" -o "$DIR/bcm2711-rpi-4-b-disable-bt.dtb" "$DIR/disable-bt.dtbo"
 echo "made $DIR/bcm2711-rpi-4-b-disable-bt.dtb"
+# M11 G2: plus vc4-kms-v3d-pi4 (the gpu, hvs and v3d nodes enabled), as `dtoverlay=vc4-kms-v3d`.
+fdtoverlay -i "$DIR/bcm2711-rpi-4-b-disable-bt.dtb" -o "$DIR/bcm2711-rpi-4-b-kms.dtb" "$DIR/vc4-kms-v3d-pi4.dtbo"
+echo "made $DIR/bcm2711-rpi-4-b-kms.dtb"
