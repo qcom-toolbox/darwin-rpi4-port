@@ -441,3 +441,6 @@
   - All boots since about 20:30 on 17 Dec, including today: `bcm2708_fb.fbwidth=0 fbheight=0`; the firmware detected no display at power-on, and American Pi(e) got no framebuffer.
 - Because the firmware itself shows nothing, the first suspect is the HDMI link or settings, not our code. Experiment staged (EXTRA_CONFIG): `hdmi_force_hotplug=1`, `hdmi_drive=2` (HDMI, not DVI), `hdmi_group=1` + `hdmi_mode=16` (CEA 1080p60), `disable_overscan=1`.
 - If this works, the firmware's rainbow square appears at power-on, then American Pi(e)'s `-v` text, then the kernel's console.
+- **Result: video out works.** The owner reports a picture. Serial log: firmware `bcm2708_fb.fbwidth=1920 bcm2708_fb.fbheight=1080`; `pieboot: framebuffer 0x3e2fe000, 1920x1080, 7680 bytes/row, 32 bpp`; the kernel boots to the prompt. With `-v`, American Pi(e)'s text and then xnu's text console draw into that framebuffer.
+- The HDMI settings are now part of the default config.txt (build/stage-pi-boot.sh), no longer an experiment. Which of the four settings was decisive was not isolated; force-hotplug plus HDMI mode is the likely pair.
+- tests/hw/m10-video-expected.txt added. Still to check: what exactly is on screen (American Pi(e)'s text, the kernel console, the shell?) and whether typed output reaches the screen.

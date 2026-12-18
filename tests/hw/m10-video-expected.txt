@@ -1,0 +1,6 @@
+# M10 video on the real Pi 4 (monitor on HDMI0, the port next to USB-C): the firmware drives
+# 1080p, American Pi(e) gets the framebuffer; with -v its text and the kernel's console appear
+# on screen (checked by eye; these are the serial-log lines that go with it).
+bcm2708_fb.fbwidth=1920 bcm2708_fb.fbheight=1080
+pieboot: framebuffer
+1920x1080, 7680 bytes/row, 32 bpp
