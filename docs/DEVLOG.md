@@ -767,3 +767,17 @@
   - non-hint PAC (about 0.9 M sites, nearly every call and return) is the decisive obstacle, ahead of LSE (about 22 k);
   - with the 16 KiB page size and Apple-private hardware on top, retail XNU 27 on the Pi 4 is confirmed unrealistic, now with numbers.
 - Phase 2 (userland dyld shared cache) is not started: the OS images are partly AEA-encrypted; to be established.
+
+## 2026-12-21: M12 phase 2 scoping: where the userland is, and how it is encrypted
+
+- BuildManifest.plist (3.9 MB fetched by range; 198 build identities) maps the IPSW's images:
+  - Cryptex1,SystemOS: 141-78703-088.dmg.aea (2.48 GB) and 141-78712-088.dmg.aea (2.42 GB);
+  - OS: 141-78788-086.dmg.aea (11.3 GB); BaseSystem: 022-22616-088.dmg.aea; Ap,ExclaveOS: 141-78567-089.dmg.aea;
+  - Cryptex1,RosettaOS: 141-78745-087.dmg (plain); Cryptex1,AppOS: 141-78526-089.dmg (plain); RestoreRamDisk ×2 (plain).
+  - The dyld shared cache is expected in the SystemOS cryptex [HYP: public descriptions of XNU 13+ layout, not checked here].
+- tools/remote_zip.py got a `head` command. The first 64 KB of 141-78703-088.dmg.aea (874 KB fetched in all, with the table of contents):
+  - `AEA1`, profile 1, auth data 2,631 bytes, with `com.apple.wkms.url` = https://wkms.sd.apple.com, `com.apple.wkms.fcs-response` (enc-request, wrapped-key) and `com.apple.wkms.fcs-key-url` = https://wkms-public.apple.com/fcs-keys/….
+  - So the image key is unwrapped with a key Apple serves publicly for restores.
+- Phase 2 would mean decrypting Apple's encrypted image (AEA, my own implementation), then APFS extraction, then the census.
+  - That goes further than phase 1, which read only unencrypted files; the legal position of decrypting is the owner's call.
+  - My recommendation: stop at phase 1, which already settles feasibility. Asked the owner.

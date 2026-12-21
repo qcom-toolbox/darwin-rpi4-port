@@ -3,6 +3,7 @@
 # M12: read a remote zip (an Apple IPSW) with HTTP range requests, without downloading all of it.
 #   python -I tools/remote_zip.py list URL                 table of contents (name, sizes)
 #   python -I tools/remote_zip.py get URL MEMBER OUTFILE   one member, decompressed
+#   python -I tools/remote_zip.py head URL MEMBER N OUTFILE   the first N bytes of a member
 # Only the central directory and the requested members' bytes are fetched.
 import sys, struct, zlib, urllib.request
 
@@ -67,8 +68,16 @@ def main():
                     break
                 dst.write(chunk)
         print(f"# {member}: {info.file_size} bytes written to {out}; fetched {f.fetched} bytes", file=sys.stderr)
+    elif cmd == "head":
+        member, n, out = sys.argv[3], int(sys.argv[4]), sys.argv[5]
+        f.BLOCK = 1 << 16
+        f.cache.clear()
+        with z.open(member) as src:
+            data = src.read(n)
+        open(out, "wb").write(data)
+        print(f"# {member}: first {len(data)} bytes written to {out}; fetched {f.fetched} bytes in all", file=sys.stderr)
     else:
-        sys.exit("usage: remote_zip.py list URL | get URL MEMBER OUTFILE")
+        sys.exit("usage: remote_zip.py list URL | get URL MEMBER OUTFILE | head URL MEMBER N OUTFILE")
 
 if __name__ == "__main__":
     main()
