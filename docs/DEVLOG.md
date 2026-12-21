@@ -744,7 +744,7 @@
   - `Loading module '/usr/lib/weston/kiosk-shell.so'`;
   - weston-terminal connected (only: no dnd cursors, `couldn't find a Compose file for locale "C"`).
   - The second run failed with `unable to lock lockfile /var/run/weston/wayland-0.lock, maybe another compositor is running`: the first Weston kept running, so it was harmless.
-- **The owner sees the terminal on the HDMI screen. M11 G4 passes on hardware** (display path). Typing into it with the keyboard is still to be confirmed.
+- **The owner sees the terminal on the HDMI screen, and typing on the Apple keyboard works in it. M11 G4 passes on hardware.**
 - To look into:
   - `Warning: time until next presentation for output [HDMI-A-1] is abnormal: -4649 msec`: Weston's presentation clock and pie-gpud's timestamps disagree by about 4.6 s.
   - weston-up should refuse to start a second Weston.
