@@ -886,7 +886,7 @@
     1. exact zero sums: round-to-odd runs in round-toward-zero and loses the -0 of round-toward-minus-infinity. Fix: redo zero results in the user's mode.
     2. starbite's FCADD S/D computed n - m; ARM defines FPAdd(n, FPNeg(m)), so the NaN sign differs. Fixed in our copy.
     3. FRECPS/FRSQRTS negate op1 before NaN processing.
-  - **Final: all 113 identical to the reference** (u1btest: all 7f147971df90e897).
+  - **Final: all 113 identical to the reference** (u1btest: all 52848dbb804fd417).
 - Regression on the U1b kernel: M8 4/4, U1 (a64etest) 3/3 PASS.
 - Housekeeping: the U1 commit had included the a64etest binary. It is now untracked, and test binaries are git-ignored.
 - Drive written for the hardware run: root 6f5371de…, PIBOOT 12/12 (kernel bundle 80b86323…). A first UAC prompt was cancelled; nothing was written then; the retry succeeded.
