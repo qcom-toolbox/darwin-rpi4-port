@@ -822,3 +822,21 @@
 - For the A72 nobody has done LSE translation (about 0.95 M sites), the crypto/FP16 handling or a hardware-validated 16K→4K layer. No Metal driver exists for V3D 4.2.
 - ProjectMalum's porting guide calls the A72 "ARMv8.2-A" and 16K-capable. Our hardware contradicts ARMv8.2: ID_AA64ISAR0 = 0x10000, no LSE.
   - **ID_AA64MMFR0 (TGran16) has never been read on the real Pi 4**, only on QEMU's model. That is the first fact to settle.
+
+## 2026-12-21: M12: XNU 26.5 userland track started (plan)
+
+- The owner chose: Apple's XNU 26.5 (25F71) userland on our xnu-12377.121.6 kernel (the matching release), knowing it is outside Apple's licence.
+- 25F71 on Apple's CDN: 19,769,944,180 bytes. Its table of contents and BuildManifest were read by range (1.1 + 3.2 MB):
+  - Cryptex1,SystemOS 094-56679-089.dmg.aea 5.75 GiB;
+  - OS 094-56453-087.dmg.aea 9.62 GiB.
+  - C: has only 25 GB free (WSL's disk lives there); 26.5 work goes to D: (286 GB free). The owner is getting the IPSW.
+- starbite's series-12377 read (on Apple's plain xnu-12377.121.6, APSL-2.0):
+  - 0319: arm64e by EL0 trap-and-emulate (PAC as no-op, RETA* as RET…);
+  - 0342–0344: LSE/LDAPR emulation; other gaps pin the thread to an A55;
+  - 0350–0355: DIT/LRCPC2, FHM, SHA3/512/SB, DotProd;
+  - 0320/0321/0334/0417: dyld pager and shared-cache slide for 16K caches on 4K pages.
+  - The Pi 4 has no other core type, so everything must be emulated.
+- Plan: docs/M12-macos26-plan.md, stages U0–U5:
+  - kernel emulation as the fallback;
+  - build-time rewriting of the user's own shared cache for PAC/LSE/FP16 (refract's technique, GPL-3.0, reimplemented rather than copied);
+  - first goal a shell from Apple's userland; graphics out of scope (no Metal for V3D 4.2).
