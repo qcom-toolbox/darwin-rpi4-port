@@ -42,3 +42,32 @@ The owner chose this path after the census (docs/M12-census.md) and the survey o
 - Apple's userland may use more instruction classes than the census shows to be gated (SME/AMX are expected to stay off when the CPU does not report them [SRC: starbite §11.3]; to be confirmed on 26.5).
 - launchd's boot work (APFS data volume, cryptex grafting, sealed-system checks) may need several kernel-side answers (starbite lists these as open).
 - Disk: the 26.5 root is far larger than our 2 GB partition. The USB drive (111.8 GB) has about 108 GB unpartitioned.
+
+## 5. U0 result: the XNU 26.5 (25F71) shared cache census [MEAS]
+
+Method as in docs/M12-census.md §5: code sections only, two LLVM passes, all features against cortex-a72.
+
+| | XNU 26.5 dyld shared cache |
+|---|---|
+| Images | 3,528 (3,507 with A72-undefined code) |
+| Code | 2.94 GB, 734,887,068 instructions |
+| **UNDEFINED on the A72** | **28,166,807 (3.8 %)** |
+
+What the A72 lacks, against what xnu/patches/0003 (the starbite emulator port) covers:
+
+| Class | Sites | 0003 |
+|---|---|---|
+| PAuth, non-hint | 26,857,036 (3,507 images) | **yes** |
+| LSE atomics | 787,660 (759) | **yes** (CAS loop on user memory) |
+| RCPC / RCPC2 | 133,874 (411) | **yes** |
+| SHA3 / SHA512 | 15,815 (67) | **yes** |
+| DotProd / I8MM | 6,249 (53) | **yes** (DotProd) |
+| FCADD (S/D) / FCADD (H) | ~16,000 | S/D **yes**, H **no** |
+| **FP16 arithmetic** (H-form FMLA/FADD/FMUL/FMLS, UCVTF …) | ~117,000 (100 images) | **no**: starbite moved such threads to an A55; the A72 has no such core |
+| **FCMLA** | 8,808 | **no** |
+| **AES** | 7,315 (8 images) | **no**: the S9's cores have crypto; the BCM2711 does not |
+| SME / streaming SVE (FMOPA, WHILELT, LD1W …) | ~170,000 (13 images, Accelerate) | no; expected unreachable when the CPU reports no SME [HYP: to confirm, starbite §11.3] |
+| 0x00201xxx (Apple-private, AMX?) | 359,075 words | no; same reasoning [HYP] |
+| PAC in hint space (NOP on the A72) | pacibsp 7,992,775; autibsp 3,095,003 | n/a |
+
+**Emulator work before Apple's userland can run (U1b):** FP16 arithmetic (widen to single precision, compute, round back; exactly rounded for add/sub/mul), FCMLA, AES (AESE/AESD/AESMC/AESIMC in software), and FCADD (H). Then U2.

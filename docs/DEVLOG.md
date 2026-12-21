@@ -860,3 +860,12 @@
   - starbite puts it right after _copyin_atomic64 (line ~840); moved there.
   - The regeneration also had a bug of mine (copyio.c opened for writing before reading, which truncated it); caught by the per-file line count before building.
 - **QEMU: `a64etest: fp(39) = 42, counter = 2007 (expect 2007), cas ok` / `a64etest: PASS`, exit 0.** tests/qemu/U1-*.
+
+## 2026-12-21: M12 U0: XNU 26.5 shared cache census; M8 regression passes on the U1 kernel
+
+- M8 regression on the kernel with xnu/patches/0003: M8rw 6/6, M8a 9/9, M8b 6/6, M8c 7/7, all PASS.
+- 26.5 cache extraction:
+  - 7-Zip on D: (NTFS) failed: its decmpfs side files have `:` in their names. Moved to WSL's filesystem, after deleting my 27.3 intermediates in /root/build/m12 (15 GB → 461 MB; the 27.3 results are kept in out/m12).
+  - 7-Zip 26.00 then exits non-zero with "Unsupported Method" for the 31 LZBITMAP files of 26.5, but writes their headers and resource forks (27.3's files were extracted without that error). tools/decmpfs.py decoded them in 1 min 43 s.
+- Census (22 min): 3,528 images, 734.9 M instructions, **28,166,807 A72-undefined (3.8 %)**; PAC 26.86 M, LSE 0.79 M, RCPC 0.13 M, FP16 ~0.12 M, SME/SVE ~0.17 M (Accelerate), AES 7,315, FCMLA 8,808.
+- Against what patch 0003 covers: still missing are FP16 arithmetic, FCMLA, AES and FCADD (H). Table in docs/M12-macos26-plan.md §5.
