@@ -6,6 +6,7 @@
 #   tests/qemu/run-virt.sh MEM SECONDS BUNDLE [append] [expected-file] [-- extra qemu args]
 #   NET=1 adds a virtio-net card on QEMU user networking (DHCP; gateway 10.0.2.2).
 #   INPUT=file [INPUT_DELAY=s] [INPUT_GAP=s] types its lines into the console (as run-raspi4b.sh).
+#   CPU=model (default cortex-a72); M12 U1b uses CPU=max,sve=off,sme=off,pauth=off as the reference.
 # Output: tests/qemu/logs/virt-<UTC time>.log (also printed); exit 1 if an expected line is missing.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -36,7 +37,7 @@ FIFO=$(mktemp -u /tmp/virt-in.XXXXXX)
 mkfifo "$FIFO"
 feed >"$FIFO" &
 FEED=$!
-timeout --foreground "$SECS" "$QEMU" -M virt,virtualization=on,gic-version=2 -cpu cortex-a72 -smp 4 -m "$MEM" \
+timeout --foreground "$SECS" "$QEMU" -M virt,virtualization=on,gic-version=2 -cpu "${CPU:-cortex-a72}" -smp 4 -m "$MEM" \
 	-display none -serial stdio -monitor none -kernel "$BIN" -initrd "$BUNDLE" \
 	-append "$APPEND" "${NETARGS[@]}" "$@" <"$FIFO" >>"$LOG" 2>&1 || true
 pkill -P "$FEED" 2>/dev/null || true; kill "$FEED" 2>/dev/null || true; wait "$FEED" 2>/dev/null || true

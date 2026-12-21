@@ -23,3 +23,8 @@
 /userland/kextload/kextload
 /userland/net/obj/
 /userland/dhcpc/obj/
+/userland/a64etest/a64etest
+/userland/u1btest/u1btest
+/userland/u1btest/u1btest-linux
+/userland/u1btest/u1btest-dump
+/userland/u1btest/u1btest-dump-linux

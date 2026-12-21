@@ -869,3 +869,24 @@
   - 7-Zip 26.00 then exits non-zero with "Unsupported Method" for the 31 LZBITMAP files of 26.5, but writes their headers and resource forks (27.3's files were extracted without that error). tools/decmpfs.py decoded them in 1 min 43 s.
 - Census (22 min): 3,528 images, 734.9 M instructions, **28,166,807 A72-undefined (3.8 %)**; PAC 26.86 M, LSE 0.79 M, RCPC 0.13 M, FP16 ~0.12 M, SME/SVE ~0.17 M (Accelerate), AES 7,315, FCMLA 8,808.
 - Against what patch 0003 covers: still missing are FP16 arithmetic, FCMLA, AES and FCADD (H). Table in docs/M12-macos26-plan.md §5.
+
+## 2026-12-21: M12 U1b: AES, FP16, FCMLA emulation, identical to a native reference on 113 instructions
+
+- New: xnu/a72/a72_ext.c and a72_ext_fp.s (BSD-2, ours), included by the patch generator in xnu/patches/0003.
+  - **AES** (AESE/AESD/AESMC/AESIMC) in software from FIPS-197.
+  - **FP16 arithmetic**: vector three-same, scalar three-same, by element, two-register misc, and scalar data processing with ftype 11 (2-/3-/1-source, compare, FMOV #imm, FCSEL, FCCMP, int↔half).
+    - NaNs, compares and max/min are exact integer code.
+    - Rounding operations run in double precision under round-toward-zero with the inexact flag OR-ed into the last bit (round to odd), then are rounded once to half under the user's FPCR. That is correct for all operations, FMA included.
+  - **FCMLA** (vector H/S/D) and **FCADD (H)**.
+  - Unemulated EL0 instructions are logged (first 64 distinct words, with pid and pc).
+- Verification: userland/u1btest. 113 instructions × 1,500 inputs (random and special: ±0, ±inf, qNaN, sNaN, subnormals, max), all four rounding modes, FPCR.DN in a third of the runs. The hash covers results, integer outputs, NZCV and FPSR flags.
+  - Reference: the same source as a static Linux ELF under `qemu-aarch64 -cpu max` (Ubuntu's qemu-user 10.2.1).
+  - Our kernel did not reach init on QEMU virt with `-cpu max` or `neoverse-v1` (it stops after load_init_program). That is not investigated; noted as an open item.
+  - First run: 95/113 identical. The 18 differences were traced with a DUMP build (per-iteration diff) to:
+    1. exact zero sums: round-to-odd runs in round-toward-zero and loses the -0 of round-toward-minus-infinity. Fix: redo zero results in the user's mode.
+    2. starbite's FCADD S/D computed n - m; ARM defines FPAdd(n, FPNeg(m)), so the NaN sign differs. Fixed in our copy.
+    3. FRECPS/FRSQRTS negate op1 before NaN processing.
+  - **Final: all 113 identical to the reference** (u1btest: all 7f147971df90e897).
+- Regression on the U1b kernel: M8 4/4, U1 (a64etest) 3/3 PASS.
+- Housekeeping: the U1 commit had included the a64etest binary. It is now untracked, and test binaries are git-ignored.
+- Drive written for the hardware run: root 6f5371de…, PIBOOT 12/12 (kernel bundle 80b86323…). A first UAC prompt was cancelled; nothing was written then; the retry succeeded.
