@@ -3,3 +3,7 @@
 weston-up: Weston is up after
 weston 16.0.1
 Loading module '/usr/lib/weston/kiosk-shell.so'
+libseat: session control granted
+Apple Keyboard: device is a keyboard
+pie: display acquired
+Output 'HDMI-A-1' enabled

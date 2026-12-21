@@ -732,3 +732,20 @@
 - Fix: every package symlink now goes onto the root as a link (53). libdmg-hfsplus has no symlink command, but `addall` with `-s clone_link` clones a link (checked on a scratch image: mode 120644).
   - QEMU: /usr/share/X11/xkb/rules/evdev resolves; IOSurface.framework/IOSurface -> Versions/Current/IOSurface; /etc/fonts/conf.d has 29 entries. M8 4/4 PASS.
   - Hardware root 6383785c… built, PIBOOT staged; not yet written to the drive.
+
+## 2026-12-21: G4 passes on the real Pi 4: a Weston terminal on HDMI
+
+- Drive: root 6383785c… (with the package symlinks), PIBOOT 12 files verified; the Android SD card is out.
+  - The first write attempt found no disk 4 (the drive was not connected to the PC); the partition script refused and nothing was written. After re-plugging: disk 4 again, written and verified.
+- `sh /etc/gfx-up`, then `sh /etc/weston-up` (run twice in this boot). Weston's log, first run:
+  - `Loading module … pie-backend.so`; `iosurface: accepting IOSurface buffers … in 11 formats`; `Using Pixman renderer`;
+  - `Seat opened with backend 'seatd'`, `libseat: session control granted`; `pie-input: opened path=/dev/input/event0/1 … owner=libinput`, `Apple Inc. Apple Keyboard: device is a keyboard`;
+  - **`pie: connected to display protocol 1, 1 outputs`**, **`pie: display acquired session=…`**, **`pie: output HDMI-A-1, 1920x1080 at 60000 mHz, primary plane 72`**, `Output 'HDMI-A-1' enabled`;
+  - `Loading module '/usr/lib/weston/kiosk-shell.so'`;
+  - weston-terminal connected (only: no dnd cursors, `couldn't find a Compose file for locale "C"`).
+  - The second run failed with `unable to lock lockfile /var/run/weston/wayland-0.lock, maybe another compositor is running`: the first Weston kept running, so it was harmless.
+- **The owner sees the terminal on the HDMI screen. M11 G4 passes on hardware** (display path). Typing into it with the keyboard is still to be confirmed.
+- To look into:
+  - `Warning: time until next presentation for output [HDMI-A-1] is abnormal: -4649 msec`: Weston's presentation clock and pie-gpud's timestamps disagree by about 4.6 s.
+  - weston-up should refuse to start a second Weston.
+  - No cursor theme; no Compose table for the C locale.
