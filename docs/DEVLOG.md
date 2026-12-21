@@ -711,3 +711,12 @@
 4. Pi: `sh /etc/gfx-up`, wait for the prompt, `sh /etc/weston-up`. Expect a full-screen weston-terminal on HDMI, typed into with the USB keyboard (tests/hw/g4-expected.txt).
 - Open items: the root keeps no symlinks from packages (fontconfig conf.d links, framework Current links); /tmp is 755, not 1777; the XNU `/private` layout is mapped, not reproduced.
 - Owner's priorities: Wi-Fi, Bluetooth, audio and V3D GPU acceleration (G5) come after the main goal.
+
+## 2026-12-21: PIBOOT corrupted by an Android boot; reformatted and restored
+
+- Resumed G4: hardware root e7524b12… (with chown and the seatd fixes); M8 4/4 PASS; drive written (partition 2 verified, PIBOOT 12 files verified).
+- The Pi did not boot it. The EEPROM screen showed `Trying boot mode USB-MSD`, then `Failed to open partition 2…5` (partitions 3/4 `sectors 0 type 04`). The serial log then showed **Android** (Linux 5.15, `androidboot.hardware=rpi4`) booting from an SD card that had been in the Pi all along. Earlier boots came from USB because the EEPROM tried USB first.
+- The owner removed the SD card. On the PC, PIBOOT was then damaged: health Warning, every boot file "damaged and unreadable", xnu-fallback.bundle shown as 190 MB (90 MB written), and an Android `LOST.DIR`. **Android mounted the drive's FAT partition and changed it.**
+- Why the USB boot failed before Android ran is not established. With the SD card in, a USB failure falls back to Android, and Android then touches the drive; the SD card stays out while working on this project.
+- Partition 2: `prepare-m9-partition.ps1 -VerifyOnly` → `OK: verified SHA-256 e7524b12…`. Untouched.
+- With the owner's go-ahead: partition 1 reformatted (Format-Volume FAT32 PIBOOT, after checking disk 4 ASM1153E, partition 1 = F:, 1024 MB; MBR type stays 0x0C), out/pi-boot copied back: **12/12 verified**, health Healthy.
