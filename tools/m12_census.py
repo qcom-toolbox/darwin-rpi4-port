@@ -4,6 +4,7 @@
 # (ARMv8.0-A + CRC, no crypto on the BCM2711) cannot execute.
 #
 #   python3 -I tools/m12_census.py KERNELCACHE.im4p OUTDIR       (run in WSL Ubuntu-26.04)
+#   python3 -I tools/m12_census.py --dsc CACHEFILE... OUTDIR    dyld shared cache files (phase 2)
 #
 # Method: every code section of the kernelcache (the kernel and each kext of the Mach-O fileset)
 # is disassembled twice by LLVM's llvm-objdump: with every AArch64 feature (--mattr=+all) and
@@ -150,7 +151,128 @@ def objdump(elf, args):
     if p.returncode != 0:
         raise SystemExit(f"llvm-objdump {args} failed ({p.returncode})")
 
+def census(code, index, outdir, tag, agg):
+    """Two-pass census of one code blob; adds into the aggregate dict agg."""
+    blob = os.path.join(outdir, tag + ".code")
+    open(blob, "wb").write(code)
+    elf = blob + ".o"
+    subprocess.run([OBJCOPY, "-I", "binary", "-O", "elf64-littleaarch64", "--rename-section",
+                    ".data=.text,contents,alloc,load,readonly,code", blob, elf], check=True)
+    os.remove(blob)
+    starts = [st for st, _, _ in index]
+    import bisect
+    def entry_at(off):
+        return index[bisect.bisect_right(starts, off) - 1][1] if index else "?"
+    full = objdump(elf, ["--mattr=+all"])
+    a72 = objdump(elf, ["--mcpu=cortex-a72", "--mattr=-aes,-sha2"])
+    n = 0
+    for (o1, w1, mn1, ops1), (o2, w2, mn2, ops2) in zip(full, a72):
+        assert o1 == o2 and w1 == w2, f"passes out of step at {o1:#x}/{o2:#x}"
+        n += 1
+        if mn1 == "<unknown>":
+            agg["neither"][w1[:5]] += 1
+            continue
+        if mn2 == "<unknown>":
+            f = feature_of(mn1)
+            agg["by_feature"][f] += 1
+            agg["by_mnemonic"][mn1] += 1
+            e = entry_at(o1)
+            agg["by_entry"][e] += 1
+            agg["feature_entries"][f][e] += 1
+        elif mn2 == "hint" and mn1 in ("paciasp", "autiasp", "pacibsp", "autibsp", "paciaz", "autiaz",
+                                       "pacibz", "autibz", "pacia1716", "autia1716", "pacib1716",
+                                       "autib1716", "xpaclri", "bti"):
+            agg["hint_pac"][mn1] += 1
+        if mn1 in ("msr", "mrs"):
+            reg = (ops1.split(",")[0] if mn1 == "msr" else ops1.split(",")[-1]).strip()
+            agg["sysregs"][reg.lower()] += 1
+    os.remove(elf)
+    if n == 0:
+        raise SystemExit(f"{tag}: no instructions disassembled")
+    agg["words"] += n
+    agg["code_bytes"] += len(code)
+    agg["entries_seen"].update(e for _, e, _ in index)
+
+def new_agg():
+    return dict(words=0, code_bytes=0, entries_seen=set(), by_feature=collections.Counter(),
+                by_mnemonic=collections.Counter(), by_entry=collections.Counter(),
+                feature_entries=collections.defaultdict(collections.Counter), neither=collections.Counter(),
+                hint_pac=collections.Counter(), sysregs=collections.Counter())
+
+def write_report(agg, outdir, tag, extra):
+    bf, fe = agg["by_feature"], agg["feature_entries"]
+    report = dict(extra)
+    report.update({
+        "entries": len(agg["entries_seen"]), "code_bytes": agg["code_bytes"],
+        "words_disassembled": agg["words"],
+        "a72_undefined_total": sum(bf.values()),
+        "a72_undefined_by_feature": bf.most_common(),
+        "a72_undefined_top_mnemonics": agg["by_mnemonic"].most_common(40),
+        "entries_with_a72_undefined": len(agg["by_entry"]),
+        "entries_top": agg["by_entry"].most_common(25),
+        "feature_spread": {f: {"entries": len(c), "top": c.most_common(5)} for f, c in fe.items()},
+        "pac_bti_hint_space_nops_on_a72": agg["hint_pac"].most_common(),
+        "words_neither_pass_decodes": sum(agg["neither"].values()),
+        "neither_top_prefixes": agg["neither"].most_common(15),
+        "sysreg_accesses_top": agg["sysregs"].most_common(60),
+    })
+    out = os.path.join(outdir, tag + ".census.json")
+    json.dump(report, open(out, "w"), indent=1)
+    print(json.dumps({k: report[k] for k in report if not isinstance(report[k], (list, dict))}, indent=1))
+    print("by feature:")
+    for f, n in bf.most_common():
+        print(f"  {n:>10}  {f}  ({len(fe[f])} entries)")
+    print(f"report: {out}")
+
+# ---- dyld shared cache --------------------------------------------------------------------
+LC_ID_DYLIB = 0xd
+def dsc_code(path):
+    """Executable mappings of one dyld shared cache file, with each image's Mach-O header found
+    at page starts inside them (the image's __TEXT begins with its header) for attribution."""
+    m = open(path, "rb").read()
+    assert m[:7] == b"dyld_v1", f"{path}: not a dyld cache"
+    moff, mcount = struct.unpack_from("<II", m, 0x10)
+    code, index = bytearray(), []
+    for i in range(mcount):
+        addr, size, foff, maxp, initp = struct.unpack_from("<QQQII", m, moff + 32 * i)
+        if not initp & 4 or not size:
+            continue                                  # not executable
+        base = len(code)
+        index.append((base, os.path.basename(path) + ":mapping%d" % i, "x"))
+        for p in range(0, size, 0x1000):
+            h = foff + p
+            if struct.unpack_from("<I", m, h)[0] != MH_MAGIC_64:
+                continue
+            name = None
+            try:
+                for cmd, off, sz in load_commands(m, h):
+                    if cmd == LC_ID_DYLIB:
+                        noff = struct.unpack_from("<I", m, off + 8)[0]
+                        name = m[off + noff:off + sz].split(b"\0")[0].decode()
+                        break
+            except (AssertionError, struct.error, UnicodeDecodeError):
+                name = None
+            if name:
+                index.append((base + p, name, "image"))
+        code += m[foff:foff + size]
+        code += b"\0" * (-len(code) % 4)
+    index.sort()
+    return code, index
+
 def main():
+    if sys.argv[1] == "--dsc":
+        caches, outdir = sys.argv[2:-1], sys.argv[-1]
+        os.makedirs(outdir, exist_ok=True)
+        agg = new_agg()
+        for c in caches:
+            code, index = dsc_code(c)
+            if not code:
+                print(f"{os.path.basename(c)}: no executable mapping", file=sys.stderr)
+                continue
+            print(f"{os.path.basename(c)}: {len(code) / 2**20:.0f} MiB of code, {sum(1 for x in index if x[2] == 'image')} images", file=sys.stderr, flush=True)
+            census(bytes(code), index, outdir, os.path.basename(c), agg)
+        write_report(agg, outdir, "dyld_shared_cache", {"cache_files": [os.path.basename(c) for c in caches]})
+        return
     src, outdir = sys.argv[1], sys.argv[2]
     os.makedirs(outdir, exist_ok=True)
     kind, mpath = macho_from(src, outdir)
@@ -169,75 +291,11 @@ def main():
                 index.append((len(code), ent, f"{name},{sname}"))
                 code += m[soff:soff + ssize]
                 code += b"\0" * (-len(code) % 4)
-    blob = os.path.join(outdir, os.path.basename(mpath) + ".code")
-    open(blob, "wb").write(code)
-    elf = blob + ".o"
-    subprocess.run([OBJCOPY, "-I", "binary", "-O", "elf64-littleaarch64", "--rename-section",
-                    ".data=.text,contents,alloc,load,readonly,code", blob, elf], check=True)
-
-    starts = [s for s, _, _ in index]
-    import bisect
-    def entry_at(off):
-        return index[bisect.bisect_right(starts, off) - 1][1]
-
-    total = 0
-    by_feature, by_mnemonic = collections.Counter(), collections.Counter()
-    by_entry = collections.Counter()
-    feature_entries = collections.defaultdict(collections.Counter)
-    neither = collections.Counter()
-    hint_pac = collections.Counter()
-    sysregs = collections.Counter()
-    full = objdump(elf, ["--mattr=+all"])
-    a72 = objdump(elf, ["--mcpu=cortex-a72", "--mattr=-aes,-sha2"])
-    for (o1, w1, mn1, ops1), (o2, w2, mn2, ops2) in zip(full, a72):
-        assert o1 == o2 and w1 == w2, f"passes out of step at {o1:#x}/{o2:#x}"
-        total += 1
-        if mn1 == "<unknown>":
-            neither[w1[:5]] += 1            # top 20 bits: data patterns or unknown encodings
-            continue
-        if mn2 == "<unknown>":
-            f = feature_of(mn1)
-            by_feature[f] += 1
-            by_mnemonic[mn1] += 1
-            e = entry_at(o1)
-            by_entry[e] += 1
-            feature_entries[f][e] += 1
-        elif mn2 == "hint" and mn1 in ("paciasp", "autiasp", "pacibsp", "autibsp", "paciaz", "autiaz",
-                                       "pacibz", "autibz", "pacia1716", "autia1716", "pacib1716",
-                                       "autib1716", "xpaclri", "bti"):
-            hint_pac[mn1] += 1
-        if mn1 in ("msr", "mrs"):
-            reg = (ops1.split(",")[0] if mn1 == "msr" else ops1.split(",")[-1]).strip()
-            sysregs[reg.lower()] += 1
-
-    if total == 0:
-        raise SystemExit("no instructions disassembled")
-    report = {
-        "image_type": kind, "macho": os.path.basename(mpath),
-        "fileset_entries": len(ents), "code_sections": len(index), "code_bytes": len(code),
-        "words_disassembled": total,
-        "a72_undefined_total": sum(by_feature.values()),
-        "a72_undefined_by_feature": by_feature.most_common(),
-        "a72_undefined_top_mnemonics": by_mnemonic.most_common(40),
-        "entries_with_a72_undefined": len(by_entry),
-        "entries_top": by_entry.most_common(25),
-        "feature_spread": {f: {"entries": len(c), "top": c.most_common(5)} for f, c in feature_entries.items()},
-        "pac_bti_hint_space_nops_on_a72": hint_pac.most_common(),
-        "words_neither_pass_decodes": sum(neither.values()),
-        "neither_top_prefixes": neither.most_common(15),
-        "sysreg_accesses_top": sysregs.most_common(60),
-        "segment_alignment": dict(align),
-    }
-    out = os.path.join(outdir, os.path.basename(mpath) + ".census.json")
-    json.dump(report, open(out, "w"), indent=1)
-    print(json.dumps({k: report[k] for k in ("image_type", "fileset_entries", "code_sections", "code_bytes",
-                                             "words_disassembled", "a72_undefined_total",
-                                             "entries_with_a72_undefined", "words_neither_pass_decodes",
-                                             "segment_alignment")}, indent=1))
-    print("by feature:")
-    for f, n in by_feature.most_common():
-        print(f"  {n:>9}  {f}  ({len(feature_entries[f])} entries)")
-    print(f"report: {out}")
+    agg = new_agg()
+    census(bytes(code), index, outdir, os.path.basename(mpath), agg)
+    write_report(agg, outdir, os.path.basename(mpath),
+                 {"image_type": kind, "macho": os.path.basename(mpath), "fileset_entries": len(ents),
+                  "code_sections": len(index), "segment_alignment": dict(align)})
 
 if __name__ == "__main__":
     main()

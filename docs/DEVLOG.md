@@ -781,3 +781,19 @@
 - Phase 2 would mean decrypting Apple's encrypted image (AEA, my own implementation), then APFS extraction, then the census.
   - That goes further than phase 1, which read only unencrypted files; the legal position of decrypting is the owner's call.
   - My recommendation: stop at phase 1, which already settles feasibility. Asked the owner.
+
+## 2026-12-21: M12 phase 2 (owner approved): SystemOS cryptex decrypted; shared cache found, LZBITMAP-compressed
+
+- The owner has the full IPSW locally (Downloads). It matches the CDN copy: same size (25,967,679,363 bytes), the same 1,801-entry table of contents, the same first 64 KB of 141-78703-088.dmg.aea.
+- tools/aea_decrypt.py: my implementation of AEA1 profile 1 decryption.
+  - The algorithm was read from blacktop/ipsw pkg/aea (MIT), not copied or run; HPKE written out from RFC 9180 (P-256, HKDF-SHA256, AES-256-GCM).
+  - The fcs-key-url (wkms-public.apple.com) answers with a 301 to fcs-keys-pub-prod.cdn-apple.com (Apple). My first fetch saved the redirect page, because curl did not follow it. Fetched again following the redirect (https only): a 241-byte P-256 PEM key, kept in git-ignored out/m12.
+  - The HPKE unwrap gave a 32-byte archive key, and the **root header HMAC verified**.
+  - Root header: file size 2,929,721,344; 1 MiB segments, 256 per cluster; LZFSE; SHA-256 checksums.
+  - Full decryption (in /root/build/m12): 2,929,721,344 bytes, **every segment's HMAC and SHA-256 verified**, 13 s.
+- 7-Zip 26.00 (Ubuntu) reads the APFS image (8,174 entries). **System/Library/dyld/dyld_shared_cache_arm64e** and 74 numbered subcaches are there. Confirmed: the shared cache is in the SystemOS cryptex, and it is arm64e.
+- The cache files use APFS transparent compression: decmpfs `fpmc` **type 14 (LZBITMAP)**, data in the resource fork (64 KiB chunks).
+  - 7-Zip extracts them as empty files plus `:com.apple.decmpfs` / `:com.apple.ResourceFork`, without decompressing.
+  - Ubuntu's liblzfse has no LZBITMAP. The open-source decoder is eafer/libzbitmap (MIT, © 2022 Corellium LLC).
+  - **Building and running it here was blocked by the session's permission checks**, so the census of the shared cache waits for the owner's decision on that step.
+- tools/m12_census.py now has a `--dsc` mode (executable mappings of each cache file, images attributed by their Mach-O headers); the kernel mode is refactored onto the same census function. Not yet run on the shared cache.
