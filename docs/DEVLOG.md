@@ -749,3 +749,21 @@
   - `Warning: time until next presentation for output [HDMI-A-1] is abnormal: -4649 msec`: Weston's presentation clock and pie-gpud's timestamps disagree by about 4.6 s.
   - weston-up should refuse to start a second Weston.
   - No cursor theme; no Compose table for the C locale.
+
+## 2026-12-21: M12 census, phase 1: XNU 27.3 kernelcaches vs the A72
+
+- Re-scoped on the owner's objection ("we are porting XNU 27, not making Darwin usable"): G6 stopped. The owner chose the M12 census.
+- Image: UniversalMac_27.3_26C62_Restore.ipsw (signed) on Apple's CDN, 25.97 GB. tools/remote_zip.py read its table of contents (743 KB fetched) and, with the owner's approval, two kernelcaches by range requests: vma2 (23.3 MB) and mac16g (33.9 MB). Kept in git-ignored out/m12.
+- tools/m12_census.py:
+  - IM4P → LZFSE (`lzfse`, from Ubuntu) → Mach-O fileset → every code section;
+  - two LLVM 21 disassembly passes (`--mattr=+all` against `--mcpu=cortex-a72 -aes,-sha2`); what only the first decodes is UNDEFINED on the A72.
+  - Checked on known encodings first.
+  - My first run disassembled nothing (I passed an invalid llvm-objdump option, and the script did not stop). The script now fails loudly on that.
+- **Results:**
+  - vma2: 565,166 of 10.7 M words are UNDEFINED on the A72 (5.3 %), in all 218 entries. 539,332 are non-hint PAuth (blraa, autda, retab, braa…), in every entry. 21,442 LSE (19,028 in the kernel itself). Plus crypto (corecrypto), RCPC, SME, Apple-private registers and 0x00201xxx encodings.
+  - mac16g: 872,310 of 15.5 M (5.6 %), all 363 entries.
+  - Hint-space PAC/BTI (NOPs on the A72): about 280–430 k.
+- Report: docs/M12-census.md. Verdict:
+  - non-hint PAC (about 0.9 M sites, nearly every call and return) is the decisive obstacle, ahead of LSE (about 22 k);
+  - with the 16 KiB page size and Apple-private hardware on top, retail XNU 27 on the Pi 4 is confirmed unrealistic, now with numbers.
+- Phase 2 (userland dyld shared cache) is not started: the OS images are partly AEA-encrypted; to be established.
