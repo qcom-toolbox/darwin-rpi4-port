@@ -9,7 +9,10 @@ ROOT_ON=disk IMG=$REPO/out/m9-root.hfs BUNDLE=$REPO/out/m9.bundle MANIFEST=$REPO
 	LABEL=M9Root SIZE=${SIZE:-64M} bash "$REPO/build/rootfs-m8.sh" | tail -3
 SD=$REPO/out/m9-sd.img
 rm -f "$SD"
-truncate -s 128M "$SD"
+# QEMU wants a power-of-two SD card: the smallest one that holds the root after the 1 MiB offset.
+size_root=$(stat -c %s "$REPO/out/m9-root.hfs"); sd=$((128 << 20))
+while [ $sd -lt $((size_root + (1 << 20))) ]; do sd=$((sd * 2)); done
+truncate -s $sd "$SD"
 size=$(stat -c %s "$REPO/out/m9-root.hfs")
 printf 'label: dos\nstart=2048, size=%d, type=af\n' $((size / 512)) | sfdisk -q "$SD"
 dd if="$REPO/out/m9-root.hfs" of="$SD" bs=1M seek=1 conv=notrunc status=none

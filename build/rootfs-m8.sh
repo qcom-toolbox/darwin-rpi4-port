@@ -221,6 +221,7 @@ fi
 # M12 U1: our own static arm64e test program (PAC + LSE), when built (userland/a64etest).
 [ -f "$REPO/userland/a64etest/a64etest" ] && add "$REPO/userland/a64etest/a64etest" /bin/a64etest 755
 [ -f "$REPO/userland/u1btest/u1btest" ] && add "$REPO/userland/u1btest/u1btest" /bin/u1btest 755
+for f in s-nopie s-pie u1bprog; do [ -f "$REPO/userland/hwdiag/$f" ] && add "$REPO/userland/hwdiag/$f" /bin/$f 755; done   # M12 U1 hardware diagnosis
 [ -f "$REPO/userland/u1btest/u1btest-dump" ] && add "$REPO/userland/u1btest/u1btest-dump" /bin/u1bdump 755   # DUMP=t_name build, for diagnosis
 # G3: whole packages from our from-source builds; the pie-gpud job file goes to /etc/gpud.
 declare -A ADDED

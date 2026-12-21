@@ -890,3 +890,34 @@
 - Regression on the U1b kernel: M8 4/4, U1 (a64etest) 3/3 PASS.
 - Housekeeping: the U1 commit had included the a64etest binary. It is now untracked, and test binaries are git-ignored.
 - Drive written for the hardware run: root 6f5371de…, PIBOOT 12/12 (kernel bundle 80b86323…). A first UAC prompt was cancelled; nothing was written then; the retry succeeded.
+
+## 2026-12-21: U1 on the real Pi 4: SIGBUS; diagnosis prepared (stopped for the night)
+
+- Pi, booted from the drive with the U1b kernel (root 6f5371de…, kernel bundle 80b86323…): `BSD root: disk0s2`, init, `rc: done`. Then:
+  - `/bin/a64etest` → `Failed to send exception EXC_CORPSE_NOTIFY. error code: 5 for pid 14` / `Bus error: 10`;
+  - `/bin/u1btest` (plain arm64, no PAC) → the same, with no output first;
+  - `uname -a` works.
+- Not the emulator, and not disk roots in general: QEMU raspi4b with the same root as an M9-style SD disk root (`BSD root: disk0s1`) gives `a64etest: PASS` and `u1btest: all 52848dbb804fd417`, identical to the reference.
+  - tests/qemu/mk-m9-sd.sh now sizes the SD image to the next power of two that holds the root (was a fixed 128M).
+- So it is specific to the real hardware. Both failing programs are **static non-PIE** Mach-O executables, the first such programs run on the Pi (init is static PIE; everything else is dynamic). Their layout looks ordinary (4 GB __PAGEZERO, 16 KiB-aligned __TEXT/__DATA, LC_UNIXTHREAD, ad-hoc signature).
+- Hypotheses, not checked:
+  - (a) how the kernel maps and pages in static non-PIE executables from the USB disk on hardware;
+  - (b) an access the real A72 faults on and QEMU's model does not (alignment, memory type).
+- Prepared, not yet run: userland/hwdiag:
+  - `s-nopie` (static non-PIE, prints only);
+  - `s-pie` (the same as static PIE);
+  - `u1bprog` (u1btest printing each test name before running it).
+  - build/rootfs-m8.sh adds them as /bin/s-nopie, /bin/s-pie, /bin/u1bprog.
+  - The hardware root build was stopped before it finished; out/m9-hw-root.hfs must be rebuilt.
+
+### To continue
+
+1. `wsl -d Ubuntu-26.04 -u root -- bash -c 'cd /mnt/c/Users/user/darwin-rpi4-port && make -C userland/hwdiag'`, then the hardware root:
+   `ROOT_ON=disk IMG=$PWD/out/m9-hw-root.hfs BUNDLE=$PWD/out/m9-hw.bundle MANIFEST=$PWD/out/m9-hw-root.manifest LABEL=M9Root SIZE=2G bash build/rootfs-m8.sh`;
+   PIBOOT: `FALLBACK_BUNDLE=out/m8.bundle bash build/stage-pi-boot.sh out/m9-hw.bundle`.
+2. Write the drive (prepare-m9-partition.ps1 -Rewrite, elevated; copy out/pi-boot, verify the manifest). Keep the Android SD card out of the Pi.
+3. On the Pi: `/bin/s-nopie`, `/bin/s-pie`, `/bin/u1bprog`.
+   - s-nopie failing and s-pie working → (a): look at exec of non-PIE static images on hardware (or just build tests as PIE).
+   - Both working, u1bprog stopping at one test → (b) for that instruction class.
+4. Then U1 on hardware (tests/hw/u1-expected.txt), and U2: the first Apple program from XNU 26.5 on our kernel.
+- XNU 26.5 material: D:\darwin-rpi4-work\macos-26.5 (decrypted SystemOS and OS images, keys); the extracted, decompressed shared cache in WSL at /root/build/m12/dsc265. Outside the repository.

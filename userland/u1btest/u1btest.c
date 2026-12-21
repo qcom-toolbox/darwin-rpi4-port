@@ -206,6 +206,9 @@ int run(void)
 	for (unsigned t = 0; t < sizeof tests / sizeof tests[0]; t++) {
 		uint64_t h = 1469598103934665603ULL;
 		rng = 0x9e3779b97f4a7c15ULL ^ (t * 0x100000001b3ULL);
+#ifdef PROGRESS
+		say("> "); say(tests[t].name); say("\n");     /* hardware diagnosis: which test faults */
+#endif
 		for (int i = 0; i < 1500; i++) {
 			fill(D); fill(A); fill(B);
 			X[0] = next(); X[1] = 0;

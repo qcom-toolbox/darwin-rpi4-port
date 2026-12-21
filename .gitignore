@@ -28,3 +28,6 @@
 /userland/u1btest/u1btest-linux
 /userland/u1btest/u1btest-dump
 /userland/u1btest/u1btest-dump-linux
+/userland/hwdiag/s-nopie
+/userland/hwdiag/s-pie
+/userland/hwdiag/u1bprog
