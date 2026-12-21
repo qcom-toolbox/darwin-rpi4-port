@@ -230,6 +230,22 @@ for f in "${G3_FILES[@]}"; do
 	add "$f" "$dst" $mode
 	ADDED[$dst]=1 ADDED[${f#"$G3_TREE"}]=1    # also its package path: not added a second time there
 done
+# G4: the packages' symlinks, as links (hfsplus has no symlink command; addall clones links
+# with -s clone_link). xkbcommon finds its data only through /usr/share/X11/xkb, a link to
+# ../xkeyboard-config-2; Weston on the Pi said "failed to compile global XKB keymap" without it.
+if [ -n "${G3_TREE:-}" ]; then
+	while IFS= read -r l; do
+		dst=${l#"$G3_TREE"}
+		case "$dst" in /private/etc/*|/private/var/*) dst=${dst#/private} ;; esac
+		[ -z "${ADDED[$dst]:-}" ] || continue
+		t=$(mktemp -d); ln -s "$(readlink "$l")" "$t/${dst##*/}"
+		mkdirs "$(dirname "$dst")"
+		"$HFSPLUS" -s clone_link "$IMG" addall "$t" "$(dirname "$dst")" >/dev/null 2>&1 \
+			|| { echo "rootfs-m8: could not add link $dst" >&2; exit 1; }
+		rm -rf "$t"; ADDED[$dst]=1
+		echo "$dst -> $(readlink "$l") <- out/ports (package link)" >>"$MANIFEST"
+	done < <(find "$G3_TREE" -type l | sort)
+fi
 "$HFSPLUS" "$IMG" ls /System/Library/Extensions
 for t in "${TOOL_FILES[@]}"; do add "$TOOLS_ROOT$t" "$t" 755; done
 add "$REPO/userland/root/etc/motd" /etc/motd 644

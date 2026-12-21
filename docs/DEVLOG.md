@@ -720,3 +720,15 @@
 - Why the USB boot failed before Android ran is not established. With the SD card in, a USB failure falls back to Android, and Android then touches the drive; the SD card stays out while working on this project.
 - Partition 2: `prepare-m9-partition.ps1 -VerifyOnly` → `OK: verified SHA-256 e7524b12…`. Untouched.
 - With the owner's go-ahead: partition 1 reformatted (Format-Volume FAT32 PIBOOT, after checking disk 4 ASM1153E, partition 1 = F:, 1024 MB; MBR type stays 0x0C), out/pi-boot copied back: **12/12 verified**, health Healthy.
+
+## 2026-12-21: G4 on the Pi: seat and keyboard work; the keymap needed the package symlinks
+
+- Boot without the SD card: `BSD root: disk0s2` (the USB drive is disk 0 now), `rc: done`; `sh /etc/gfx-up`: vc4, console at 1080p60.
+- `sh /etc/weston-up` (once more mistyped as `weston-upsh` on the serial line; typed by hand the second time):
+  - seatd: `New client connected (pid: 33, uid: 0, gid: 0)`, `Opened client 1 on seat0`. Weston: `Seat opened with backend 'seatd'`, `libseat: session control granted`. **The -p PID and root-ownership fixes work on hardware.**
+  - `pie-input: opened path=/dev/input/event0 … owner=libinput`, `Apple Inc. Apple Keyboard: device is a keyboard` (event0 and event1).
+  - Then xkbcommon: `Failed to add any default include path (system path: /usr/share/X11/xkb)`, `failed to compile global XKB keymap`, `Failed to create a device`; no Wayland socket.
+- Cause: xkeyboard-config installs /usr/share/xkeyboard-config-2, and **/usr/share/X11/xkb is a symlink** to it. rootfs-m8.sh left all package symlinks out.
+- Fix: every package symlink now goes onto the root as a link (53). libdmg-hfsplus has no symlink command, but `addall` with `-s clone_link` clones a link (checked on a scratch image: mode 120644).
+  - QEMU: /usr/share/X11/xkb/rules/evdev resolves; IOSurface.framework/IOSurface -> Versions/Current/IOSurface; /etc/fonts/conf.d has 29 entries. M8 4/4 PASS.
+  - Hardware root 6383785c… built, PIBOOT staged; not yet written to the drive.
