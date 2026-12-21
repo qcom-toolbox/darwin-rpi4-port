@@ -218,6 +218,8 @@ if [ ${#G2_KEXTS[@]} -gt 0 ]; then
 	add "$REPO/userland/root/etc/weston-up" /etc/weston-up 755
 fi
 [ -f "$G2/ioreg" ] && add "$G2/ioreg" /usr/sbin/ioreg 755
+# M12 U1: our own static arm64e test program (PAC + LSE), when built (userland/a64etest).
+[ -f "$REPO/userland/a64etest/a64etest" ] && add "$REPO/userland/a64etest/a64etest" /bin/a64etest 755
 # G3: whole packages from our from-source builds; the pie-gpud job file goes to /etc/gpud.
 declare -A ADDED
 for f in "${G3_FILES[@]}"; do

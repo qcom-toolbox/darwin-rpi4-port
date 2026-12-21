@@ -840,3 +840,23 @@
   - kernel emulation as the fallback;
   - build-time rewriting of the user's own shared cache for PAC/LSE/FP16 (refract's technique, GPL-3.0, reimplemented rather than copied);
   - first goal a shell from Apple's userland; graphics out of scope (no Metal for V3D 4.2).
+
+## 2026-12-21: M12 U1 passes in QEMU: arm64e + LSE emulation on our kernel; U0 images decrypted
+
+- The owner's XNU 26.5 IPSW (Downloads) matches Apple's: 19,769,944,180 bytes, an identical 1,527-entry table of contents, BuildManifest 26.5 25F71.
+- U0, on D:\darwin-rpi4-work\macos-26.5 (outside the repository):
+  - SystemOS 094-56679-089 → 7,096,762,368 bytes;
+  - OS 094-56453-087 → 13,071,548,416 bytes.
+  - Both AEA images decrypted with every segment's HMAC and SHA-256 verified; both use the same public fcs key.
+- U1 test program: userland/a64etest, our own static arm64e program (our libSystem has no arm64e slice, so raw syscalls). It contains BLRAAZ, RETAB, PACIBSP×2 (hint), LDADDAL and CASAL. Baseline on our kernel: `Bad CPU type in executable`.
+- xnu/patches/0003-a72-arm64e-userland.patch:
+  - starbite's emulator (MIT; 0319, 0333, 0342–0344, 0350–0352, 0355, reconstructed by applying those patches in order) as osfmk/arm64/a72_a64e.c and a72_a64e_fp.s, BCM2711 guard;
+  - the M3 path dropped: half-precision FCADD is not emulated yet (it would need FP16 at EL1);
+  - the arm64e grading (8, below arm64) in ml_grade_binary's ARM64_V8 host branch (the anchor appears twice in our tree; the script refused the ambiguous one);
+  - the sleh.c hook before the GDB-breakpoint check;
+  - the copyio CAS helpers (APSL-2.0).
+- First build: the test **panicked**, `Kernel data abort` in __sweet_cas64 (ESR 0x9600004f: a write permission fault on the test's copy-on-write data page).
+  - I had appended the assembly at the end of machine_routines_asm.s, after `COPYIO_RECOVER_TABLE_SYM copyio_recover_table_end` (line 2204). Its COPYIO_RECOVER_RANGE entries lay outside the table, so the fault was not recovered.
+  - starbite puts it right after _copyin_atomic64 (line ~840); moved there.
+  - The regeneration also had a bug of mine (copyio.c opened for writing before reading, which truncated it); caught by the per-file line count before building.
+- **QEMU: `a64etest: fp(39) = 42, counter = 2007 (expect 2007), cas ok` / `a64etest: PASS`, exit 0.** tests/qemu/U1-*.

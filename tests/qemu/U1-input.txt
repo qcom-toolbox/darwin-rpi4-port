@@ -1,0 +1,2 @@
+# M12 U1: our own static arm64e program (PAC + LSE) on our kernel with xnu/patches/0003
+/bin/a64etest; echo "exit=$?"

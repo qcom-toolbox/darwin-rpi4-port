@@ -1,0 +1,5 @@
+# M12 U1 on QEMU raspi4b (Cortex-A72 model: no PAC, no LSE): the kernel accepts the arm64e
+# executable and emulates BLRAAZ/RETAB (as BLR/RET), LDADDAL x1000 and CASAL.
+a64etest: fp(39) = 42, counter = 2007 (expect 2007), cas ok
+a64etest: PASS
+exit=0
