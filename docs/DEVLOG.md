@@ -812,3 +812,13 @@
   - Hint-space PAC (NOP on the A72): about 13.9 M.
 - docs/M12-census.md §5. With the kernel: about 33 M PAC sites. Retail XNU 27 on the Pi 4 is confirmed out of reach, for the userland as well.
 - Apple's material (decrypted image, cache, key, disassembly) stays in git-ignored out/m12 and /root/build/m12.
+
+## 2026-12-21: other projects checked (ProjectMalum, HackintARM, pectin, darwin-on-arm, Darm64)
+
+- docs/M12-other-projects.md.
+- ProjectMalum and pectin boot retail XNU 27.2.1 on the **Pi 5**. ProjectMalum handles PAC by rewriting the kernelcache ahead of time, plus userland rewriting and traps.
+- HackintARM (EL2 hypervisor, per-page PAC patching, 16K→4K shadow page tables) runs XNU 27 **under QEMU only**; its 4K-only path is "planned; no physical board yet".
+- darwin-on-arm (2016) and Darm64 (2020) are old open-source XNU ports.
+- For the A72 nobody has done LSE translation (about 0.95 M sites), the crypto/FP16 handling or a hardware-validated 16K→4K layer. No Metal driver exists for V3D 4.2.
+- ProjectMalum's porting guide calls the A72 "ARMv8.2-A" and 16K-capable. Our hardware contradicts ARMv8.2: ID_AA64ISAR0 = 0x10000, no LSE.
+  - **ID_AA64MMFR0 (TGran16) has never been read on the real Pi 4**, only on QEMU's model. That is the first fact to settle.
