@@ -797,3 +797,18 @@
   - Ubuntu's liblzfse has no LZBITMAP. The open-source decoder is eafer/libzbitmap (MIT, © 2022 Corellium LLC).
   - **Building and running it here was blocked by the session's permission checks**, so the census of the shared cache waits for the owner's decision on that step.
 - tools/m12_census.py now has a `--dsc` mode (executable mappings of each cache file, images attributed by their Mach-O headers); the kernel mode is refactored onto the same census function. Not yet run on the shared cache.
+
+## 2026-12-21: M12 phase 2 done: XNU 27.3's whole userland measured against the A72
+
+- The owner approved building eafer/libzbitmap (MIT, Corellium) for one run: tools/build-libzbitmap.sh (pinned 2fcb0809, built in WSL, nothing committed) and tools/decmpfs.py.
+  - The test run decoded dyld_shared_cache_arm64e and .01 (131,465,216 bytes), both starting `dyld_v1  arm64e`.
+  - The other 82 compressed files decoded in 30 s: 80 caches, the .map and the .atlas.
+- Census (tools/m12_census.py --dsc), first run: whole executable mappings, 1.18 G words in 35 min.
+  - Rejected: 120 M words decoded under neither pass, and SVE/FP16/MTE "instructions" showed up in every image. In the cache, __TEXT mappings also hold data.
+  - Re-run on code sections only (section addresses mapped to file offsets), 28.5 min: words neither decodes fell to 600,626. The non-hint PAC counts were the same in both runs (blraa 7,797,580 against 7,798,157), so they are code.
+- **Results:**
+  - 4,015 images, 3.75 GB, 937 M instructions; **33,871,130 UNDEFINED on the A72 (3.6 %)**.
+  - Non-hint PAuth 32,283,159 in 3,966 images; LSE 931,558 in 863; RCPC 199,771; FP16 135,998; SME/streaming SVE about 200 k (Accelerate); 398,613 words in Apple's private 0x00201xxx range [HYP: AMX].
+  - Hint-space PAC (NOP on the A72): about 13.9 M.
+- docs/M12-census.md §5. With the kernel: about 33 M PAC sites. Retail XNU 27 on the Pi 4 is confirmed out of reach, for the userland as well.
+- Apple's material (decrypted image, cache, key, disassembly) stays in git-ignored out/m12 and /root/build/m12.

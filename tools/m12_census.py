@@ -227,36 +227,49 @@ def write_report(agg, outdir, tag, extra):
 # ---- dyld shared cache --------------------------------------------------------------------
 LC_ID_DYLIB = 0xd
 def dsc_code(path):
-    """Executable mappings of one dyld shared cache file, with each image's Mach-O header found
-    at page starts inside them (the image's __TEXT begins with its header) for attribution."""
+    """The code sections (S_ATTR_PURE/SOME_INSTRUCTIONS: __text, __stubs, __auth_stubs…) of every
+    image whose Mach-O header lies in this cache file's executable mappings. A cache image's whole
+    __TEXT segment is mapped executable and also holds strings, constants and ObjC metadata, so
+    taking the mappings whole would count data as code (first run, DEVLOG). Section addresses are
+    turned into file offsets through the mapping that holds them."""
     m = open(path, "rb").read()
     assert m[:7] == b"dyld_v1", f"{path}: not a dyld cache"
     moff, mcount = struct.unpack_from("<II", m, 0x10)
+    maps = [struct.unpack_from("<QQQII", m, moff + 32 * i) for i in range(mcount)]
+    def file_off(addr, size):
+        for a, sz, fo, mx, ip in maps:
+            if a <= addr and addr + size <= a + sz:
+                return fo + (addr - a)
+        return None
     code, index = bytearray(), []
-    for i in range(mcount):
-        addr, size, foff, maxp, initp = struct.unpack_from("<QQQII", m, moff + 32 * i)
+    for a, size, foff, maxp, initp in maps:
         if not initp & 4 or not size:
-            continue                                  # not executable
-        base = len(code)
-        index.append((base, os.path.basename(path) + ":mapping%d" % i, "x"))
+            continue
         for p in range(0, size, 0x1000):
             h = foff + p
             if struct.unpack_from("<I", m, h)[0] != MH_MAGIC_64:
                 continue
-            name = None
             try:
+                name, secs = None, []
                 for cmd, off, sz in load_commands(m, h):
                     if cmd == LC_ID_DYLIB:
                         noff = struct.unpack_from("<I", m, off + 8)[0]
                         name = m[off + noff:off + sz].split(b"\0")[0].decode()
-                        break
+                for seg in segments(m, h):
+                    for sname, saddr, ssize, soff, sflags in seg[5]:
+                        if sflags & (S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS) and ssize:
+                            secs.append((seg[0] + "," + sname, saddr, ssize))
             except (AssertionError, struct.error, UnicodeDecodeError):
-                name = None
-            if name:
-                index.append((base + p, name, "image"))
-        code += m[foff:foff + size]
-        code += b"\0" * (-len(code) % 4)
-    index.sort()
+                continue
+            if not name:
+                continue
+            for sec, saddr, ssize in secs:
+                fo = file_off(saddr, ssize)
+                if fo is None:
+                    continue            # section lives in another cache file
+                index.append((len(code), name, sec))
+                code += m[fo:fo + ssize]
+                code += b"\0" * (-len(code) % 4)
     return code, index
 
 def main():

@@ -1,6 +1,6 @@
 # M12 census, phase 1: XNU 27.3 kernelcache vs the Raspberry Pi 4's Cortex-A72
 
-Status: **measured** (kernel side). Date: 2026-12-21. Userland (dyld shared cache): not yet.
+Status: **measured**: kernel (phase 1) and userland, the whole dyld shared cache (phase 2). Date: 2026-12-21.
 
 Question (M0 report §11): what would a Pi 4-specific translation layer have to cover for Apple's
 retail XNU 27 to run on the Cortex-A72 (ARMv8.0-A + CRC; the BCM2711 has no crypto extensions)?
@@ -83,7 +83,7 @@ Labels as in the M0 report:
 5. **The 16 KiB page size is a separate, structural blocker** (M0 B2). No instruction rewriting addresses it; the kernel's memory manager would have to run on 4 KiB hardware pages.
 6. **Apple implementation-defined system registers and private encodings** (0x00201xxx) also have no A72 counterpart and would have to be emulated or removed.
 
-**Verdict for the kernel side [MEAS + HYP]:** running Apple's XNU 27 kernel on the Pi 4 would need
+**Verdict for the kernel side [MEAS + HYP]** (§5 adds the userland): running Apple's XNU 27 kernel on the Pi 4 would need
 - a whole-kernel binary rewrite for about 0.9 million PAC sites;
 - 22,000 LSE sites;
 - crypto, RCPC and SME;
@@ -92,13 +92,69 @@ Labels as in the M0 report:
 
 That is far beyond a "translation layer", and it confirms the M0 verdict with numbers: retail XNU 27 on the Pi 4 is not a realistic target.
 
-## 5. Not covered yet (phase 2)
+## 5. Phase 2: the userland (dyld shared cache) [MEAS]
 
-- **Userland:** the dyld shared cache (every system library and framework). The IPSW's large OS disk images are partly AEA-encrypted (`.dmg.aea`: 11.3, 2.5, 2.4, 1.3 GB and 0.3 GB) and partly plain (`.dmg`: 6.6 GB and smaller).
-  - Which image holds the shared cache, and whether an encrypted one can be opened, is not yet established (BuildManifest.plist, 1.8 MB, would tell).
-  - The userland is expected to be arm64e too (PAC everywhere) [HYP].
+### 5.1 Material
+
+- **Image:** the owner's local copy of the same IPSW. It is identical to the CDN copy: same size, table of contents and header.
+- **BuildManifest.plist:** the dyld shared cache is in Cryptex1,SystemOS `141-78703-088.dmg.aea` (2.48 GB). Confirmed after decryption: it holds `System/Library/dyld/dyld_shared_cache_arm64e`, an **arm64e** cache, plus subcaches.
+- **Decryption** (tools/aea_decrypt.py, my own implementation):
+  - AEA1 profile 1. The archive key is HPKE-wrapped (RFC 9180: P-256, HKDF-SHA256, AES-256-GCM).
+  - Unwrapped with the private key Apple serves at the archive's `fcs-key-url` (wkms-public.apple.com, which redirects to fcs-keys-pub-prod.cdn-apple.com).
+  - All 2,929,721,344 bytes decrypted, with every segment's HMAC and SHA-256 verified.
+  - The algorithm was taken from reading blacktop/ipsw pkg/aea (MIT); none of its code was copied or run.
+- **Extraction:**
+  - 7-Zip 26.00 reads the APFS image.
+  - The cache files use APFS transparent compression (decmpfs type 14, LZBITMAP, 64 KiB chunks). They were decoded with eafer/libzbitmap (MIT, © 2022 Corellium LLC; built from source at 2fcb0809 with the owner's explicit approval) and tools/decmpfs.py, every chunk's output length checked.
+  - 80 cache files with `dyld_v1  arm64e`.
+- **Code taken:** the code sections (S_ATTR_PURE/SOME_INSTRUCTIONS: `__text`, `__stubs`, `__auth_stubs`…) of every image, with section addresses mapped to file offsets through the cache mappings.
+  - A first run took the executable mappings whole. In the cache those also hold `__TEXT` data (strings, constants, ObjC metadata), so 120 M words decoded under neither pass, and spurious "instructions" (SVE, FP16, MTE) appeared in every image.
+  - That run was discarded. Its non-hint PAC counts matched the code-only run to within 0.01 %, which shows those were real code.
+
+### 5.2 Results (code sections only)
+
+| | dyld shared cache, XNU 27.3 |
+|---|---|
+| Images | 4,015 (3,967 with A72-undefined code) |
+| Code | 3.75 GB, 937,221,201 instructions |
+| **UNDEFINED on the A72** | **33,871,130 (3.6 %)** |
+| PAuth, non-hint (v8.3) | **32,283,159** in 3,966 images |
+| LSE atomics (v8.1) | 931,558 in 863 images (WebCore 188,027 + 147,327 (iOSSupport copy); WebKit 90,915) |
+| RCPC (v8.3) / RCPC2 (v8.4) | 199,771 in 505 images / 16 |
+| FP16 arithmetic (v8.2) | 135,998 in 121 images (libBLAS, libBNNS, VideoToolbox…) |
+| SME + streaming SVE (v9) | about 200,000 in about 15 images (Accelerate: libBLAS, libvDSP, libLAPACK…) |
+| FCMA (v8.3) | 25,270 (libBLAS 25,037) |
+| DotProd / I8MM | 23,398 in 80 images |
+| Crypto AES / SHA / PMULL | AES 8,043 in 8 images (corecrypto, libwebrtc…) |
+| MTE (v8.5) | 7,795 in 13 images (JavaScriptCore 7,570; libsystem_malloc 163) |
+| PAC in hint space (NOP on A72) | pacibsp 10,079,875; autibsp 3,856,406 |
+| Words neither pass decodes | 600,626, of which **398,613 in the 0x00201xxx range** (Apple-private encodings) [HYP: AMX matrix instructions, used by Accelerate; attribution by encoding only] |
+
+**Top A72-undefined mnemonics:** blraa 7,797,580; retab 6,914,670; autda 6,157,594; pacia 3,440,160; pacda 3,177,358; xpacd 1,853,152; paciza 1,111,732; braa 791,348; pacdb 589,506; ldadd 576,485; blraaz 282,152; ldaddal 195,514; ldaprb 172,530.
+
+**Images with the most:** WebCore (566,293 and 558,074, two copies), MLIR_ML 410,739, NewsUI2 408,292, SwiftUI (407,835 and 403,136), IntelligenceFlowPlannerSupport 396,653, libusd_ms 371,919.
+
+**System registers from userland:** `tpidrro_el0` 65,690 (normal); SME's `tpidr2_el0` 1,718; MTE's `tco` 1,058; `dit` 201; and Apple implementation-defined `S3_6_C15_C1_5` (949), `S3_4_C15_C2_7` (529) and others. None of those exist on the A72.
+
+### 5.3 What phase 2 adds
+
+1. **The userland is arm64e throughout.** Non-hint PAC is in 3,966 of 4,015 images: about 32 million call, return and pointer-signing sites, 95 % of everything the A72 lacks.
+   - Combined with the kernel: **about 33 million PAC sites** that would have to be rewritten or trapped.
+   - At a trap per call/return the system would be unusable; rewriting means re-linking every image of a signed, sealed system volume.
+2. **LSE is next, with about 0.93 M sites in 863 images.** Every multithreaded framework has them (WebKit alone has about 430,000).
+3. **Accelerate, Core ML and media frameworks need hardware the A72 does not have at all:**
+   - SME/streaming SVE, Apple AMX (0x00201xxx) and FP16;
+   - those are whole execution units, not instructions to translate one by one.
+4. **The percentage is lower than in the kernel** (3.6 % against 5.3–5.6 %), but the absolute number is 60 times larger.
+
+## 6. Not covered
+
 - **Other kernelcaches** (12 more Mac families): vma2 and mac16g agree closely, so others are expected to match [HYP].
+- **The second SystemOS image** (141-78712-088.dmg.aea, another variant), Rosetta, the AppOS cryptex and the OS volume's own binaries outside the shared cache: not counted.
+- **The 0x00201xxx attribution to AMX** is by encoding range only, not by decoding.
 
-## 6. Licensing
+## 7. Licensing
 
 Apple's XNU licence restricts running XNU to Apple-branded hardware. This census only reads Apple's publicly distributed restore image to measure its instruction set. It does not run, modify or redistribute any of it, and the repository holds no Apple binary.
+
+Phase 2 goes further than phase 1: it **decrypts** Apple's encrypted SystemOS image, with the key Apple publishes for restores. The owner decided to proceed after this was pointed out (DEVLOG 2026-12-21). The decrypted image, the extracted cache, the key and all disassembly stay outside the repository (git-ignored out/m12 and /root/build/m12); only counts and conclusions are here.
