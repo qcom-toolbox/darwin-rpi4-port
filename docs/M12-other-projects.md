@@ -35,3 +35,27 @@ Date: 2026-12-21.
   - Plus a Metal driver for V3D 4.2.
 - **First fact to settle (cheap):** read `ID_AA64MMFR0_EL1` on the real Pi 4 (American Pi(e) runs at EL2 and can print it). With TGran16 present, the hardest blocker disappears; without it, a shadow-MMU hypervisor is mandatory.
 - **Licensing:** all three projects require the user's own IPSW and keep Apple's files out of their repos [SRC]. Running XNU on non-Apple hardware is outside Apple's licence. The project brief says to respect Apple licensing, so actually booting retail XNU on the Pi is the owner's decision, not a technical step.
+
+## 4. Added 2026-12-21: refract and starbite
+
+| Project | What it is | State | Relevance to the Pi 4 |
+|---|---|---|---|
+| **CelestialSayuki/refract** (GPL-3.0) | Newer Apple OSes on old Apple devices; **XNU 12.6 userland on the iPad Air 2 (A8X: ARMv8.0, no PAC, no LSE)**, on that device's own iPadOS 15 kernel | Runs on the real device [SRC: docs/j81/macos12.md] | **The LSE/FP16 problem, solved on real ARMv8.0 hardware.** arm64e userland rewritten to arm64 (JIT PAC trapped). LSE, CAS, RCPC2, DIT and FJCVTZS emulated by kernel trap (~450 ns). `lse_tramp.py` rewrites the user's own shared cache: 61,578 LSE/CAS/CASP/FP16 sites become branches to native LDXR/STXR trampolines (5–40 ns), with liveness analysis and a verification suite against real Apple silicon. Measured: emulation CPU time 49 % → 0.6 % idle; pthread_mutex 900 → 81 ns [SRC] |
+| **starbite-project/starbite** (mixed licences; XNU patches APSL-2.0) | Many OSes on a Galaxy S9 (Exynos 9810: ARMv8.0 M3 + A55). For XNU: **its own kernel built from xnu-12377 source + Apple's retail XNU 26.5 userland**, chosen because 26.5 matches that kernel source exactly | XNU doc (2026-11-03): groundwork; first test boot hung; blockers listed (instruction classes, Metal, APFS/data volume, RAM). The README claims a Ventura/Sequoia desktop booted; not backed by the doc [unverified] | **Same kernel as ours (xnu-12377.121.6).** Kernel patches for arm64e userland emulation (0319), arm64e shared-cache slide on 4 KiB pages (0320/0321), LSE emulation for ARMv8.0 cores (0342–0344), more emulation (0350–0352); SVE/SME/AMX/Apple IMPDEF registers stay absent for every process (§11.3) [SRC] |
+
+### What changes
+
+1. **The retail kernel is not needed.** starbite's design runs Apple's userland on a source-built xnu-12377 kernel, which is what already boots on our Pi 4.
+   - Blueberry Pie's kernel already gives processes 16 KiB pages on 4 KiB hardware (PAGE_RATIO, M0 §6).
+   - So the kernel-side census (the ~0.85 M PAC sites in the kernelcache) and the 16K-granule question no longer block this path.
+2. **The userland gaps have proven techniques:**
+   - PAC: rewrite arm64e to arm64, or trap;
+   - LSE/FP16: refract's shared-cache trampolines plus kernel trap emulation;
+   - DIT/RCPC2/FJCVTZS: kernel emulation;
+   - SME/AMX: kept absent through the CPU feature flags.
+3. **The version must match the kernel:** **XNU 26.5 (25F71)** userland on our xnu-12377.121.6, not XNU 27. XNU 27's kernel source is not published, and its userland expects the 27 kernel's interfaces [HYP: ABI mismatch, as starbite reasons].
+4. **Still open:**
+   - WindowServer needs Metal; no Metal exists for V3D 4.2 (ProjectMalum has V3D 7.1 only).
+   - launchd's boot expectations (APFS data volume, sealed-system checks, cryptexes) have to be answered or disabled.
+   - Performance of the trap paths on the A72 is unmeasured.
+5. **Licensing is unchanged:** running Apple's userland on the Pi is outside Apple's licence; the owner decides.
