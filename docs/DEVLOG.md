@@ -1024,3 +1024,17 @@ Stops on the way, and their causes:
 - mkfs.hfsplus -J images always get one "Volume header needs minor repair" from the Linux checker, even when empty and after a repair. The builder accepts that line only.
 - applekeystored aborts ("sandbox initialization failed: Policy not found"): not investigated; launchd does not require it.
 - Not done: the services after the boot tasks, and the Pi.
+
+### 2026-12-22: Apple's launchd, normal boot in QEMU: the system services start (15-minute run)
+
+- Every boot task is passed; at 5:43 guest time: "Early boot complete. Continuing system boot." (raspi4b-20261222T202331Z-749.log).
+- After that 28 different programs were seen running besides xpcproxy, among them logd, configd, opendirectoryd, securityd, diskarbitrationd, UserEventAgent, amfid, sandboxd and watchdogd. This says that they started, not that they work: at least 10 processes crashed (EXC_CORPSE_NOTIFY lines).
+- No unemulated instruction in the whole boot.
+- No login prompt or console shell in this mode within 15 minutes.
+- Seen, not investigated:
+  - "No task-access server configured! The system will not get very far."
+  - kernelmanagerd: "Failed to enter sandbox: Failed to initialize cache directory: 5".
+  - Two NULL-pointer faults (pc 0x188feceb4 far 0x50; pc 0x1893318b4 far 0x8).
+  - Missing executables, because the image lacks /System/Library/{CoreServices,Frameworks,PrivateFrameworks}: powerd, apsd, mds, ManagedClient and others.
+- **Speed:** the first program that loads Foundation takes 42 s (41 s of it in the kernel), the next one 3.4 s; `true` takes 1.5 s. QEMU figures; to be measured on the Pi.
+- U2 again after the run-u2.sh change: 5/5 PASS. M8 4/4 PASS.
