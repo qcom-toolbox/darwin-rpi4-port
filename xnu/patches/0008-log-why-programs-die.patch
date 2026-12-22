@@ -1,0 +1,59 @@
+darwin-rpi4 M12 U3: print why a program died (signal, exception, exit reason, user backtrace), first 64.
+There is no crash reporter on this system yet.
+
+--- a/xnu/bsd/kern/kern_exit.c	2026-12-22 23:59:51.353466073 +0100
++++ b/xnu/bsd/kern/kern_exit.c	2026-12-22 23:59:51.359901123 +0100
+@@ -2104,6 +2104,31 @@
+ 			}
+ 		}
+ #endif
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++		{
++			/* darwin-rpi4 M12: why the first 64 programs died; addresses in the shared cache are unslid */
++			static unsigned a72_deaths;
++			extern uint64_t a72_shared_region_slide(task_t);
++			if (p == current_proc() && a72_deaths < 64) {
++				uintptr_t f[14];
++				struct backtrace_user_info info = BTUINFO_INIT;
++				uint64_t slide = a72_shared_region_slide(task);
++				unsigned int n = backtrace_user(f, 14, NULL, &info);
++				char *why = exit_reason_get_string_desc(p->p_exit_reason);
++				a72_deaths++;
++				printf("a72: %s (pid %d) died: signal %d exception %d code 0x%llx 0x%llx reason %u/0x%llx %s\n",
++				    proc_best_name(p), proc_getpid(p), WTERMSIG(rv), ut->uu_exception,
++				    (uint64_t)ut->uu_code, (uint64_t)ut->uu_subcode,
++				    PROC_HAS_EXITREASON(p) ? p->p_exit_reason->osr_namespace : 0,
++				    PROC_HAS_EXITREASON(p) ? p->p_exit_reason->osr_code : 0ULL, why ? why : "");
++				for (unsigned int i = 0; i < n; i++) {
++					uint64_t pc = (uint64_t)f[i];
++					printf("a72:   %d.%u 0x%llx\n", proc_getpid(p), i,
++					    pc >= 0x180000000ULL && pc < 0x300000000ULL ? pc - slide : pc);
++				}
++			}
++		}
++#endif
+ 		kr = task_exception_notify(EXC_CRASH, code, subcode, /* fatal */ false);
+ 		/* Nobody handled EXC_CRASH?? remember to make corpse */
+ 		if ((kr != 0 || corpse_source) && p == current_proc()) {
+--- a/xnu/osfmk/vm/vm_shared_region.c	2026-12-22 23:59:51.355127291 +0100
++++ b/xnu/osfmk/vm/vm_shared_region.c	2026-12-22 23:59:51.360755067 +0100
+@@ -4106,3 +4106,19 @@
+ 	vm_shared_region_unlock();
+ 	return vnode;
+ }
++
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++/* darwin-rpi4 M12: for the crash log in kern_exit.c */
++uint64_t a72_shared_region_slide(task_t task);
++uint64_t
++a72_shared_region_slide(task_t task)
++{
++	uint64_t slide = 0;
++	vm_shared_region_t sr = vm_shared_region_get(task);
++	if (sr != NULL) {
++		slide = sr->sr_slide;
++		vm_shared_region_deallocate(sr);
++	}
++	return slide;
++}
++#endif

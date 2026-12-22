@@ -48,11 +48,14 @@ done
 ln -s ../Cryptexes/OS/System/Library/dyld "$R/System/Library/dyld"
 if [ -n "${FULL:-}" ]; then
 	for d in CoreServices Frameworks PrivateFrameworks; do cp -al --remove-destination "$FW/System/Library/$d" "$R/System/Library/"; done
-	E=$R/private/etc; cp "$E/gettytab" "$E/gettytab.new"; mv "$E/gettytab.new" "$E/gettytab"      # break the hard link
-	printf '\n# darwin-rpi4-port: the console, at the speed of the serial line, root without a password\npie.console:\\\n\t:np:sp#115200:al=root:\n' >>"$E/gettytab"
-	G=$R/System/Library/LaunchDaemons/com.apple.getty.plist; rm "$G"
-	sed 's/std\.9600/pie.console/' >"$G" < <(plistutil -i "$OS/System/Library/LaunchDaemons/com.apple.getty.plist" -f xml 2>/dev/null || cat "$OS/System/Library/LaunchDaemons/com.apple.getty.plist")
-	grep -q pie.console "$G" || { echo "getty plist not changed" >&2; exit 1; }
+	# Half of these files are Siri's dialogue templates and Ruby: not needed for a login prompt, and
+	# hfsplus takes longer per file the more there are. (The stage holds hard links: FW keeps its files.)
+	find "$R"/System/Library/PrivateFrameworks -type f -path '*.cat/*.bin' -delete
+	rm -rf "$R/System/Library/Frameworks/Ruby.framework"
+	# launchd takes com.apple.getty from its cache (/System/Library/xpc/launchd.plist): getty std.9600
+	# console. So change what std.9600 means, by an entry before Apple's.
+	E=$R/private/etc/gettytab; cp "$E" "$E.new"; rm "$E"
+	{ printf '# darwin-rpi4-port: the console at the speed of the serial line, root without a password\npie|std.9600:\\\n\t:np:sp#115200:al=root:\n\n'; cat "$E.new"; } >"$E"; rm "$E.new"
 	mkdir -p "$R/private/var/db/com.apple.xpc.launchd"
 	cat >"$R/private/var/db/com.apple.xpc.launchd/disabled.plist" <<'P'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -71,6 +74,7 @@ printf 'label: dos\nstart=2048, size=%d, type=af\n' $((MB * 2048)) | sfdisk -q "
 L=$(losetup --show -f -o 1048576 --sizelimit $((MB * 1048576)) "$NEW"); trap 'losetup -d "$L"' EXIT
 mkfs.hfsplus -J -v U3Root "$L" >/dev/null
 "$HFSPLUS" -s clone_link -m no "$L" addall "$R" / >"$OUT/u3-addall.log" 2>&1 || { tail -5 "$OUT/u3-addall.log"; exit 1; }
+python3 "$REPO/tools/hfs_restrict.py" "$L" --system       # SIP flags, as on XNU; see the tool for who asks
 python3 "$REPO/tools/hfs_restrict.py" "$L" dyld_shared_cache_arm64e
 # On a journaled volume, even an empty one, the Linux checker always reports one "minor repair" of the
 # volume header, also after it has repaired it. Accept that line only; anything else is a real problem.

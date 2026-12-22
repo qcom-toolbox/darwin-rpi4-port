@@ -32,12 +32,73 @@ make install
 # Pi: ID_AA64ISAR0_EL1 = 0x10000, CRC32 only). A second binary matches the chip, so that code using
 # AES, SHA or PMULL traps as it does on the Pi. tests/qemu/run-raspi4b.sh uses it when present.
 F=$SRC/target/arm/tcg/cpu64.c
-restore() { git -C "$SRC" checkout -q -- target/arm/tcg/cpu64.c; }
+P=$SRC/hw/arm/bcm2835_peripherals.c
+restore() { git -C "$SRC" checkout -q -- target/arm/tcg/cpu64.c hw/arm/bcm2835_peripherals.c hw/sd/sd.c target/arm/helper.c target/arm/tcg/pauth_helper.c; }
 trap restore EXIT
 sed -i '/^static void aarch64_a72_initfn/,/^}/s/ID_AA64ISAR0, 0x00011120/ID_AA64ISAR0, 0x00010000/' "$F"
 [ "$(git -C "$SRC" diff --numstat -- target/arm/tcg/cpu64.c | cut -f1)" = 1 ] || { echo "a72 crypto patch did not apply" >&2; exit 1; }
 make -j"$(nproc)"
 install -m 755 qemu-system-aarch64 "$PREFIX/bin/qemu-system-aarch64-pi4"
+restore
+
+# A third binary for finding problems faster, NOT for acceptance: its A72 also has what Apple's arm64e code
+# uses (PAC, LSE, RCPC, FCMA, JSCVT, FP16, DotProd, crypto), so nothing traps into xnu/a72. PAC stays
+# switched off by the kernel (SCTLR_EL1.En* = 0): the instructions are then no-ops, as in our emulator.
+# (Without prop_pauth QEMU clears the PAC bits again.)
+sed -i '/^static void aarch64_a72_initfn/,/^}/{s/ID_AA64ISAR0, 0x00011120);/ID_AA64ISAR0, 0x0000100010211120);\n    SET_IDREG(isar, ID_AA64ISAR1, 0x01111010);\n    cpu->prop_pauth = true;/;s/ID_AA64PFR0, 0x00002222/ID_AA64PFR0, 0x00112222/}' "$F"
+[ "$(git -C "$SRC" diff --numstat -- target/arm/tcg/cpu64.c | cut -f1)" = 4 ] || { echo "a72 fast patch did not apply" >&2; exit 1; }
+# PACGA works whatever SCTLR says, but goes to EL2 unless HCR_EL2.API is set. American Pi(e), at EL2, has no
+# reason to set it on a chip without PAC. So leave that check out.
+sed -i '/^uint64_t HELPER(pacga)/,/^}/{/pauth_check_trap/d}' "$SRC/target/arm/tcg/pauth_helper.c"
+[ "$(git -C "$SRC" diff --numstat -- target/arm/tcg/pauth_helper.c | cut -f2)" = 1 ] || { echo "pacga patch did not apply" >&2; exit 1; }
+# QEMU's SD controller offers no DMA, so the kernel copies every word itself (2.5 MB/s). The chip's has
+# ADMA2: offer it (bit 19; QEMU also wants SDMA, bit 22, before it allows any DMA), with the GPU bus addresses that the device tree describes.
+sed -i 's/^#define BCM2835_SDHC_CAPAREG 0x52134b4$/#define BCM2835_SDHC_CAPAREG 0x56934b4/;s/^    if (!sysbus_realize(SYS_BUS_DEVICE(&s->sdhci), errp)) {$/    object_property_set_link(OBJECT(\&s->sdhci), "dma", OBJECT(\&s->gpu_bus_mr), \&error_abort);\n&/' "$P"
+[ "$(git -C "$SRC" diff --numstat -- hw/arm/bcm2835_peripherals.c | cut -f1)" = 2 ] || { echo "SD DMA patch did not apply" >&2; exit 1; }
+# xnu reads the counter several times per system call, and QEMU takes its global lock for each read (70 % of
+# a profile of the boot). The clock behind it is thread-safe; only -icount, not used here, needs the lock.
+sed -i '/{ .name = "CNT[VP]CT_EL0", .state = ARM_CP_STATE_AA64,/,/},/s/ARM_CP_NO_RAW | ARM_CP_IO,/ARM_CP_NO_RAW,/' "$SRC/target/arm/helper.c"
+git -C "$SRC" diff --quiet -- target/arm/helper.c && { echo "counter patch did not apply" >&2; exit 1; }
+# The card model asks the host for every 512-byte block separately, which costs more than the copying.
+# Read 128 KiB at a time; any write drops what was read ahead.
+python3 - "$SRC/hw/sd/sd.c" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+def sub(a, b):
+    global s
+    assert s.count(a) == 1, a
+    s = s.replace(a, b)
+sub("static void sd_blk_read(SDState *sd, uint64_t addr, uint32_t len)\n{", """#define RA_SIZE (128 * KiB)
+static uint8_t ra_buf[RA_SIZE];
+static BlockBackend *ra_blk;
+static uint64_t ra_base;
+
+static bool sd_read_ahead(SDState *sd, uint64_t addr, uint32_t len)
+{
+    uint64_t base = addr & ~(uint64_t)(RA_SIZE - 1);
+    if (!sd->blk || addr + len > base + RA_SIZE || base + RA_SIZE > blk_getlength(sd->blk)) {
+        return false;
+    }
+    if (ra_blk != sd->blk || ra_base != base) {
+        ra_blk = NULL;
+        if (blk_pread(sd->blk, base, RA_SIZE, ra_buf, 0) < 0) {
+            return false;
+        }
+        ra_blk = sd->blk;
+        ra_base = base;
+    }
+    memcpy(sd->data, ra_buf + (addr - base), len);
+    return true;
+}
+
+static void sd_blk_read(SDState *sd, uint64_t addr, uint32_t len)
+{""")
+sub("    if (!sd->blk || blk_pread(sd->blk, addr, len, sd->data, 0) < 0) {", "    if (sd_read_ahead(sd, addr, len)) {\n        return;\n    }\n    if (!sd->blk || blk_pread(sd->blk, addr, len, sd->data, 0) < 0) {")
+sub("    if (!sd->blk || blk_pwrite(sd->blk, addr, len, sd->data, 0) < 0) {", "    ra_blk = NULL;\n    if (!sd->blk || blk_pwrite(sd->blk, addr, len, sd->data, 0) < 0) {")
+open(p, "w").write(s)
+PY
+make -j"$(nproc)"
+install -m 755 qemu-system-aarch64 "$PREFIX/bin/qemu-system-aarch64-fast"
 restore; trap - EXIT
 
 "$PREFIX/bin/qemu-system-aarch64" --version | head -1

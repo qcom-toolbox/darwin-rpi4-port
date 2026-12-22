@@ -37,7 +37,29 @@ echo "# dtb sha256 $(sha256sum "$DTB" | cut -d' ' -f1)" >>"$LOG"
 # Console input (optional): INPUT=file sends its lines to the UART, each followed by
 # a carriage return (Enter on a serial terminal), INPUT_GAP (default 1) seconds apart, starting
 # INPUT_DELAY seconds after boot.
+#
+# INPUT_WAIT=regex: instead, send each line when the prompt (regex) has appeared once more, at most
+# INPUT_GAP (then default 60) seconds after the line before, and end the run after the last one's prompt.
+prompts() { tr -d '\r' <"$LOG" | grep -aoE -- "$INPUT_WAIT" | wc -l; }
+await() {   # await COUNT SECONDS: until more than COUNT prompts have appeared
+	local t=0
+	while [ "$(prompts)" -le "$1" ] && [ "$t" -lt "$2" ]; do sleep 1; t=$((t + 1)); done
+	sleep 1
+}
+feed_prompted() {
+	local n=0
+	await 0 "$SECONDS_TO_RUN"
+	while IFS= read -r line || [ -n "$line" ]; do
+		case "$line" in '#'*) continue ;; esac
+		n=$(prompts)
+		printf '%s\r' "$line"
+		await "$n" "${INPUT_GAP:-60}"
+	done <"$INPUT"
+	pkill -f -- "-name $(basename "$FIFO") " || true
+	sleep "$SECONDS_TO_RUN"
+}
 feed() {
+	if [ -n "${INPUT_WAIT:-}" ] && [ -n "${INPUT:-}" ]; then feed_prompted; return; fi
 	if [ -n "${INPUT:-}" ]; then
 		sleep "${INPUT_DELAY:-20}"
 		while IFS= read -r line || [ -n "$line" ]; do
@@ -57,7 +79,7 @@ mkfifo "$FIFO"
 feed >"$FIFO" &
 FEED=$!
 # timeout stops QEMU; exit status 124 is the normal end of a run.
-timeout --foreground "$SECONDS_TO_RUN" "$QEMU" -M raspi4b -display none -serial stdio -monitor none \
+timeout --foreground "$SECONDS_TO_RUN" "$QEMU" -name "$(basename "$FIFO")" -M raspi4b -display none -serial stdio -monitor none \
     -kernel "$BIN" -dtb "$DTB" "$@" <"$FIFO" >>"$LOG" 2>&1 || true
 pkill -P "$FEED" 2>/dev/null || true
 kill "$FEED" 2>/dev/null || true

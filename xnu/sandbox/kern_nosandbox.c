@@ -18,6 +18,9 @@
 #include <sys/errno.h>
 #include <sys/proc.h>
 #include <sys/sysctl.h>
+#include <sys/vnode.h>
+#include <sys/file.h>
+#include <sys/stat.h>
 #include <kern/startup.h>
 #include <libkern/libkern.h>
 #include <libkern/OSAtomic.h>
@@ -62,6 +65,61 @@ sb_extension_consume(user_addr_t arg)
 	return copyout(&h, CAST_USER_ADDR_T(a[2]), sizeof(h));
 }
 
+/*
+ * Call 2: { uint64_t *result, ?, operation, filter type (1 path, 0xf0 descriptor), filter, flags, ... }
+ * The caller presets the result to 0, "allowed", and that stays the answer, with one exception. With flag
+ * 0x20000000 rootless_check_trusted() asks whether SIP protects a file, as "may anyone write its data?".
+ * SF_RESTRICTED is what marks such files, so "denied" (1) is the true answer for a file that has it.
+ * Only the answer: writing to the file is not prevented here.
+ */
+#define SB_CHECK_ROOTLESS 0x20000000ULL
+
+static int
+sb_check(user_addr_t arg)
+{
+	uint64_t a[8], denied = 1;
+	char op[24], *path;
+	size_t len;
+	struct vnode_attr va;
+	vnode_t vp = NULLVP;
+	int error = copyin(arg, a, 6 * sizeof(a[0]));
+	if (error || !(a[5] & SB_CHECK_ROOTLESS)) {
+		return 0;
+	}
+	/* a[7] is a storage class: only files of that class would count, and none has one here. */
+	if (copyin(arg, a, sizeof(a)) != 0 || a[7] != 0 ||
+	    copyinstr(CAST_USER_ADDR_T(a[2]), op, sizeof(op), &len) != 0 || strcmp(op, "file-write-data") != 0) {
+		return 0;
+	}
+	if (a[3] == 1) {
+		path = zalloc_flags(ZV_NAMEI, Z_WAITOK | Z_ZERO);
+		error = copyinstr(CAST_USER_ADDR_T(a[4]), path, MAXPATHLEN, &len);
+		if (error == 0) {
+			error = vnode_lookup(path, 0, &vp, vfs_context_current());
+		}
+		zfree(ZV_NAMEI, path);
+	} else if (a[3] == 0xf0) {
+		error = file_vnode((int)a[4], &vp);
+		if (error == 0) {
+			error = vnode_getwithref(vp);
+			file_drop((int)a[4]);
+		}
+	} else {
+		return 0;
+	}
+	if (error) {
+		return error;
+	}
+	VATTR_INIT(&va);
+	VATTR_WANTED(&va, va_flags);
+	error = vnode_getattr(vp, &va, vfs_context_current());
+	vnode_put(vp);
+	if (error == 0 && VATTR_IS_SUPPORTED(&va, va_flags) && (va.va_flags & SF_RESTRICTED)) {
+		error = copyout(&denied, CAST_USER_ADDR_T(a[0]), sizeof(denied));
+	}
+	return error;
+}
+
 static int
 sb_syscall(proc_t p, int call, user_addr_t arg)
 {
@@ -71,7 +129,8 @@ sb_syscall(proc_t p, int call, user_addr_t arg)
 	case 30:        /* take the profile of another process */
 		sb_log(p, call, "sandbox profile accepted, NOT enforced");
 		return 0;
-	case 2:         /* check: the caller presets the answer to 0, "allowed" */
+	case 2:         /* check */
+		return sb_check(arg);
 	case 21:        /* check, several at once */
 	case 52:        /* message filter check */
 	case 77:        /* protected app container check */
@@ -87,7 +146,8 @@ sb_syscall(proc_t p, int call, user_addr_t arg)
 		return sb_extension_consume(arg);
 	case 3: case 7: case 8: case 10: case 11: case 12: case 13:
 	case 22: case 29: case 46: case 53: case 59: case 61: case 62: case 63: case 65: case 66: case 68:
-	case 69: case 71: case 75: case 76: case 79: case 80: case 85: case 86:
+	case 69: case 71: case 75: case 76: case 79: case 80: case 82: case 85: case 86:
+	case 261:       /* give a folder a storage class (protected folder, data vault) */
 		return 0;       /* notes, releases and registrations: nothing to keep */
 	default:
 		sb_log(p, call, "not implemented, ENOSYS");
