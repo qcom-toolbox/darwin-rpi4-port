@@ -13,7 +13,7 @@ SF_RESTRICTED_ADMIN = 0x08                # SF_RESTRICTED 0x00080000: bits 16-23
 
 def main(path, prefix):
     with open(path, "r+b") as f:
-        m = mmap.mmap(f.fileno(), 0)
+        m = mmap.mmap(f.fileno(), f.seek(0, 2))      # seek: block devices report st_size 0
         vh = 1024
         if m[vh:vh + 2] not in (b"H+", b"HX"):
             sys.exit("not an HFS+ volume")

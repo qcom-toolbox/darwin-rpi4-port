@@ -1,0 +1,10 @@
+# M12 U3 step 2: Apple's /sbin/launchd as process 1, single-user (-s), its shell typed over the UART
+hello, launchd
+Entering single-user mode.
+U3-sum-42
+25F71
+awk-two-ok
+n1,n2,n3,
+zsh-5.
+uid=0(root)
+data-42

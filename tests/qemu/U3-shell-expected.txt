@@ -1,0 +1,9 @@
+# M12 U3 step 1: Apple's /bin/sh and tools, typed over the UART (tests/qemu/U3-shell-input.txt)
+U3-sum-42
+25F71
+awk-two-ok
+n1,n2,n3,
+zsh-5.
+uid=0(root)
+data-42
+M8: init: /bin/sh exited 0

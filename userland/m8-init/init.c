@@ -184,7 +184,7 @@ static void run(const char *path, const char *arg, int tty)
 	argv[0] = here(path);
 	argv[1] = arg ? here(arg) : 0;
 	argv[2] = 0;
-	envp[0] = here("PATH=/bin:/usr/bin:/sbin");
+	envp[0] = here("PATH=/bin:/usr/bin:/sbin:/usr/sbin");
 	envp[1] = here("HOME=/");
 	envp[2] = here("PS1=darwin-rpi4# ");
 	envp[3] = 0;
@@ -283,6 +283,15 @@ void start(void)
 	puts_("\nM8: init (static PID 1) started\n");
 	remount_root_rw();
 	start_update();
+#ifdef U3
+	/* M12 U3: Apple's /bin/sh as the console shell (tests/qemu/mk-u3-sd.sh; launchdsuffix=pie). */
+	for (;;) {
+		run("/bin/sh", "-i", 1);
+		sys(SYS_sync, 0, 0, 0, 0);
+		puts_("M8: init: shell ended; synced; starting a new one\n");
+		sleep_s(1);
+	}
+#endif
 #ifdef U2
 	/* M12 U2: Apple's own programs (XNU 26.5, arm64e), easiest first; tests/qemu/mk-u2-sd.sh. */
 	run("/usr/bin/true", 0, 0);

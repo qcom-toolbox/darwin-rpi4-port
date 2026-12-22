@@ -26,7 +26,15 @@ launchd-u2: init-u2.o
 	$(LD) -arch arm64 -platform_version macos 26.0 26.0 -F. -syslibroot /var/empty \
 	    -static -pie -e _start -adhoc_codesign -o $@ init-u2.o
 
+# M12 U3: the same PID 1, with Apple's /bin/sh on the console.
+init-u3.o: init.c
+	$(DCC) $(CFLAGS) -DU3 -c -o $@ $<
+
+launchd-u3: init-u3.o
+	$(LD) -arch arm64 -platform_version macos 26.0 26.0 -F. -syslibroot /var/empty \
+	    -static -pie -e _start -adhoc_codesign -o $@ init-u3.o
+
 clean:
-	rm -f init.o launchd init-u2.o launchd-u2
+	rm -f init.o launchd init-u2.o launchd-u2 init-u3.o launchd-u3
 
 .PHONY: all clean

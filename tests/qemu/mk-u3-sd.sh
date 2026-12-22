@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# M12 U3 in QEMU: an HFS+ root with the real XNU layout, from the OWNER'S OWN XNU 26.5 image:
+# all of /bin, /sbin, /usr/bin, /usr/sbin, /usr/libexec, /usr/lib, the launchd property lists, and
+# /private from Apple's template of the Data volume. Two first processes, chosen by boot argument:
+#   launchdsuffix=pie   our static init, which runs Apple's /bin/sh on the console
+#   (nothing)           Apple's /sbin/launchd
+#   wsl -d Ubuntu-26.04 -u root -- bash tests/qemu/mk-u3-sd.sh
+# Apple's files and the image stay outside the repository (OUT, in WSL).
+set -euo pipefail
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
+OS=${OS:-/root/build/m12/os265u3}          # 7z x -snl -snld of the OS image (list in docs/DEVLOG.md)
+DSC=${DSC:-/root/build/m12/dsc265/System/Library/dyld}
+OUT=${OUT:-/root/build/u2}
+HFSPLUS=${HFSPLUS:-/root/opt/libdmg-hfsplus/bin/hfsplus}
+T=$OS/System/Library/Templates/Data
+make -s -C "$REPO/userland/m8-init" launchd-u3
+
+# 7z -snl puts its output directory in front of absolute link targets: undo that.
+find "$OS" -type l -lname "$OS/*" -print0 | while IFS= read -r -d '' l; do
+	t=$(readlink "$l"); ln -sfn "${t#"$OS"}" "$l"
+done
+
+# A staging tree of hard links on the same file system: no data is copied twice.
+R=$OUT/u3-stage; rm -rf "$R"; mkdir -p "$R"
+mkdir -p "$R"/{dev,Volumes,cores,Users,Applications,opt,usr/share,System/Library,System/Volumes/{Data,Preboot,VM,Update}}
+cp -al "$OS/bin" "$OS/sbin" "$R/"
+cp -al "$OS"/usr/{bin,sbin,libexec,lib} "$R/usr/"
+cp -al "$OS"/usr/share/{terminfo,zsh} "$R/usr/share/"
+cp -al "$OS"/System/Library/{LaunchDaemons,CoreServices,Filesystems,Sandbox,xpc} "$R/System/Library/"
+cp -al "$T/private" "$R/private"
+cp -al "$T/Library" "$R/Library"
+for l in etc var tmp; do ln -s private/$l "$R/$l"; done
+rm -f "$R/private/etc/localtime"; ln -s /var/db/timezone/zoneinfo/US/Pacific "$R/private/etc/localtime"
+rm -f "$R/usr/share/zoneinfo"; ln -s /var/db/timezone/zoneinfo "$R/usr/share/zoneinfo"
+mkdir -p "$R/private/var/run" "$R/private/var/tmp" "$R/private/var/root"; chmod 1777 "$R/private/tmp" "$R/private/var/tmp"
+install -D -m 755 "$REPO/userland/m8-init/launchd-u3" "$R/usr/appleinternal/sbin/launchd.pie"
+C=$R/System/Cryptexes/OS/System/Library/dyld; mkdir -p "$C"
+for f in "$DSC"/dyld_shared_cache_arm64e*; do
+	case "$f" in *:*|*.map|*.atlas) continue ;; esac
+	ln "$f" "$C/" 2>/dev/null || cp "$f" "$C/"
+done
+# dyld's boot stage (libignition) needs an APFS Preboot volume and fails without it (error 25). dyld then
+# falls back to the cache in /System/Library/dyld (dyld source, CacheFinder).
+ln -s ../Cryptexes/OS/System/Library/dyld "$R/System/Library/dyld"
+du -sh "$R"; find "$R" | wc -l
+
+# The file system goes straight into partition 1 of the card image. -J: fsck_hfs (a launchd boot task)
+# freezes the volume, which the HFS+ driver allows only with a journal.
+SD=$OUT/u3-sd.img NEW=$OUT/u3-sd.new MB=${MB:-8000}
+rm -f "$NEW"; truncate -s 16G "$NEW"
+printf 'label: dos\nstart=2048, size=%d, type=af\n' $((MB * 2048)) | sfdisk -q "$NEW"
+L=$(losetup --show -f -o 1048576 --sizelimit $((MB * 1048576)) "$NEW"); trap 'losetup -d "$L"' EXIT
+mkfs.hfsplus -J -v U3Root "$L" >/dev/null
+"$HFSPLUS" -s clone_link -m no "$L" addall "$R" / >"$OUT/u3-addall.log" 2>&1 || { tail -5 "$OUT/u3-addall.log"; exit 1; }
+python3 "$REPO/tools/hfs_restrict.py" "$L" dyld_shared_cache_arm64e
+# On a journaled volume, even an empty one, the Linux checker always reports one "minor repair" of the
+# volume header, also after it has repaired it. Accept that line only; anything else is a real problem.
+fsck.hfsplus -fn "$L" >"$OUT/u3-fsck.log" 2>&1 || true
+grep '^   ' "$OUT/u3-fsck.log" | grep -vE 'Executing fsck_hfs|The volume name is|Volume header needs minor repair' &&
+	{ echo "the image has file system errors ($OUT/u3-fsck.log)" >&2; exit 1; }
+grep -q 'Checking volume information' "$OUT/u3-fsck.log" || { echo "fsck did not finish" >&2; exit 1; }
+sync "$NEW"; chmod a+r "$NEW"; mv "$NEW" "$SD"; ls -las "$SD"

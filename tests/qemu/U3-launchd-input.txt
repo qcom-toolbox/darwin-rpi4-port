@@ -1,0 +1,11 @@
+# Typed into the single-user shell that Apple's launchd starts
+echo U3-sum-$((6*7))
+echo $BASH_VERSION
+sw_vers
+ls /usr/bin | wc -l
+echo one two three | awk '{ print "awk-" $2 "-ok" }'
+for i in 1 2 3; do printf "n$i,"; done; echo
+zsh -c 'echo zsh-$ZSH_VERSION'
+id
+/sbin/mount -uw / ; echo data-$((40+2)) > /tmp/f; cat /tmp/f; rm /tmp/f
+ps ax | head -5

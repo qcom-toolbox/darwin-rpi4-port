@@ -998,3 +998,29 @@
 - Seen: the keyboard's USB hub disconnected and came back twice during the first program. Not investigated.
 - Not measured: how long each program takes, and how many instructions are emulated (U5).
 - Next: U3, Apple's launchd and shell, in QEMU first (its -pi4 binary).
+
+### 2026-12-22: M12 U3 in QEMU: Apple's shell, then Apple's launchd as process 1
+
+No kernel change: kernel 8f76bbdc… as for U2, on qemu-system-aarch64-pi4 (A72 without crypto).
+
+- **Image** (tests/qemu/mk-u3-sd.sh): all of Apple's /bin, /sbin, /usr/{bin,sbin,libexec,lib}, the LaunchDaemons and Filesystems folders, and /private from Apple's own Data-volume template. From the owner's 26.5 image:
+  `7z x -snl -snld 094-56453-087.dmg etc var tmp bin sbin usr/bin usr/sbin usr/libexec usr/lib usr/share/{terminfo,zsh,zoneinfo.default} System/Library/{Templates,LaunchDaemons,Filesystems,Sandbox,xpc} System/Library/CoreServices/SystemVersion*.plist`
+- One image, two first processes: `launchdsuffix=pie` (an XNU development-kernel argument) starts our init, which runs Apple's /bin/sh; without it Apple's /sbin/launchd starts.
+- **Step 1, Apple's shell: 8/8** (U3-shell-expected.txt): bash 3.2.57, zsh 5.9, awk, ls, wc, id, sw_vers (26.5, 25F71).
+- **Step 2, Apple's launchd, single-user (`-s`): 9/9** (U3-launchd-expected.txt): "Entering single-user mode", then a root shell; `/sbin/mount -uw /` and a file written and read back.
+- **Normal boot:** launchd's boot tasks run one after another: fsck, both mount phases, data protection, boot mode, swap, FIPS, EndpointSecurity, tzinit, dirhelper, rootless-init, systemstats.
+- Apple's FIPS self-test (cc_fips_test) passes every item, among them AES, SHA-based HMAC/HKDF/PBKDF, RSA, ECDSA, ML-KEM and ML-DSA. That is an independent check of the crypto emulation in xnu/a72.
+
+Stops on the way, and their causes:
+
+| Stop | Cause | Fix |
+|---|---|---|
+| "Unrecognized shell referenced in /private/var/select/sh" | 7z puts its output folder in front of absolute link targets (49 links) | the builder undoes it |
+| dyld: ignition error 25, then "no dyld cache" | dyld's boot stage wants an APFS Preboot volume; its fallback is /System/Library/dyld | link that path to the cache folder. The ignition error remains and is harmless here |
+| fsck: "Filesystem cannot be checked" | /sbin/fsck_hfs and System/Library/Filesystems missing | added |
+| fsck_hfs: "could not freeze volume" | the HFS+ driver freezes only journaled volumes (hfs_readwrite.c, F_FREEZE_FS) | mkfs.hfsplus -J |
+
+- `dyld_flags=0x8` (skipIgnition in the public dyld source) had no visible effect: ignition still ran.
+- mkfs.hfsplus -J images always get one "Volume header needs minor repair" from the Linux checker, even when empty and after a repair. The builder accepts that line only.
+- applekeystored aborts ("sandbox initialization failed: Policy not found"): not investigated; launchd does not require it.
+- Not done: the services after the boot tasks, and the Pi.

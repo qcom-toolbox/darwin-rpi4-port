@@ -1,0 +1,12 @@
+# Typed into Apple's shell; the results differ from the typed text, so an echo cannot pass.
+echo U3-sum-$((6*7))
+echo $BASH_VERSION
+sw_vers
+ls /usr/bin | wc -l
+echo one two three | awk '{ print "awk-" $2 "-ok" }'
+for i in 1 2 3; do printf "n$i,"; done; echo
+zsh -c 'echo zsh-$ZSH_VERSION'
+id
+echo data-$((40+2)) > /tmp/f; cat /tmp/f; rm /tmp/f
+ps ax | head -5
+exit
