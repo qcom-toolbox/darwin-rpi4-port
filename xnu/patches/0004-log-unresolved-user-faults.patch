@@ -1,9 +1,21 @@
-darwin-rpi4 M12: log the first 64 unresolved user faults (pid, pc, far, esr, vm_fault result),
+darwin-rpi4 M12: log the first 64 unresolved user faults (pid, pc, far, esr, vm_fault result)
+and SP/PC alignment faults,
 to diagnose programs that die on the Pi without another trace (SIGBUS, DEVLOG 2026-12-21).
 
---- a/xnu/osfmk/arm64/sleh.c	2026-12-22 18:41:19.652178838 +0100
-+++ b/xnu/osfmk/arm64/sleh.c	2026-12-22 18:41:19.652975542 +0100
-@@ -2084,6 +2084,19 @@
+--- a/xnu/osfmk/arm64/sleh.c	2026-12-22 18:53:50.739083002 +0100
++++ b/xnu/osfmk/arm64/sleh.c	2026-12-22 18:53:50.740302014 +0100
+@@ -1754,6 +1754,10 @@
+ #endif /* __has_feature(ptrauth_calls) */
+ 
+ 	codes[0] = EXC_ARM_SP_ALIGN;
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++	printf("a72: user SP alignment fault pc 0x%llx sp 0x%llx\n",
++	    (uint64_t)get_saved_state_pc(ss), (uint64_t)get_saved_state_sp(ss));
++#endif
+ 	codes[1] = get_saved_state_sp(ss);
+ 
+ 	exception_triage(exc, codes, numcodes);
+@@ -2084,6 +2088,19 @@
  #endif
  
  	codes[1] = fault_addr;

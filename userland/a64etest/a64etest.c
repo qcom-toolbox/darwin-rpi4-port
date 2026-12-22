@@ -45,8 +45,21 @@ int __attribute__((noinline)) run(void)
 	return pass ? 0 : 1;
 }
 
-void __attribute__((noreturn)) _start(void)
+// The kernel starts a static program with SP only 8-byte aligned (argc + envc + applec + 4 slots of
+// 8 bytes, exec_copyout_strings). The real Cortex-A72 raises an SP alignment fault (SIGBUS) at the
+// first stack access; QEMU does not check. So align SP before any C code (DEVLOG 2026-12-22).
+#ifdef __linux__
+#define START_C "start_c"
+#else
+#define START_C "_start_c"
+#endif
+void __attribute__((noreturn, used)) start_c(void)
 {
 	sys3(1, run(), 0, 0);                                    // exit
 	for (;;) { }
+}
+
+void __attribute__((naked, noreturn)) _start(void)
+{
+	__asm__ volatile("mov x9, sp\n and sp, x9, #0xfffffffffffffff0\n mov x29, xzr\n mov x30, xzr\n b " START_C);
 }

@@ -928,3 +928,15 @@
 - QEMU raspi4b: `s-fault` (a deliberate store to 0x10) logs `far 0x10 esr 0x92000045 type 0x3 code 0x1`; `s-nopie`, `s-pie` and `u1bprog` pass (`u1btest: all 52848dbb804fd417`).
 - M8 regression on this kernel: 4/4 PASS. The suite now runs its four tests concurrently (same checks and timings; log names carry the PID).
 - Hardware root 07172e01…, kernel bundle e7672cdd…, PIBOOT staged; not yet on the drive.
+
+### 2026-12-22, Pi run: probable cause of the SIGBUS is a misaligned initial SP
+
+- Pi (root 07172e01…, bundle e7672cdd…; tests/hw/logs/live-20261222T175128.log): `s-nopie` and `s-pie` print `hwdiag: hello`; `a64etest` and `u1bprog` → `Bus error: 10`, with **no** `a72: user fault` line and no test name printed.
+  - Static non-PIE loading therefore works: hypothesis (a) of 2026-12-21 is ruled out.
+  - The fault did not reach the logged part of handle_user_abort.
+- The failing programs' first memory access is `stp x29, x30, [sp, #-0x10]!`; the hello programs never touch the stack. exec_copyout_strings starts a static program at argc, which is only guaranteed 8-byte aligned. handle_sp_align reports EXC_BAD_ACCESS/EXC_ARM_SP_ALIGN, which fits SIGBUS.
+- Inference, **not yet confirmed on the Pi**: a misaligned SP, which the real A72 traps and QEMU does not check. QEMU half confirmed: `s-spmis` (a deliberate store through SP-8) runs without a fault there.
+- Fix, in our test programs only: `_start` aligns SP to 16 before any C code. The kernel's stack layout is unchanged.
+- Patch 0004 now also logs SP alignment faults (`a72: user SP alignment fault pc … sp …`).
+- QEMU raspi4b: `a64etest: PASS`, `u1btest: all 52848dbb804fd417`, M8 4/4 PASS.
+- Next Pi image: root 58a9d7a7…, bundle 2d744667…. Expected there: `s-spmis` → the SP alignment line and `Bus error: 10`; `a64etest` and `u1btest` pass.
