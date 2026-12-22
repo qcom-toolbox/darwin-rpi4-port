@@ -990,3 +990,11 @@
 - **Control:** the old kernel on the new QEMU dies exactly as on the Pi (5e282820, page offset 0x898, four programs).
 - **Fixed kernel** (8f76bbdc…), same QEMU: U2 5/5 PASS on the drive's three-partition layout; u1btest, now 125 tests, identical to qemu-aarch64 `-cpu max` (all f9ada58b278295bb; the first 113 hashes unchanged); `a64etest: PASS`; M8 4/4 PASS.
 - Next: new boot files on PIBOOT only (partition 3 is unchanged), then the Pi again.
+
+### 2026-12-22: U2 passes on the real Pi 4
+
+- Kernel 8f76bbdc…, xnu-u2.bundle 525bca70…, root partition 3 c0ee8a20… (tests/hw/logs/live-20261222T182828.log, second U2 boot).
+- Apple's `/usr/bin/true`, `/bin/echo`, `/usr/bin/uname -a` and `/bin/ls -la` (XNU 26.5, arm64e) each exit 0 on the Cortex-A72, with Apple's dyld and shared cache: 7/7 lines of tests/hw/u2-expected.txt. No unemulated instruction, user fault or panic line in this boot.
+- Seen: the keyboard's USB hub disconnected and came back twice during the first program. Not investigated.
+- Not measured: how long each program takes, and how many instructions are emulated (U5).
+- Next: U3, Apple's launchd and shell, in QEMU first (its -pi4 binary).
