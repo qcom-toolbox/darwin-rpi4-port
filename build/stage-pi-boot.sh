@@ -85,6 +85,14 @@ if [ -n "${EXTRA_CONFIG:-}" ]; then
 fi
 printf -- '-v\n' >"$OUT/cmdline.txt"
 
+# U2_BUNDLE (M12): one more bundle, xnu-u2.bundle, and config.txt boots it. To go back to xnu.bundle,
+# change config.txt's initramfs line.
+if [ -n "${U2_BUNDLE:-}" ]; then
+	cp "$U2_BUNDLE" "$OUT/xnu-u2.bundle"
+	sed -i 's/^initramfs xnu.bundle followkernel$/# normal boot: initramfs xnu.bundle followkernel\ninitramfs xnu-u2.bundle followkernel/' "$OUT/config.txt"
+	grep -q '^initramfs xnu-u2.bundle followkernel$' "$OUT/config.txt" || { echo "config.txt: no initramfs line" >&2; exit 1; }
+fi
+
 (cd "$OUT" && find . -type f | sort | xargs sha256sum) >"$REPO/out/pi-boot.manifest"
 du -sh "$OUT"
 cat "$REPO/out/pi-boot.manifest"

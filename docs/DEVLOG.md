@@ -968,3 +968,12 @@
 - **Test mistakes fixed:** the first expected lines matched text that our init or the kernel prints itself (the echo string, `arm64`). The test now relies on exit statuses and on `ls` output.
 - Seen, not investigated: `triggered unnest of range … of DYLD shared region` for every program (more memory per process); `vfs_xattr: doubleagentd port not valid` from ls; `/` has mode 000 (made by our image tool).
 - Regression on this kernel: M8 4/4 PASS; `a64etest: PASS`; `u1btest: all 52848dbb804fd417`.
+
+### 2026-12-22: U2 prepared for the real Pi (nothing written to the drive yet)
+
+- Plan: a new partition 3 (type 0xAF, offset 3222274048, 6000 MiB) in the drive's unused space; partitions 1 (PIBOOT) and 2 (Darwin root) stay. build/add-u2-partition.ps1 has a `-Plan` mode; its dry run on the real drive passed. A real run hashes partition 2 before and after.
+- Root image c0ee8a20… (D:\darwin-rpi4-work\macos-26.5\u2\root.hfs, outside the repository).
+- Two Apple_HFS partitions make "the first IOMedia with Content Apple_HFS" ambiguous, so both boots name their root: `rd=disk0s3` (xnu-u2.bundle, 04ce9301…) and `rd=disk0s2` (xnu.bundle, 453594d9…). This needs the SD slot empty: earlier logs show the drive as disk1 with a card in, disk0 without.
+- QEMU, on a card with the drive's exact three-partition layout (mk-u2-sd.sh PI=1): U2 bundle → `BSD root: disk0s3`, 5/5 PASS; normal bundle → `BSD root: disk0s2`, `rc: done`.
+- PIBOOT staged with three bundles; config.txt boots xnu-u2.bundle. To go back: its `initramfs` line, `xnu.bundle`.
+- Expected on the Pi: tests/hw/u2-expected.txt.

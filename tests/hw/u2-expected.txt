@@ -1,0 +1,9 @@
+# M12 U2 on the real Pi 4: Apple's XNU 26.5 programs. Nothing to type: PID 1 runs them.
+# No SD card in the Pi (the USB drive must be disk0).
+BSD root: disk0s3
+M8: init: /usr/bin/true exited 0
+M8: init: /bin/echo exited 0
+M8: init: /usr/bin/uname exited 0
+drwxr-xr-x
+M8: init: /bin/ls exited 0
+U2: init: end of the list

@@ -17,7 +17,7 @@ make -s -C "$REPO/userland/m8-init" launchd-u2
 
 IMG=$OUT/root.hfs SD=$OUT/sd.img
 rm -f "$IMG" "$SD"
-truncate -s 8000M "$IMG"
+truncate -s 6000M "$IMG"        # the cache files are 5.6 GB; also the size of the Pi's partition 3
 mkfs.hfsplus -v U2Root "$IMG" >/dev/null
 for d in /bin /sbin /dev /tmp /etc /usr /usr/bin /usr/lib /var /private /System /System/Library \
 	/System/Cryptexes /System/Cryptexes/OS /System/Cryptexes/OS/System \
@@ -39,5 +39,21 @@ dd if="$IMG" of="$SD" bs=1M seek=1 conv=notrunc,sparse status=none
 python3 "$REPO/bootloader/american-pie/mkbundle.py" -o "$OUT/u2.bundle" \
 	-k "$REPO/out/xnu/kernel.development.bcm2711" -a "${BOOTARGS:-debug=0x8 serial=3 -v}"
 chmod a+r "$SD" "$OUT/u2.bundle"
+
+# PI=1: also the real Pi's version. Bundle u2-hw.bundle roots on partition 3 of the USB drive
+# (disk0s3: disk0 as long as no SD card is in the Pi), and pi-sd.img is a card with the drive's exact
+# layout (1 GiB boot partition, the 2 GiB M9 root, then this root) to test that choice in QEMU.
+if [ -n "${PI:-}" ]; then
+	python3 "$REPO/bootloader/american-pie/mkbundle.py" -o "$OUT/u2-hw.bundle" \
+		-k "$REPO/out/xnu/kernel.development.bcm2711" -a "debug=0x8 serial=3 -v rd=disk0s3"
+	M9=${M9:-$REPO/out/m9-hw-root.hfs}
+	PSD=$OUT/pi-sd.img; rm -f "$PSD"; truncate -s 16G "$PSD"
+	printf 'label: dos\nstart=2048, size=2097152, type=c\nstart=2099200, size=4194304, type=af\nstart=6293504, size=%d, type=af\n' \
+		$(($(stat -c %s "$IMG") / 512)) | sfdisk -q "$PSD"
+	dd if="$M9" of="$PSD" bs=1M seek=1025 conv=notrunc,sparse status=none
+	dd if="$IMG" of="$PSD" bs=1M seek=3073 conv=notrunc,sparse status=none
+	sfdisk -l "$PSD" | tail -3
+	chmod a+r "$PSD" "$OUT/u2-hw.bundle"
+fi
 ls -las "$OUT"
 fsck.hfsplus -n "$IMG" 2>&1 | tail -3
