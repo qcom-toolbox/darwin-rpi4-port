@@ -5,12 +5,16 @@
 #   launchdsuffix=pie   our static init, which runs Apple's /bin/sh on the console
 #   (nothing)           Apple's /sbin/launchd
 #   wsl -d Ubuntu-26.04 -u root -- bash tests/qemu/mk-u3-sd.sh
+# FULL=1: a root for the normal (multi-user) boot, u3-full.img: also CoreServices, Frameworks and
+# PrivateFrameworks without pictures, translations and models (FW, see docs/DEVLOG.md), and Apple's own
+# com.apple.getty switched on, with root logged in automatically. A development setting: no password.
 # Apple's files and the image stay outside the repository (OUT, in WSL).
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 OS=${OS:-/root/build/m12/os265u3}          # 7z x -snl -snld of the OS image (list in docs/DEVLOG.md)
 DSC=${DSC:-/root/build/m12/dsc265/System/Library/dyld}
 OUT=${OUT:-/root/build/u2}
+FW=${FW:-/root/build/m12/os265fw}
 HFSPLUS=${HFSPLUS:-/root/opt/libdmg-hfsplus/bin/hfsplus}
 T=$OS/System/Library/Templates/Data
 make -s -C "$REPO/userland/m8-init" launchd-u3
@@ -21,7 +25,7 @@ find "$OS" -type l -lname "$OS/*" -print0 | while IFS= read -r -d '' l; do
 done
 
 # A staging tree of hard links on the same file system: no data is copied twice.
-R=$OUT/u3-stage; rm -rf "$R"; mkdir -p "$R"
+R=$OUT/u3-stage${FULL:+-full}; rm -rf "$R"; mkdir -p "$R"
 mkdir -p "$R"/{dev,Volumes,cores,Users,Applications,opt,usr/share,System/Library,System/Volumes/{Data,Preboot,VM,Update}}
 cp -al "$OS/bin" "$OS/sbin" "$R/"
 cp -al "$OS"/usr/{bin,sbin,libexec,lib} "$R/usr/"
@@ -42,11 +46,26 @@ done
 # dyld's boot stage (libignition) needs an APFS Preboot volume and fails without it (error 25). dyld then
 # falls back to the cache in /System/Library/dyld (dyld source, CacheFinder).
 ln -s ../Cryptexes/OS/System/Library/dyld "$R/System/Library/dyld"
+if [ -n "${FULL:-}" ]; then
+	for d in CoreServices Frameworks PrivateFrameworks; do cp -al --remove-destination "$FW/System/Library/$d" "$R/System/Library/"; done
+	E=$R/private/etc; cp "$E/gettytab" "$E/gettytab.new"; mv "$E/gettytab.new" "$E/gettytab"      # break the hard link
+	printf '\n# darwin-rpi4-port: the console, at the speed of the serial line, root without a password\npie.console:\\\n\t:np:sp#115200:al=root:\n' >>"$E/gettytab"
+	G=$R/System/Library/LaunchDaemons/com.apple.getty.plist; rm "$G"
+	sed 's/std\.9600/pie.console/' >"$G" < <(plistutil -i "$OS/System/Library/LaunchDaemons/com.apple.getty.plist" -f xml 2>/dev/null || cat "$OS/System/Library/LaunchDaemons/com.apple.getty.plist")
+	grep -q pie.console "$G" || { echo "getty plist not changed" >&2; exit 1; }
+	mkdir -p "$R/private/var/db/com.apple.xpc.launchd"
+	cat >"$R/private/var/db/com.apple.xpc.launchd/disabled.plist" <<'P'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>com.apple.getty</key><false/></dict></plist>
+P
+fi
 du -sh "$R"; find "$R" | wc -l
 
 # The file system goes straight into partition 1 of the card image. -J: fsck_hfs (a launchd boot task)
 # freezes the volume, which the HFS+ driver allows only with a journal.
-SD=$OUT/u3-sd.img NEW=$OUT/u3-sd.new MB=${MB:-8000}
+if [ -n "${FULL:-}" ]; then SD=$OUT/u3-full.img; MB=${MB:-12000}; else SD=$OUT/u3-sd.img; MB=${MB:-8000}; fi
+NEW=$SD.new
 rm -f "$NEW"; truncate -s 16G "$NEW"
 printf 'label: dos\nstart=2048, size=%d, type=af\n' $((MB * 2048)) | sfdisk -q "$NEW"
 L=$(losetup --show -f -o 1048576 --sizelimit $((MB * 1048576)) "$NEW"); trap 'losetup -d "$L"' EXIT
