@@ -1045,3 +1045,4 @@ Stops on the way, and their causes:
 - QEMU on the drive's exact four-partition layout: U3 from disk0s4 10/10; U2 from disk0s3 still 7/7.
 - Root image for partition 4: 8000 MiB, SHA-256 6cfc37d0…, offset 9513730048 (9073 MiB).
 - PIBOOT: config.txt boots xnu-u3.bundle (7c27490e…); xnu-u2.bundle, xnu.bundle and xnu-fallback.bundle stay for the other boots.
+- Drive written (22:20): partition 4 verified (6cfc37d0…), partition 2 unchanged (ce409fc8…), first and last 256 MiB of partition 3 unchanged, PIBOOT 14/14. It took about 30 minutes, with 20 USB resets (UASPStor) on the PC, more than for partition 3 (8). All recovered.
