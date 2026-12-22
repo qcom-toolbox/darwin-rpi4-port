@@ -1046,3 +1046,11 @@ Stops on the way, and their causes:
 - Root image for partition 4: 8000 MiB, SHA-256 6cfc37d0…, offset 9513730048 (9073 MiB).
 - PIBOOT: config.txt boots xnu-u3.bundle (7c27490e…); xnu-u2.bundle, xnu.bundle and xnu-fallback.bundle stay for the other boots.
 - Drive written (22:20): partition 4 verified (6cfc37d0…), partition 2 unchanged (ce409fc8…), first and last 256 MiB of partition 3 unchanged, PIBOOT 14/14. It took about 30 minutes, with 20 USB resets (UASPStor) on the PC, more than for partition 3 (8). All recovered.
+
+### 2026-12-22: U3 passes on the real Pi 4: Apple's launchd is process 1
+
+- Kernel 8f76bbdc…, xnu-u3.bundle 7c27490e…, root partition 4 (tests/hw/logs/live-20261222T182828.log from line 969). tests/hw/u3-expected.txt: 10/10.
+- Apple's launchd (XNU 26.5) starts in single-user mode and gives a root shell (`localhost:/ root#`); commands typed by the owner over serial. `/sbin/mount -uw /` works, and a file was written and read back.
+- No unemulated instruction, user fault or panic line in this boot.
+- Speed: launchd's hello at 10 s and the shell at 16 s on the kernel's clock. QEMU needed about 34 s and 78 s for the same.
+- Not tested on the Pi: the normal boot (`exit` from this shell, or without `-s`).
