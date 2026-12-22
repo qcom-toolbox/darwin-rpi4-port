@@ -940,3 +940,12 @@
 - Patch 0004 now also logs SP alignment faults (`a72: user SP alignment fault pc … sp …`).
 - QEMU raspi4b: `a64etest: PASS`, `u1btest: all 52848dbb804fd417`, M8 4/4 PASS.
 - Next Pi image: root 58a9d7a7…, bundle 2d744667…. Expected there: `s-spmis` → the SP alignment line and `Bus error: 10`; `a64etest` and `u1btest` pass.
+
+### 2026-12-22: U1/U1b pass on the real Pi 4
+
+- Pi, root 58a9d7a7…, bundle 2d744667…; tests/hw/logs/live-20261222T182828.log (git-ignored).
+- `s-spmis` → `a72: user SP alignment fault pc 0x100003fbc sp 0x16fdffcf8`, `Bus error: 10`. The pc is the store through the misaligned SP. So the A72 traps it, by the path that leaves no `user fault` line, as in the earlier failures.
+- `a64etest: PASS`. `u1btest`: all 113 test hashes and the total (52848dbb804fd417) are identical to the qemu-aarch64 `-cpu max` reference.
+- SIGBUS cause confirmed: aligning SP was the only change to the failing programs, and they now pass.
+- Scope: this covers the instruction forms in the two tests. Not covered: FRECPE/FRSQRTE, the remaining FP16 forms, and speed (U5).
+- Next: U2 (docs/M12-macos26-plan.md), Apple's 26.5 shared cache and a small Apple program on our kernel, in QEMU first.
