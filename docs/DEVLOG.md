@@ -949,3 +949,22 @@
 - SIGBUS cause confirmed: aligning SP was the only change to the failing programs, and they now pass.
 - Scope: this covers the instruction forms in the two tests. Not covered: FRECPE/FRSQRTE, the remaining FP16 forms, and speed (U5).
 - Next: U2 (docs/M12-macos26-plan.md), Apple's 26.5 shared cache and a small Apple program on our kernel, in QEMU first.
+
+## 2026-12-22: M12 U2 in QEMU: Apple's XNU 26.5 programs run on our kernel
+
+- **Result** (raspi4b, kernel 67a54b76…, tests/qemu/logs/raspi4b-20261222T184216Z-766.log): Apple's `/usr/bin/true`, `/bin/echo`, `/usr/bin/uname -a` and `/bin/ls -la` (arm64e, 25F71) each exit 0, with Apple's dyld and Apple's arm64e shared cache. uname prints our kernel (`DEVELOPMENT_ARM64_BCM2711`). Not yet run on the Pi.
+- **Test root** (tests/qemu/mk-u2-sd.sh, run-u2.sh, u2-share.sh): an 8 GB SD with our static PID 1 (m8-init, U2 flavour), Apple's dyld, 13 arm64e cache files (5.6 GB) and the four programs. No Blueberry Pie library is on it. The image lives in WSL /root/build/u2, outside the repository.
+- **The cache:** segments 0x180000000–0x2e5110000, inside XNU's 6 GB arm64 region; slide info v5; 16 KiB signature pages.
+- **Page size, corrected:** the kernel's PAGE_SHIFT is 12. Only user maps and the shared-region submap are 16 KiB. The plan said PAGE_RATIO; that was wrong.
+- **Blockers, in the order they appeared:**
+  1. libdmg-hfsplus multiplied block numbers in 32 bits: past 4 GB it overwrote the start of the volume (`BTree inconsistent!`). Fixed: build/patches/libdmg-hfsplus-64bit-offsets.patch; fsck.hfsplus says OK. Our earlier images (2 GB at most) are not affected.
+  2. `disallowing unsupported code signature page shift: 14`. Fixed in patch 0005.
+  3. `vnode is not SIP-protected`: the image had lost the SF_RESTRICTED flag that Apple's files carry. Restored by tools/hfs_restrict.py; the kernel check is unchanged.
+- **Kernel patches:**
+  - 0005: 16 KiB signatures accepted (ours); 16 KiB slide pages slid correctly per 4 KiB page, authenticated pointers stored plain (starbite 0321, 0334).
+  - 0006: madvise aligned to the hardware page; map_with_linking_np and the dyld pager with 16 KiB fixup pages (starbite 0310, 0320, 0417).
+  - The four programs already passed with 0005 alone. 0006 shows no regression, but this test does not prove that its paths are used.
+- **Known gap, security:** page hashes of files signed in 16 KiB units (the shared cache) are **not checked**, and the kernel says so once in its log. Files signed in 4 KiB units are still checked.
+- **Test mistakes fixed:** the first expected lines matched text that our init or the kernel prints itself (the echo string, `arm64`). The test now relies on exit statuses and on `ls` output.
+- Seen, not investigated: `triggered unnest of range … of DYLD shared region` for every program (more memory per process); `vfs_xattr: doubleagentd port not valid` from ls; `/` has mode 000 (made by our image tool).
+- Regression on this kernel: M8 4/4 PASS; `a64etest: PASS`; `u1btest: all 52848dbb804fd417`.

@@ -1,0 +1,6 @@
+# M12 U2: Apple's own programs from XNU 26.5 on our kernel
+M8: init: /usr/bin/true exited 0
+drwxr-xr-x
+M8: init: /bin/echo exited 0
+M8: init: /usr/bin/uname exited 0
+M8: init: /bin/ls exited 0

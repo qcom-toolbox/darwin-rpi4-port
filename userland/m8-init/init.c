@@ -283,6 +283,17 @@ void start(void)
 	puts_("\nM8: init (static PID 1) started\n");
 	remount_root_rw();
 	start_update();
+#ifdef U2
+	/* M12 U2: Apple's own programs (XNU 26.5, arm64e), easiest first; tests/qemu/mk-u2-sd.sh. */
+	run("/usr/bin/true", 0, 0);
+	run("/bin/echo", "U2: hello from Apple's echo", 0);
+	run("/usr/bin/uname", "-a", 0);
+	run("/bin/ls", "-la", 0);
+	puts_("U2: init: end of the list\n");
+	for (;;) {
+		sleep_s(60);
+	}
+#endif
 	run("/bin/hello", 0, 0);
 	/*
 	 * The console shell is respawned when it exits, like getty: a PID 1 that only idled

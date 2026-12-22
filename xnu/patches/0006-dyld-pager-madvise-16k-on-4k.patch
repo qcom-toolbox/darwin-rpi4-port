@@ -1,0 +1,374 @@
+darwin-rpi4 M12 U2: 16 KiB user pages on this 4 KiB-page kernel, for Apple's dyld and libmalloc.
+From starbite (github.com/starbite-project/starbite @75176551, xnu/series-12377, APSL-2.0):
+- 0310: madvise() aligns to the hardware page (a 4 KiB MADV_FREE_REUSABLE discarded 12 KiB of live heap);
+- 0320, 0417: map_with_linking_np takes 16 KiB fixup pages; the dyld pager fixes up each 4 KiB page inside
+  its 16 KiB fixup page, without PAC, and releases its source page first (no deadlock).
+
+--- a/xnu/bsd/kern/kern_mman.c	2026-12-22 19:40:55.126400655 +0100
++++ b/xnu/bsd/kern/kern_mman.c	2026-12-22 19:40:55.135343851 +0100
+@@ -1396,8 +1396,22 @@
+ 	addr_u = vm_sanitize_canonicalize_ut_addr(user_map, addr_u);
+ #endif /* HAS_MTE || HAS_MTE_EMULATION_SHIMS */
+ 
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++	/*
++	 * a72: 4 KiB-page kernel, 16 KiB user maps. Aligning to the map's page
++	 * here widened libmalloc's 4 KiB MADV_FREE_REUSABLE to the whole 16 KiB
++	 * page and discarded 12 KiB of live heap: launchd died in libSystem
++	 * start-up (free-list checksum, zeroed isa) under iOS 16 and iPadOS 18.
++	 * Align to the hardware page, as xnu-8796's madvise did by passing the
++	 * range through; mach_vm_behavior_set() still picks the map page for the
++	 * behaviors that need it.
++	 */
++	return vm_sanitize_addr_size(addr_u, len_u, VM_SANITIZE_CALLER_MADVISE,
++	           PAGE_MASK, user_map, VM_SANITIZE_FLAGS_SIZE_ZERO_FALLTHROUGH, start, end, size);
++#else
+ 	return vm_sanitize_addr_size(addr_u, len_u, VM_SANITIZE_CALLER_MADVISE,
+ 	           user_map, VM_SANITIZE_FLAGS_SIZE_ZERO_FALLTHROUGH, start, end, size);
++#endif
+ }
+ 
+ int
+--- a/xnu/bsd/vm/vm_unix.c	2026-12-22 19:40:55.127130004 +0100
++++ b/xnu/bsd/vm/vm_unix.c	2026-12-22 19:40:55.141196191 +0100
+@@ -2491,7 +2491,12 @@
+ 	}
+ 
+ 	/* some older devs have s/w page size > h/w page size, no need to support them */
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++	/* a72: 4 KiB kernel pages, 16 KiB fixup pages; vm_dyld_pager.c handles both. */
++	if (info_hdr->mwli_page_size != PAGE_SIZE && info_hdr->mwli_page_size != 0x4000) {
++#else
+ 	if (info_hdr->mwli_page_size != PAGE_SIZE) {
++#endif
+ 		/* no printf, since this is expected on some devices */
+ 		kr = KERN_INVALID_ARGUMENT;
+ 		goto done;
+--- a/xnu/osfmk/vm/vm_dyld_pager.c	2026-12-22 19:40:55.127815895 +0100
++++ b/xnu/osfmk/vm/vm_dyld_pager.c	2026-12-22 19:40:55.147688251 +0100
+@@ -65,6 +65,25 @@
+ #include <arm/misc_protos.h>
+ #endif /* defined(HAS_APPLE_PAC) */
+ 
++/*
++ * a72 (from starbite: iOS 26 on the S9): no PAC, and a 4 KiB-page kernel under 16 KiB user
++ * maps. dyld's chained fixups come in 16 KiB pages (mwli_page_size 0x4000), so
++ * the fixup routines work in DYLD_FIXUP_PAGE_SIZE units: the pager assembles the
++ * whole 16 KiB block around each 4 KiB page it fills (a72_fixup_subpage), and
++ * the arm64e formats are applied without signing (pointers stay plain).
++ */
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++#define A72_DYLD              1
++#include <ptrauth.h>
++#define DYLD_FIXUP_PAGE_SIZE    0x4000ULL
++#define DYLD_FIXUP_PAGE_SHIFT   14
++#else
++#define A72_DYLD              0
++#define DYLD_FIXUP_PAGE_SIZE    PAGE_SIZE
++#define DYLD_FIXUP_PAGE_SHIFT   PAGE_SHIFT
++#endif
++#define DYLD_FIXUP_PAGE_MASK    (DYLD_FIXUP_PAGE_SIZE - 1)
++
+ 
+ /* For speculation macros */
+ #if __arm64__
+@@ -147,10 +166,10 @@
+ static inline bool
+ _delta_ptr_within_page_nospec(uint64_t ** __nonnull ptr, uint64_t deltaByteCount, bool *crossing_page, uintptr_t userVA)
+ {
+-	uintptr_t old_page = (uintptr_t)*ptr >> PAGE_SHIFT;
+-	uintptr_t new_page = ((uintptr_t)*ptr + deltaByteCount) >> PAGE_SHIFT;
++	uintptr_t old_page = (uintptr_t)*ptr >> DYLD_FIXUP_PAGE_SHIFT;
++	uintptr_t new_page = ((uintptr_t)*ptr + deltaByteCount) >> DYLD_FIXUP_PAGE_SHIFT;
+ 	uint64_t  nospec_delta = deltaByteCount;
+-	uintptr_t page_offset = (uintptr_t)*ptr & PAGE_MASK;
++	uintptr_t page_offset = (uintptr_t)*ptr & DYLD_FIXUP_PAGE_MASK;
+ #if __arm64__
+ 	bool      nospec_delta_valid = false;
+ 	SPECULATION_GUARD_ZEROING_XXX(
+@@ -186,9 +205,9 @@
+ static inline bool
+ _delta_ptr_within_page32_nospec(uint32_t ** __nonnull ptr, uint32_t deltaByteCount, bool *crossing_page, uintptr_t userVA)
+ {
+-	uintptr_t old_page = (uintptr_t)*ptr >> PAGE_SHIFT;
+-	uintptr_t new_page = ((uintptr_t)*ptr + deltaByteCount) >> PAGE_SHIFT;
+-	uintptr_t page_offset = (uintptr_t)*ptr & PAGE_MASK;
++	uintptr_t old_page = (uintptr_t)*ptr >> DYLD_FIXUP_PAGE_SHIFT;
++	uintptr_t new_page = ((uintptr_t)*ptr + deltaByteCount) >> DYLD_FIXUP_PAGE_SHIFT;
++	uintptr_t page_offset = (uintptr_t)*ptr & DYLD_FIXUP_PAGE_MASK;
+ 	uint64_t  nospec_delta = deltaByteCount;
+ #if __arm64__
+ 	bool      nospec_delta_valid = false;
+@@ -372,7 +391,7 @@
+ 	struct mwl_info_hdr                   *hdr = (struct mwl_info_hdr *)link_info;
+ 	uint64_t                              *bindsArray  = (uint64_t *)((uintptr_t)hdr + hdr->mwli_binds_offset);
+ 	uint16_t                              firstStartOffset = segInfo->page_start[pageIndex];
+-	vm_offset_t                           end_contents = contents + PAGE_SIZE;
++	vm_offset_t                           end_contents = contents + DYLD_FIXUP_PAGE_SIZE;
+ 	//  For DYLD_CHAINED_PTR_64 (arm64 and x86_64) and DYLD_CHAINED_PTR_32 (arm64_32) the stride is always 4
+ 	uint64_t                              step_multiplier = 4; // 4-byte stride
+ 	/*
+@@ -452,7 +471,7 @@
+ 	struct mwl_info_hdr                   *hdr = (struct mwl_info_hdr *)link_info;
+ 	uint32_t                              delta = 0;
+ 	bool                                  chain_valid = false;
+-	vm_offset_t                           end_contents = contents + PAGE_SIZE;
++	vm_offset_t                           end_contents = contents + DYLD_FIXUP_PAGE_SIZE;
+ 	uint32_t                              step_multiplier = 4; // always 4-bytes stride
+ 	do {
+ 		if ((uintptr_t)chain < contents || (uintptr_t)chain + sizeof(*chain) > end_contents) {
+@@ -557,7 +576,7 @@
+ 	return KERN_SUCCESS;
+ }
+ 
+-#if defined(HAS_APPLE_PAC)
++#if defined(HAS_APPLE_PAC) || A72_DYLD
+ /*
+  * Sign a pointer needed for fixups.
+  */
+@@ -576,6 +595,12 @@
+ 		*signedAddr = 0;
+ 		return KERN_SUCCESS;
+ 	}
++#if !defined(HAS_APPLE_PAC)
++	/* a72: no pointer authentication on these cores, pointers stay plain. */
++	(void)loc; (void)addrDiv; (void)diversity; (void)key; (void)pager;
++	*signedAddr = unsignedAddr;
++	return KERN_SUCCESS;
++#else
+ 
+ 	uint64_t extendedDiscriminator = diversity;
+ 	if (addrDiv) {
+@@ -601,6 +626,7 @@
+ 		return KERN_FAILURE;
+ 	}
+ 	return KERN_SUCCESS;
++#endif /* !HAS_APPLE_PAC */
+ }
+ 
+ /*
+@@ -619,7 +645,7 @@
+ 	uint32_t             link_info_size = pager->dyld_link_info_size;
+ 	struct mwl_info_hdr  *hdr = (struct mwl_info_hdr *)link_info;
+ 	uint64_t             *bindsArray = (uint64_t*)((uintptr_t)link_info + hdr->mwli_binds_offset);
+-	vm_offset_t          end_contents = contents + PAGE_SIZE;
++	vm_offset_t          end_contents = contents + DYLD_FIXUP_PAGE_SIZE;
+ 	bool                 valid_chain = false;
+ 	uint64_t             step_multiplier = 8; // always 8-bytes stride for arm64e pages
+ 
+@@ -742,7 +768,7 @@
+ 	void                 *link_info = pager->dyld_link_info;
+ 	uint32_t             link_info_size = pager->dyld_link_info_size;
+ 	struct mwl_info_hdr  *hdr = (struct mwl_info_hdr *)link_info;
+-	vm_offset_t          end_contents = contents + PAGE_SIZE;
++	vm_offset_t          end_contents = contents + DYLD_FIXUP_PAGE_SIZE;
+ 	bool                 valid_chain = false;
+ 	uint64_t             step_multiplier = 8; // always 8-bytes stride for arm64e
+ 
+@@ -813,7 +839,7 @@
+ 	} while (valid_chain);
+ 	return KERN_SUCCESS;
+ }
+-#endif /* defined(HAS_APPLE_PAC) */
++#endif /* defined(HAS_APPLE_PAC) || A72_DYLD */
+ 
+ 
+ /*
+@@ -865,7 +891,7 @@
+ 		segEndAddress = segStartAddress + seg->page_count * seg->page_size;
+ 		if (segStartAddress <= userVA && userVA < segEndAddress) {
+ 			segInfo = seg;
+-			pageIndex = (uint32_t)(userVA - segStartAddress) / PAGE_SIZE;
++			pageIndex = (uint32_t)((userVA - segStartAddress) / DYLD_FIXUP_PAGE_SIZE);
+ 
+ 			/* ensure seg->size fits in link_info_size */
+ 			if ((uintptr_t)seg + seg->size > (uintptr_t)link_info + link_info_size) {
+@@ -922,7 +948,7 @@
+ 	 * Route to the appropriate fixup routine
+ 	 */
+ 	switch (hdr->mwli_pointer_format) {
+-#if defined(HAS_APPLE_PAC)
++#if defined(HAS_APPLE_PAC) || A72_DYLD
+ 	case DYLD_CHAINED_PTR_ARM64E:
+ 		fixupPageAuth64(userVA, contents, pager, segInfo, pageIndex, false);
+ 		break;
+@@ -933,7 +959,7 @@
+ 	case DYLD_CHAINED_PTR_ARM64E_SHARED_CACHE:
+ 		fixupCachePageAuth64(userVA, contents, pager, segInfo, pageIndex);
+ 		break;
+-#endif /* defined(HAS_APPLE_PAC) */
++#endif /* defined(HAS_APPLE_PAC) || A72_DYLD */
+ 	case DYLD_CHAINED_PTR_64:
+ 		fixupPage64(userVA, contents, link_info, segInfo, pageIndex, false);
+ 		break;
+@@ -954,6 +980,99 @@
+ 	return KERN_SUCCESS;
+ }
+ 
++#if A72_DYLD
++/*
++ * Copy one kernel page of the backing object at "off" into "buf". Fails with
++ * KERN_ALREADY_WAITING if the page is busy, so the whole request is retried.
++ */
++static kern_return_t
++a72_dyld_read_src(vm_object_t obj, vm_object_offset_t off, void *buf,
++    struct vm_object_fault_info *fault_info)
++{
++	vm_page_t         page, top_page;
++	vm_prot_t         prot;
++	kern_return_t     error_code;
++	vm_fault_return_t vmfr;
++
++retry:
++	vm_page_grab_prime();
++	vm_object_lock(obj);
++	vm_object_paging_begin(obj);
++	error_code = 0;
++	prot = VM_PROT_READ;
++	page = VM_PAGE_NULL;
++	top_page = VM_PAGE_NULL;
++	vmfr = vm_fault_page(obj, off, VM_PROT_READ, FALSE, FALSE, &prot, &page, &top_page,
++	    NULL, &error_code, FALSE, fault_info, NULL);
++	switch (vmfr) {
++	case VM_FAULT_SUCCESS:
++		break;
++	case VM_FAULT_RETRY:
++		goto retry;
++	case VM_FAULT_MEMORY_SHORTAGE:
++		if (vm_page_wait(THREAD_UNINT)) {
++			goto retry;
++		}
++		return KERN_RESOURCE_SHORTAGE;
++	case VM_FAULT_SUCCESS_NO_VM_PAGE:
++		vm_object_paging_end(obj);
++		vm_object_unlock(obj);
++		return KERN_MEMORY_ERROR;
++	case VM_FAULT_BUSY:
++		return KERN_ALREADY_WAITING;
++	default:
++		return error_code ? error_code : KERN_MEMORY_ERROR;
++	}
++	vm_object_t page_obj = VM_PAGE_OBJECT(page);
++	bcopy((const void *)phystokv((pmap_paddr_t)VM_PAGE_GET_PHYS_PAGE(page) << PAGE_SHIFT), buf, PAGE_SIZE);
++	vm_page_wakeup_done(page_obj, page);
++	vm_object_paging_end(page_obj);
++	vm_object_unlock(page_obj);
++	if (top_page != VM_PAGE_NULL) {
++		vm_object_lock(obj);
++		VM_PAGE_FREE(top_page);
++		vm_object_paging_end(obj);
++		vm_object_unlock(obj);
++	}
++	return KERN_SUCCESS;
++}
++
++/*
++ * Fix up the 4 KiB kernel page at user address userVA (file offset file_off,
++ * original contents at src) through its whole 16 KiB fixup page, then copy the
++ * page's part of the result to dst.
++ */
++static kern_return_t
++a72_fixup_subpage(vm_offset_t dst, vm_offset_t src, uint64_t userVA,
++    vm_object_offset_t file_off, dyld_pager_t pager, vm_object_t obj,
++    struct vm_object_fault_info *fault_info)
++{
++	uint64_t           blockVA = userVA & ~(uint64_t)DYLD_FIXUP_PAGE_MASK;
++	uint64_t           sub = userVA - blockVA;
++	vm_object_offset_t block_off = file_off - sub;
++	kern_return_t      kr = KERN_SUCCESS;
++	void               *raw = kalloc_data(2 * DYLD_FIXUP_PAGE_SIZE, Z_WAITOK | Z_NOFAIL);
++	/* aligned like a real fixup page: the chain checks compare page numbers */
++	vm_offset_t        buf = ((vm_offset_t)raw + DYLD_FIXUP_PAGE_MASK) & ~(vm_offset_t)DYLD_FIXUP_PAGE_MASK;
++
++	for (uint64_t o = 0; o < DYLD_FIXUP_PAGE_SIZE && kr == KERN_SUCCESS; o += PAGE_SIZE) {
++		if (o == sub) {
++			bcopy((const void *)src, (void *)(buf + o), PAGE_SIZE);
++		} else {
++			kr = a72_dyld_read_src(obj, block_off + o, (void *)(buf + o), fault_info);
++		}
++	}
++	if (kr == KERN_SUCCESS) {
++		kr = fixup_page(buf, blockVA, pager);
++	}
++	if (kr == KERN_SUCCESS) {
++		bcopy((const void *)(buf + sub), (void *)dst, PAGE_SIZE);
++	}
++	kfree_data(raw, 2 * DYLD_FIXUP_PAGE_SIZE);
++	return kr;
++}
++#endif /* A72_DYLD */
++
+ /*
+  * dyld_pager_data_request()
+  *
+@@ -1164,6 +1283,34 @@
+ 		 */
+ 		bcopy((const char *)src_vaddr, (char *)dst_vaddr, PAGE_SIZE);
+ 
++#if A72_DYLD
++		/*
++		 * 0417: with 16 KiB fixup pages a72_fixup_subpage() faults the source page's three
++		 * neighbours. Holding the source busy meanwhile deadlocked two threads filling different
++		 * 4 KiB pieces of one 16 KiB fixup page, each asleep on the other's busy page; the
++		 * copy-on-write page above stayed busy for good (securityd's main thread for the whole
++		 * boot, T22b/T23). As 0334 did for the shared region pager: the original contents are in
++		 * the destination page now, so let the source go before the neighbours are read.
++		 */
++		bool a72_src_released = false;
++		if (DYLD_FIXUP_PAGE_SIZE > PAGE_SIZE) {
++			vm_object_lock(src_page_object);
++			vm_page_wakeup_done(src_page_object, src_page);
++			src_page = VM_PAGE_NULL;
++			vm_object_paging_end(src_page_object);
++			vm_object_unlock(src_page_object);
++			if (top_page != VM_PAGE_NULL) {
++				vm_object_lock(src_top_object);
++				VM_PAGE_FREE(top_page);
++				vm_object_paging_end(src_top_object);
++				vm_object_unlock(src_top_object);
++				top_page = VM_PAGE_NULL;
++			}
++			src_vaddr = dst_vaddr;
++			a72_src_released = true;
++		}
++#endif
++
+ 		/*
+ 		 * Figure out what the original user virtual address was, based on the offset.
+ 		 */
+@@ -1187,7 +1334,15 @@
+ 				panic("%s(): Range not found for offset 0x%llx", __func__, (long long)cur_offset);
+ 			}
+ 			retval = KERN_FAILURE;
++#if A72_DYLD
++		} else if (DYLD_FIXUP_PAGE_SIZE > PAGE_SIZE &&
++		    (retval = a72_fixup_subpage(dst_vaddr, src_vaddr, userVA, offset + cur_offset,
++		    pager, src_top_object, &fault_info)) != KERN_SUCCESS) {
++			/* reported below */
++		} else if (DYLD_FIXUP_PAGE_SIZE == PAGE_SIZE && fixup_page(dst_vaddr, userVA, pager) != KERN_SUCCESS) {
++#else
+ 		} else if (fixup_page(dst_vaddr, userVA, pager) != KERN_SUCCESS) {
++#endif
+ 			/* KDBG / printf was done under fixup_page() */
+ 			retval = KERN_FAILURE;
+ 		}
+@@ -1198,6 +1353,9 @@
+ 			}
+ 		}
+ 
++#if A72_DYLD
++		if (!a72_src_released) {
++#endif
+ 		assert(VM_PAGE_OBJECT(src_page) == src_page_object);
+ 		assert(src_page->vmp_busy);
+ 		assert(src_page_object->paging_in_progress > 0);
+@@ -1210,6 +1368,9 @@
+ 		src_page = VM_PAGE_NULL;
+ 		vm_object_paging_end(src_page_object);
+ 		vm_object_unlock(src_page_object);
++#if A72_DYLD
++		}
++#endif
+ 
+ 		if (top_page != VM_PAGE_NULL) {
+ 			assert(VM_PAGE_OBJECT(top_page) == src_top_object);

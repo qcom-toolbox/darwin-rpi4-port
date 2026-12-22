@@ -1,0 +1,78 @@
+darwin-rpi4 M12 U2: 64-bit block-to-byte arithmetic. Without it, writes past 4 GB wrap round to the
+start of the image and destroy the volume ("BTree inconsistent!").
+
+diff --git a/hfs/rawfile.c b/hfs/rawfile.c
+index 9023acf..31eadff 100644
+--- a/hfs/rawfile.c
++++ b/hfs/rawfile.c
+@@ -88,7 +88,7 @@ int allocate(RawFile* rawFile, off_t size) {
+ 				}
+ 
+ 				/* zero out allocated block */
+-				ASSERT(WRITE(volume->image, curBlock * volume->volumeHeader->blockSize, volume->volumeHeader->blockSize, zeros), "WRITE");
++				ASSERT(WRITE(volume->image, (off_t)curBlock * volume->volumeHeader->blockSize, volume->volumeHeader->blockSize, zeros), "WRITE");
+ 
+ 				setBlockUsed(volume, curBlock, TRUE);
+ 				volume->volumeHeader->freeBlocks--;
+@@ -182,9 +182,9 @@ static int rawFileRead(io_func* io,off_t location, size_t size, void *buffer) {
+ 
+ 	locationInBlock = location;
+ 	while(TRUE) {
+-		fileLoc += extent->blockCount * blockSize;
++		fileLoc += (off_t)extent->blockCount * blockSize;
+ 		if(fileLoc <= location) {
+-			locationInBlock -= extent->blockCount * blockSize;
++			locationInBlock -= (off_t)extent->blockCount * blockSize;
+ 			extent = extent->next;
+ 			if(extent == NULL)
+ 				break;
+@@ -197,15 +197,15 @@ static int rawFileRead(io_func* io,off_t location, size_t size, void *buffer) {
+ 		if(extent == NULL)
+ 			return FALSE;
+ 
+-		possible = extent->blockCount * blockSize - locationInBlock;
++		possible = (off_t)extent->blockCount * blockSize - locationInBlock;
+ 
+ 		if(size > possible) {
+-			ASSERT(READ(volume->image, extent->startBlock * blockSize + locationInBlock, possible, buffer), "READ");
++			ASSERT(READ(volume->image, (off_t)extent->startBlock * blockSize + locationInBlock, possible, buffer), "READ");
+ 			size -= possible;
+ 			buffer = (void*)(((size_t)buffer) + possible);
+ 			extent = extent->next;
+ 		} else {
+-			ASSERT(READ(volume->image, extent->startBlock * blockSize + locationInBlock, size, buffer), "READ");
++			ASSERT(READ(volume->image, (off_t)extent->startBlock * blockSize + locationInBlock, size, buffer), "READ");
+ 			break;
+ 		}
+ 
+@@ -238,9 +238,9 @@ static int rawFileWrite(io_func* io,off_t location, size_t size, void *buffer) {
+ 
+ 	locationInBlock = location;
+ 	while(TRUE) {
+-		fileLoc += extent->blockCount * blockSize;
++		fileLoc += (off_t)extent->blockCount * blockSize;
+ 		if(fileLoc <= location) {
+-			locationInBlock -= extent->blockCount * blockSize;
++			locationInBlock -= (off_t)extent->blockCount * blockSize;
+ 			extent = extent->next;
+ 			if(extent == NULL)
+ 				break;
+@@ -253,15 +253,15 @@ static int rawFileWrite(io_func* io,off_t location, size_t size, void *buffer) {
+ 		if(extent == NULL)
+ 			return FALSE;
+ 
+-		possible = extent->blockCount * blockSize - locationInBlock;
++		possible = (off_t)extent->blockCount * blockSize - locationInBlock;
+ 
+ 		if(size > possible) {
+-			ASSERT(WRITE(volume->image, extent->startBlock * blockSize + locationInBlock, possible, buffer), "WRITE");
++			ASSERT(WRITE(volume->image, (off_t)extent->startBlock * blockSize + locationInBlock, possible, buffer), "WRITE");
+ 			size -= possible;
+ 			buffer = (void*)(((size_t)buffer) + possible);
+ 			extent = extent->next;
+ 		} else {
+-			ASSERT(WRITE(volume->image, extent->startBlock * blockSize + locationInBlock, size, buffer), "WRITE");
++			ASSERT(WRITE(volume->image, (off_t)extent->startBlock * blockSize + locationInBlock, size, buffer), "WRITE");
+ 			break;
+ 		}
+ 

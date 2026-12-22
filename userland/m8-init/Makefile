@@ -18,7 +18,15 @@ launchd: init.o
 	@if $(TC)/prefix/bin/aarch64-apple-darwin-otool -l $@ | grep -q 'sectname __const'; then \
 		echo "launchd: has a __const section (pointer data that would stay unslid)" >&2; rm -f $@; exit 1; fi
 
+# M12 U2: the same PID 1, running Apple's programs instead of ours.
+init-u2.o: init.c
+	$(DCC) $(CFLAGS) -DU2 -c -o $@ $<
+
+launchd-u2: init-u2.o
+	$(LD) -arch arm64 -platform_version macos 26.0 26.0 -F. -syslibroot /var/empty \
+	    -static -pie -e _start -adhoc_codesign -o $@ init-u2.o
+
 clean:
-	rm -f init.o launchd
+	rm -f init.o launchd init-u2.o launchd-u2
 
 .PHONY: all clean

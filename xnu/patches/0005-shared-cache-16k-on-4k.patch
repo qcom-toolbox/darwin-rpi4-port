@@ -1,0 +1,226 @@
+darwin-rpi4 M12 U2: Apple's XNU 26.5 shared cache (16 KiB pages, arm64e, slide info v5) on this
+4 KiB-page kernel.
+- ubc_subr.c (ours): accept code signatures with 16 KiB pages; their page hashes are not checked.
+- vm_shared_region.c, vm_shared_region_pager.c: from starbite (github.com/starbite-project/starbite
+  @75176551, xnu/series-12377/0321 and 0334, APSL-2.0): store rebased authenticated pointers plain
+  (no PAC); slide each 4 KiB page inside its whole 16 KiB slide page.
+
+--- a/xnu/bsd/kern/ubc_subr.c	2026-12-22 19:36:47.062848186 +0100
++++ b/xnu/bsd/kern/ubc_subr.c	2026-12-22 19:36:47.075668583 +0100
+@@ -366,7 +366,12 @@
+ 	if (ntohl(cd->magic) != CSMAGIC_CODEDIRECTORY) {
+ 		return EBADEXEC;
+ 	}
+-	if ((cd->pageSize != PAGE_SHIFT_4K) && (cd->pageSize != PAGE_SHIFT)) {
++	if ((cd->pageSize != PAGE_SHIFT_4K) && (cd->pageSize != PAGE_SHIFT)
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++	    /* a72: Apple's shared cache is signed in 16 KiB units (see cs_validate_hash) */
++	    && (cd->pageSize != 14)
++#endif
++	    ) {
+ 		printf("disallowing unsupported code signature page shift: %u\n", cd->pageSize);
+ 		return EBADEXEC;
+ 	}
+@@ -5892,7 +5897,7 @@
+ 			if (hashtype->cs_digest_size > sizeof(actual_hash)) {
+ 				panic("hash size too large");
+ 			}
+-			if (offset & ((1U << blob->csb_hash_pageshift) - 1)) {
++			if (offset & ((1U << MIN(blob->csb_hash_pageshift, (unsigned int)PAGE_SHIFT)) - 1)) {
+ 				panic("offset not aligned to cshash boundary");
+ 			}
+ 
+@@ -5927,6 +5932,23 @@
+ 		}
+ 		validated = FALSE;
+ 		*tainted = 0;
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++	} else if (blob->csb_hash_pageshift > PAGE_SHIFT) {
++		/*
++		 * a72: this blob hashes 16 KiB units, but the caller holds one 4 KiB page, so its hash
++		 * CANNOT be checked here. The page is accepted unchecked: such files (Apple's shared
++		 * cache) are not integrity-protected on this kernel. Files signed in 4 KiB units are
++		 * still checked below.
++		 */
++		static bool a72_warned;
++		if (!a72_warned) {
++			a72_warned = true;
++			printf("a72: code signature with 16 KiB pages: its page hashes are not checked on this 4 KiB kernel\n");
++		}
++		*tainted = 0;
++		*bytes_processed = PAGE_SIZE;
++		validated = TRUE;
++#endif
+ 	} else {
+ 		*tainted = 0;
+ 
+--- a/xnu/osfmk/vm/vm_shared_region.c	2026-12-22 19:36:47.063906400 +0100
++++ b/xnu/osfmk/vm/vm_shared_region.c	2026-12-22 19:36:47.070062051 +0100
+@@ -3345,6 +3345,9 @@
+ 			} else {
+ 				memcpy(rebaseLocation, &value, sizeof(value));
+ 			}
++#else /* __has_feature(ptrauth_calls) */
++			/* no pointer authentication: store the plain rebased pointer */
++			memcpy(rebaseLocation, &value, sizeof(value));
+ #endif /* __has_feature(ptrauth_calls) */
+ 		} else {
+ 			// The new value for a rebase is the low 51-bits of the threaded value plus the slide.
+@@ -3564,6 +3567,9 @@
+ 			} else {
+ 				memcpy(rebaseLocation, &value, sizeof(value));
+ 			}
++#else /* __has_feature(ptrauth_calls) */
++			/* no pointer authentication: store the plain rebased pointer */
++			memcpy(rebaseLocation, &value, sizeof(value));
+ #endif /* __has_feature(ptrauth_calls) */
+ 		} else {
+ 			// the value already has the correct low bits, so just add in the high8 if it exists
+--- a/xnu/osfmk/vm/vm_shared_region_pager.c	2026-12-22 19:36:47.064362500 +0100
++++ b/xnu/osfmk/vm/vm_shared_region_pager.c	2026-12-22 19:36:47.074778053 +0100
+@@ -474,6 +474,104 @@
+ 	return KERN_FAILURE;
+ }
+ 
++
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++/*
++ * a72 (after starbite, APSL-2.0): a 4 KiB-page kernel sliding a 16 KiB-page (arm64e, slide info v5)
++ * cache. The loop below assumes slide pages are no larger than kernel pages;
++ * here each 4 KiB page is slid inside its whole 16 KiB slide page, assembled
++ * from the backing object, and only the page's part is copied out.
++ */
++static kern_return_t
++a72_sr_read_src(vm_object_t obj, vm_object_offset_t off, void *buf,
++    struct vm_object_fault_info *fault_info)
++{
++	vm_page_t         page, top_page;
++	vm_prot_t         prot;
++	kern_return_t     error_code;
++	vm_fault_return_t vmfr;
++
++retry:
++	vm_page_grab_prime();
++	vm_object_lock(obj);
++	vm_object_paging_begin(obj);
++	error_code = 0;
++	prot = VM_PROT_READ;
++	page = VM_PAGE_NULL;
++	top_page = VM_PAGE_NULL;
++	vmfr = vm_fault_page(obj, off, VM_PROT_READ, FALSE, FALSE, &prot, &page, &top_page,
++	    NULL, &error_code, FALSE, fault_info, NULL);
++	switch (vmfr) {
++	case VM_FAULT_SUCCESS:
++		break;
++	case VM_FAULT_RETRY:
++		goto retry;
++	case VM_FAULT_MEMORY_SHORTAGE:
++		if (vm_page_wait(THREAD_UNINT)) {
++			goto retry;
++		}
++		return KERN_RESOURCE_SHORTAGE;
++	case VM_FAULT_SUCCESS_NO_VM_PAGE:
++		vm_object_paging_end(obj);
++		vm_object_unlock(obj);
++		return KERN_MEMORY_ERROR;
++	case VM_FAULT_BUSY:
++		return KERN_ALREADY_WAITING;
++	default:
++		return error_code ? error_code : KERN_MEMORY_ERROR;
++	}
++	vm_object_t page_obj = VM_PAGE_OBJECT(page);
++	bcopy((const void *)phystokv((pmap_paddr_t)VM_PAGE_GET_PHYS_PAGE(page) << PAGE_SHIFT), buf, PAGE_SIZE);
++	vm_page_wakeup_done(page_obj, page);
++	vm_object_paging_end(page_obj);
++	vm_object_unlock(page_obj);
++	if (top_page != VM_PAGE_NULL) {
++		vm_object_lock(obj);
++		VM_PAGE_FREE(top_page);
++		vm_object_paging_end(obj);
++		vm_object_unlock(obj);
++	}
++	return KERN_SUCCESS;
++}
++
++static kern_return_t
++a72_sr_slide_subpage(shared_region_pager_t pager, vm_object_t obj,
++    struct vm_object_fault_info *fault_info, vm_object_offset_t chunk_offset,
++    vm_offset_t src, vm_offset_t dst, uint64_t sps, mach_vm_offset_t slide_start)
++{
++	vm_shared_region_slide_info_t si = pager->srp_slide_info;
++	vm_object_offset_t off_backing = chunk_offset + pager->srp_backing_offset;
++	kern_return_t      kr = KERN_SUCCESS;
++
++	bcopy((const void *)src, (void *)dst, PAGE_SIZE);
++	if (off_backing < si->si_start || off_backing >= si->si_end) {
++		return KERN_SUCCESS;            /* outside the sliding range */
++	}
++	vm_object_offset_t in_range = off_backing - si->si_start;
++	vm_object_offset_t sub = in_range % sps;
++	vm_object_offset_t block = in_range - sub;
++	void               *raw = kalloc_data(2 * sps, Z_WAITOK | Z_NOFAIL);
++	vm_offset_t        buf = ((vm_offset_t)raw + sps - 1) & ~(vm_offset_t)(sps - 1);
++
++	for (uint64_t o = 0; o < sps && kr == KERN_SUCCESS; o += PAGE_SIZE) {
++		if (o == sub) {
++			bcopy((const void *)src, (void *)(buf + o), PAGE_SIZE);
++		} else {
++			kr = a72_sr_read_src(obj, off_backing - sub + o, (void *)(buf + o), fault_info);
++		}
++	}
++	if (kr == KERN_SUCCESS) {
++		kr = vm_shared_region_slide_page(si, buf, slide_start + block,
++		    (uint32_t)(block / sps), 0);
++	}
++	if (kr == KERN_SUCCESS) {
++		bcopy((const void *)(buf + sub), (void *)dst, PAGE_SIZE);
++	}
++	kfree_data(raw, 2 * sps);
++	return kr;
++}
++#endif /* BCM2711 */
++
+ /*
+  * shared_region_pager_data_request()
+  *
+@@ -707,6 +805,40 @@
+ 		 * Process the original contents of the source page
+ 		 * into the destination page.
+ 		 */
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++		if (slide_info_page_size > PAGE_SIZE) {
++			/*
++			 * Copy the source page and let it go before its neighbours in the 16 KiB
++			 * slide page are faulted in: holding it busy meanwhile deadlocked two
++			 * threads paging in different pieces of one slide page.
++			 */
++			void *copy = kalloc_data(PAGE_SIZE, Z_WAITOK | Z_NOFAIL);
++			bcopy((const void *)src_vaddr, copy, PAGE_SIZE);
++			vm_object_lock(src_page_object);
++			vm_page_wakeup_done(src_page_object, src_page);
++			src_page = VM_PAGE_NULL;
++			vm_object_paging_end(src_page_object);
++			vm_object_unlock(src_page_object);
++			if (top_page != VM_PAGE_NULL) {
++				vm_object_lock(src_top_object);
++				VM_PAGE_FREE(top_page);
++				vm_object_paging_end(src_top_object);
++				vm_object_unlock(src_top_object);
++				top_page = VM_PAGE_NULL;
++			}
++			kr = a72_sr_slide_subpage(pager, src_top_object, &fault_info,
++			    offset + cur_offset, (vm_offset_t)copy, dst_vaddr, slide_info_page_size,
++			    slide_start_address);
++			kfree_data(copy, PAGE_SIZE);
++			if (kr != KERN_SUCCESS) {
++				shared_region_pager_slid_error++;
++				retval = KERN_MEMORY_ERROR;
++			} else {
++				shared_region_pager_slid++;
++			}
++			continue;       /* (the source page is already cleaned up) */
++		} else
++#endif
+ 		for (offset_in_page = 0;
+ 		    offset_in_page < PAGE_SIZE;
+ 		    offset_in_page += slide_info_page_size) {

@@ -1,6 +1,6 @@
 # M12: Apple's XNU 26.5 userland on our Darwin kernel on the Pi 4: plan
 
-Date: 2026-12-21. Status: **plan**; nothing implemented.
+Date: 2026-12-21. Status: U0–U1 done; U2 done in QEMU (2026-12-22).
 
 The owner chose this path after the census (docs/M12-census.md) and the survey of other projects (docs/M12-other-projects.md).
 
@@ -9,7 +9,7 @@ The owner chose this path after the census (docs/M12-census.md) and the survey o
 ## 1. Why 26.5 and this architecture
 
 - **Our kernel:** the Pi 4 already boots our kernel built from **xnu-12377.121.6**, the exact kernel source of **XNU 26.5 (25F71)** [SRC: starbite xnu/series-12377/README; Apple's macos-265 release]. Apple's userland of the same release expects that kernel's interfaces. XNU 27's kernel source is unpublished, so 27's userland is not a target.
-- **No Apple kernel:** Blueberry Pie's kernel already gives processes 16 KiB pages on the A72's 4 KiB hardware (PAGE_RATIO). So the kernelcache census and the 16K granule question do not block this path.
+- **No Apple kernel:** Blueberry Pie's kernel already gives processes 16 KiB pages on the A72's 4 KiB hardware. (Corrected 2026-12-22: not through PAGE_RATIO. The kernel's own PAGE_SHIFT is 12; only the 64-bit user maps and the shared-region submap are 16 KiB. Code that compares a file's page size with PAGE_SIZE therefore needs patches 0005/0006.) So the kernelcache census and the 16K granule question do not block this path.
 - **What remains is the userland gap**, measured on 27.3 (docs/M12-census.md §5) and to be re-measured on 26.5:
   - non-hint PAC (tens of millions of static sites);
   - LSE, RCPC/RCPC2, FP16, FHM, DIT, FJCVTZS, crypto (AES/SHA on the BCM2711), DotProd;
@@ -29,7 +29,7 @@ The owner chose this path after the census (docs/M12-census.md) and the survey o
 |---|---|---|---|
 | **U0** | Material: the owner's 26.5 (25F71) IPSW on D:; decrypt SystemOS + OS (tools/aea_decrypt.py), extract (7-Zip, tools/decmpfs.py); census the 26.5 cache | host only | 26.5 census table; the list of instruction classes to cover |
 | **U1** | Kernel: accept arm64e slices; EL0 emulation of PAC/LSE/RCPC/FP16/FHM/DIT/FJCVTZS/SHA… (port of starbite's 0319/0342/0350–0355, A72 flavour) | **our own** arm64e and LSE test programs (pietoolchain can target arm64e), QEMU then the Pi; no Apple binary | each instruction class gives the same results as the reference semantics. **Done 2026-12-22: QEMU and the Pi match the reference** |
-| **U2** | Shared region: Apple's 16K arm64e cache mapped and slid on our 4K/PAGE_RATIO kernel (check whether Blueberry Pie's kernel already copes; otherwise port 0320/0321/0334/0417) | a small Apple program that only needs libSystem, from the 26.5 root, in QEMU | it runs and exits 0 |
+| **U2** | Shared region: Apple's 16K arm64e cache mapped and slid on our 4K/PAGE_RATIO kernel (check whether Blueberry Pie's kernel already copes; otherwise port 0320/0321/0334/0417) | a small Apple program that only needs libSystem, from the 26.5 root, in QEMU | it runs and exits 0. **Done in QEMU 2026-12-22 (true, echo, uname, ls); not yet on the Pi** |
 | **U3** | Apple's `/sbin/launchd` and `/bin/sh` from 26.5 on our kernel (code signing/AMFI, trust cache, data-volume and sealed-system expectations; starbite 0025/0029/0035/0036/0322 for reference) | QEMU, then the Pi (a new partition: the root is much larger than 2 GB) | a shell prompt from Apple's userland |
 | **U4** | Build-time rewriting of the user's own shared cache (PAC → plain, LSE/FP16 → trampolines) | per-shape verification against the emulation; boot time and trap counts before/after | trap rate down by orders of magnitude |
 | **U5** | Measure: trap counts, boot time, simple benchmarks on the A72 | the Pi | numbers for the report |

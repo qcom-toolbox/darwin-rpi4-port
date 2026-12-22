@@ -20,6 +20,9 @@ if [ ! -d "$SRC/.git" ]; then
 fi
 git -C "$SRC" checkout -q "$DMG_COMMIT"
 test "$(git -C "$SRC" rev-parse HEAD)" = "$DMG_COMMIT" || { echo "unexpected commit" >&2; exit 1; }
+# Volumes over 4 GB (M12 U2): the tool multiplied block numbers in 32 bits.
+P=$(cd "$(dirname "$0")" && pwd)/patches/libdmg-hfsplus-64bit-offsets.patch
+patch -d "$SRC" -p1 -s -R --dry-run -f <"$P" >/dev/null 2>&1 || patch -d "$SRC" -p1 -s <"$P"
 
 cmake -S "$SRC" -B "$SRC/build" -DCMAKE_BUILD_TYPE=Release
 cmake --build "$SRC/build" -j"$(nproc)" --target hfsplus
