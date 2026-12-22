@@ -921,3 +921,10 @@
    - Both working, u1bprog stopping at one test → (b) for that instruction class.
 4. Then U1 on hardware (tests/hw/u1-expected.txt), and U2: the first Apple program from XNU 26.5 on our kernel.
 - XNU 26.5 material: D:\darwin-rpi4-work\macos-26.5 (decrypted SystemOS and OS images, keys); the extracted, decompressed shared cache in WSL at /root/build/m12/dsc265. Outside the repository.
+
+## 2026-12-22: SIGBUS diagnosis: the kernel logs unresolved user faults; hardware image ready
+
+- xnu/patches/0004: handle_user_abort logs the first 64 user faults that become an exception (`a72: user fault pid … pc … far … esr … type … code …`; code = the vm_fault result). On Darwin, SIGBUS also covers KERN_PROTECTION_FAILURE, so the signal alone did not tell which fault it was.
+- QEMU raspi4b: `s-fault` (a deliberate store to 0x10) logs `far 0x10 esr 0x92000045 type 0x3 code 0x1`; `s-nopie`, `s-pie` and `u1bprog` pass (`u1btest: all 52848dbb804fd417`).
+- M8 regression on this kernel: 4/4 PASS. The suite now runs its four tests concurrently (same checks and timings; log names carry the PID).
+- Hardware root 07172e01…, kernel bundle e7672cdd…, PIBOOT staged; not yet on the drive.

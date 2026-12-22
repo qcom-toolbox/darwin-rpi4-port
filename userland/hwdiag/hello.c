@@ -11,6 +11,9 @@ static long sys3(long n, long a, long b, long c)
 void __attribute__((noreturn)) _start(void)
 {
 	sys3(4, 1, (long)"hwdiag: hello\n", 14);
+#ifdef FAULT
+	*(volatile int *)0x10 = 1;      /* s-fault: checks the kernel's "a72: user fault" log line */
+#endif
 	sys3(1, 0, 0, 0);
 	for (;;) { }
 }

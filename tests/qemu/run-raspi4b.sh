@@ -20,7 +20,7 @@ shift $(( $# > 2 ? 2 : $# ))
 
 LOGDIR=$ROOT/tests/qemu/logs
 mkdir -p "$LOGDIR"
-LOG=$LOGDIR/raspi4b-$(date -u +%Y%m%dT%H%M%SZ).log
+LOG=$LOGDIR/raspi4b-$(date -u +%Y%m%dT%H%M%SZ)-$$.log
 
 [ -x "$QEMU" ] || { echo "no QEMU at $QEMU (run build/qemu.sh)" >&2; exit 2; }
 [ -f "$BIN" ]  || { echo "no $BIN (run make in bootloader/american-pie)" >&2; exit 2; }

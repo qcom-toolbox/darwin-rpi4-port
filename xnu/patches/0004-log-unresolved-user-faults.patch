@@ -1,0 +1,25 @@
+darwin-rpi4 M12: log the first 64 unresolved user faults (pid, pc, far, esr, vm_fault result),
+to diagnose programs that die on the Pi without another trace (SIGBUS, DEVLOG 2026-12-21).
+
+--- a/xnu/osfmk/arm64/sleh.c	2026-12-22 18:41:19.652178838 +0100
++++ b/xnu/osfmk/arm64/sleh.c	2026-12-22 18:41:19.652975542 +0100
+@@ -2084,6 +2084,19 @@
+ #endif
+ 
+ 	codes[1] = fault_addr;
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++	{
++		/* darwin-rpi4 M12: the first 64 user faults that become an exception, for diagnosis */
++		static unsigned a72_user_faults;
++		if (a72_user_faults < 64) {
++			extern int proc_selfpid(void);
++			a72_user_faults++;
++			printf("a72: user fault pid %d pc 0x%llx far 0x%llx esr 0x%llx type 0x%x code 0x%llx\n",
++			    proc_selfpid(), (uint64_t)get_saved_state_pc(state), (uint64_t)fault_addr, esr,
++			    (unsigned)fault_type, (uint64_t)codes[0]);
++		}
++	}
++#endif
+ #if __has_feature(ptrauth_calls)
+ 	bool is_data_abort = (ESR_EC(esr) == ESR_EC_DABORT_EL0);
+ 	if (user_fault_matches_pac_error_code(fault_addr, get_saved_state_pc(state), is_data_abort)) {
