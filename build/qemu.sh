@@ -28,5 +28,17 @@ cd "$SRC/build"
 make -j"$(nproc)"
 make install
 
+# QEMU's cortex-a72 has the optional crypto instructions; the BCM2711 has none of them (measured on the
+# Pi: ID_AA64ISAR0_EL1 = 0x10000, CRC32 only). A second binary matches the chip, so that code using
+# AES, SHA or PMULL traps as it does on the Pi. tests/qemu/run-raspi4b.sh uses it when present.
+F=$SRC/target/arm/tcg/cpu64.c
+restore() { git -C "$SRC" checkout -q -- target/arm/tcg/cpu64.c; }
+trap restore EXIT
+sed -i '/^static void aarch64_a72_initfn/,/^}/s/ID_AA64ISAR0, 0x00011120/ID_AA64ISAR0, 0x00010000/' "$F"
+[ "$(git -C "$SRC" diff --numstat -- target/arm/tcg/cpu64.c | cut -f1)" = 1 ] || { echo "a72 crypto patch did not apply" >&2; exit 1; }
+make -j"$(nproc)"
+install -m 755 qemu-system-aarch64 "$PREFIX/bin/qemu-system-aarch64-pi4"
+restore; trap - EXIT
+
 "$PREFIX/bin/qemu-system-aarch64" --version | head -1
 "$PREFIX/bin/qemu-system-aarch64" -M help | grep raspi4b

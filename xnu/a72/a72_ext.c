@@ -5,6 +5,8 @@
  * starbite's emulator (a72_a64e.c) leaves to another core type:
  *
  *   AES (AESE, AESD, AESMC, AESIMC)          in software (FIPS-197 tables)
+ *   SHA-1, SHA-256 (all 10 instructions)     per ARM's pseudocode (FIPS 180-4 functions)
+ *   PMULL, PMULL2 (64-bit, .1Q)              carry-less multiply, bit by bit
  *   FP16 arithmetic (FEAT_FP16)              scalar and vector: see below
  *   FCMLA (vector; H, S, D), FCADD (H)       per ARM's pseudocode, fused multiply-adds
  *
@@ -32,7 +34,7 @@ void a72_log_unemulated(uint32_t w, uint64_t pc);
 extern uint64_t a72_dop(uint32_t op, uint64_t a, uint64_t b, uint64_t c, uint32_t fpcr, uint32_t *flags);
 extern int proc_selfpid(void);
 
-uint64_t a72_ext_counts[4];             /* AES, FP16, FCMLA/FCADD, unemulated */
+uint64_t a72_ext_counts[4];             /* AES/SHA/PMULL, FP16, FCMLA/FCADD, unemulated */
 
 enum { D_ADD, D_SUB, D_MUL, D_DIV, D_SQRT, D_FMA, D_MULX, D_RECPS, D_RSQRTS, D_SCVTF, D_UCVTF,
        D_FCVTZS, D_FCVTZU, D_FRINTN, D_FRINTP, D_FRINTM, D_FRINTZ, D_FRINTA, D_FRINTX, D_FRINTI,
@@ -328,6 +330,106 @@ aes_op(unsigned op, uint8_t d[16], const uint8_t n[16])
 		}
 	}
 	memcpy(d, t, 16);
+}
+
+/* ---- SHA-1 / SHA-256 / PMULL (64-bit) --------------------------------------------------- */
+static uint32_t ror32(uint32_t x, unsigned n) { return x >> n | x << (32 - n); }
+static uint32_t rol32(uint32_t x, unsigned n) { return x << n | x >> (32 - n); }
+static uint32_t sha_ch(uint32_t x, uint32_t y, uint32_t z)  { return (x & y) ^ (~x & z); }
+static uint32_t sha_maj(uint32_t x, uint32_t y, uint32_t z) { return (x & y) ^ (x & z) ^ (y & z); }
+static uint32_t sha256_s0(uint32_t x) { return ror32(x, 7) ^ ror32(x, 18) ^ (x >> 3); }
+static uint32_t sha256_s1(uint32_t x) { return ror32(x, 17) ^ ror32(x, 19) ^ (x >> 10); }
+
+/* SHA256hash(): four rounds on X = abcd, Y = efgh; w already includes the round constants. */
+static void
+sha256_rounds(uint32_t x[4], uint32_t y[4], const uint32_t w[4])
+{
+	for (unsigned e = 0; e < 4; e++) {
+		uint32_t t = y[3] + (ror32(y[0], 6) ^ ror32(y[0], 11) ^ ror32(y[0], 25)) + sha_ch(y[0], y[1], y[2]) + w[e];
+		uint32_t nx3 = x[3] + t;
+		uint32_t ny3 = t + (ror32(x[0], 2) ^ ror32(x[0], 13) ^ ror32(x[0], 22)) + sha_maj(x[0], x[1], x[2]);
+		x[3] = x[2]; x[2] = x[1]; x[1] = x[0]; x[0] = ny3;      /* rotate Y:X left by 32 */
+		y[3] = y[2]; y[2] = y[1]; y[1] = y[0]; y[0] = nx3;
+	}
+}
+
+static bool
+emulate_sha(arm_neon_saved_state64_t *ns, uint32_t w)
+{
+	unsigned rd = w & 31, rn = (w >> 5) & 31, rm = (w >> 16) & 31;
+	uint32_t d[4], n[4], m[4], r[4];
+	get_v(ns, rd, (uint8_t *)d); get_v(ns, rn, (uint8_t *)n); get_v(ns, rm, (uint8_t *)m);
+
+	if ((w & 0xFFFFCC00) == 0x5E280800) {                   /* two registers */
+		switch ((w >> 12) & 3) {
+		case 0:                                         /* SHA1H Sd, Sn */
+			r[0] = rol32(n[0], 30); r[1] = r[2] = r[3] = 0;
+			break;
+		case 1: {                                       /* SHA1SU1 */
+			uint32_t t0 = d[0] ^ n[1], t1 = d[1] ^ n[2], t2 = d[2] ^ n[3], t3 = d[3];
+			r[0] = rol32(t0, 1); r[1] = rol32(t1, 1); r[2] = rol32(t2, 1);
+			r[3] = rol32(t3, 1) ^ rol32(t0, 2);
+			break;
+		}
+		case 2:                                         /* SHA256SU0 */
+			r[0] = d[0] + sha256_s0(d[1]); r[1] = d[1] + sha256_s0(d[2]);
+			r[2] = d[2] + sha256_s0(d[3]); r[3] = d[3] + sha256_s0(n[0]);
+			break;
+		default:
+			return false;
+		}
+		put_v(ns, rd, (uint8_t *)r, true);
+		return true;
+	}
+	switch ((w >> 12) & 7) {                                /* three registers */
+	case 0: case 1: case 2: {                               /* SHA1C, SHA1P, SHA1M: Qd, Sn, Vm.4S */
+		uint32_t y = n[0];
+		unsigned op = (w >> 12) & 7;
+		for (unsigned e = 0; e < 4; e++) {
+			uint32_t f = op == 0 ? sha_ch(d[1], d[2], d[3]) : op == 1 ? (d[1] ^ d[2] ^ d[3]) : sha_maj(d[1], d[2], d[3]);
+			uint32_t t = y + rol32(d[0], 5) + f + m[e];
+			y = d[3]; d[3] = d[2]; d[2] = rol32(d[1], 30); d[1] = d[0]; d[0] = t;
+		}
+		memcpy(r, d, 16);
+		break;
+	}
+	case 3:                                                 /* SHA1SU0 */
+		r[0] = d[2] ^ d[0] ^ m[0]; r[1] = d[3] ^ d[1] ^ m[1];
+		r[2] = n[0] ^ d[2] ^ m[2]; r[3] = n[1] ^ d[3] ^ m[3];
+		break;
+	case 4:                                                 /* SHA256H Qd, Qn, Vm.4S */
+		sha256_rounds(d, n, m);
+		memcpy(r, d, 16);
+		break;
+	case 5:                                                 /* SHA256H2: X = Qn, Y = Qd, returns Y */
+		sha256_rounds(n, d, m);
+		memcpy(r, d, 16);
+		break;
+	case 6:                                                 /* SHA256SU1 */
+		r[0] = d[0] + n[1] + sha256_s1(m[2]); r[1] = d[1] + n[2] + sha256_s1(m[3]);
+		r[2] = d[2] + n[3] + sha256_s1(r[0]); r[3] = d[3] + m[0] + sha256_s1(r[1]);
+		break;
+	default:
+		return false;
+	}
+	put_v(ns, rd, (uint8_t *)r, true);
+	return true;
+}
+
+static void
+emulate_pmull64(arm_neon_saved_state64_t *ns, uint32_t w)
+{
+	unsigned hi = (w >> 30) & 1;                            /* PMULL2 takes the upper halves */
+	uint64_t n[2], m[2], r[2] = { 0, 0 };
+	get_v(ns, (w >> 5) & 31, (uint8_t *)n); get_v(ns, (w >> 16) & 31, (uint8_t *)m);
+	uint64_t a = n[hi], b = m[hi];
+	for (unsigned i = 0; i < 64; i++) {
+		if ((b >> i) & 1) {
+			r[0] ^= a << i;
+			r[1] ^= i ? a >> (64 - i) : 0;
+		}
+	}
+	put_v(ns, w & 31, (uint8_t *)r, true);
 }
 
 /* ---- FCMLA / FCADD ---------------------------------------------------------------------- */
@@ -680,6 +782,17 @@ a72_ext_emulate(arm_saved_state_t *ss, uint32_t w)
 		get_v(ns, rd, d); get_v(ns, rn, n);
 		aes_op(op, d, n);
 		put_v(ns, rd, d, true);
+		a72_ext_counts[0]++;
+		return true;
+	}
+	if ((w & 0xFFFFCC00) == 0x5E280800 ||                   /* SHA1H, SHA1SU1, SHA256SU0 */
+	    (w & 0xFFE08C00) == 0x5E000000) {                   /* SHA1C/P/M/SU0, SHA256H/H2/SU1 */
+		bool ok = emulate_sha(ns, w);
+		a72_ext_counts[0] += ok;
+		return ok;
+	}
+	if ((w & 0xBFE0FC00) == 0x0EE0E000) {                   /* PMULL, PMULL2 Vd.1Q */
+		emulate_pmull64(ns, w);
 		a72_ext_counts[0]++;
 		return true;
 	}

@@ -977,3 +977,16 @@
 - QEMU, on a card with the drive's exact three-partition layout (mk-u2-sd.sh PI=1): U2 bundle → `BSD root: disk0s3`, 5/5 PASS; normal bundle → `BSD root: disk0s2`, `rc: done`.
 - PIBOOT staged with three bundles; config.txt boots xnu-u2.bundle. To go back: its `initramfs` line, `xnu.bundle`.
 - Expected on the Pi: tests/hw/u2-expected.txt.
+
+### 2026-12-22: U2 on the Pi, first run: SIGILL on SHA-256; fixed in QEMU
+
+- Drive written: partition 3 verified (c0ee8a20…), partition 2 unchanged (ce409fc8…), PIBOOT 13/13. It took 918 s: 8 USB resets (UASPStor 129) during reads on the PC, all recovered.
+- **Pi** (tests/hw/logs/live-20261222T182828.log): `BSD root: disk0s3`; Apple's dyld maps the shared cache; then all four programs are killed by signal 4. `a72: unemulated EL0 instruction 5e282820 at 0x18db68898` = SHA256SU0.
+- **Why QEMU passed:** its cortex-a72 has AES, SHA and PMULL; the BCM2711 has none. So earlier raspi4b runs executed AES natively: the AES emulation had only been tested on the Pi (2026-12-22, U1).
+- **My mistake:** the census had SHA-1/SHA-256 (1,008 sites) and PMULL (1,064 sites) as undefined on the A72. I left both out of the plan's coverage table.
+- **Fixes:**
+  - xnu/a72/a72_ext.c: SHA-1 and SHA-256 (all 10 instructions) and PMULL/PMULL2 .1Q; patch 0003 regenerated.
+  - build/qemu.sh builds a second binary, qemu-system-aarch64-pi4, whose A72 has ID_AA64ISAR0 = 0x10000 like the Pi. run-raspi4b.sh uses it by default.
+- **Control:** the old kernel on the new QEMU dies exactly as on the Pi (5e282820, page offset 0x898, four programs).
+- **Fixed kernel** (8f76bbdc…), same QEMU: U2 5/5 PASS on the drive's three-partition layout; u1btest, now 125 tests, identical to qemu-aarch64 `-cpu max` (all f9ada58b278295bb; the first 113 hashes unchanged); `a64etest: PASS`; M8 4/4 PASS.
+- Next: new boot files on PIBOOT only (partition 3 is unchanged), then the Pi again.

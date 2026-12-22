@@ -66,6 +66,9 @@ What the A72 lacks, against what xnu/patches/0003 (the starbite emulator port) c
 | **FP16 arithmetic** (H-form FMLA/FADD/FMUL/FMLS, UCVTF …) | ~117,000 (100 images) | **no**: starbite moved such threads to an A55; the A72 has no such core |
 | **FCMLA** | 8,808 | **no** |
 | **AES** | 7,315 (8 images) | **no**: the S9's cores have crypto; the BCM2711 does not |
+| **SHA-1 / SHA-256** | 1,008 (6 images, libcorecrypto among them) | missing from this table until 2026-12-22, although the census had it; every process needs it at start-up. Now emulated (xnu/a72) |
+| **PMULL 64-bit** | 1,064 (12 images) | the same omission; now emulated |
+| MTE; BF16 / I8MM | 1,671 (13 images); 1,530 (1 image) | no; expected to be used only when the CPU reports them [HYP] |
 | SME / streaming SVE (FMOPA, WHILELT, LD1W …) | ~170,000 (13 images, Accelerate) | no; expected unreachable when the CPU reports no SME [HYP: to confirm, starbite §11.3] |
 | 0x00201xxx (Apple-private, AMX?) | 359,075 words | no; same reasoning [HYP] |
 | PAC in hint space (NOP on the A72) | pacibsp 7,992,775; autibsp 3,095,003 | n/a |

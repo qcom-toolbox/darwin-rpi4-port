@@ -10,7 +10,10 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-QEMU=${QEMU:-$HOME/opt/qemu-v11.1.4/bin/qemu-system-aarch64}
+Q=$HOME/opt/qemu-v11.1.4/bin/qemu-system-aarch64
+# The -pi4 build's A72 has no crypto instructions, like the BCM2711 (build/qemu.sh).
+[ -x "$Q-pi4" ] && Q=$Q-pi4
+QEMU=${QEMU:-$Q}
 BIN=$ROOT/bootloader/american-pie/american-pie.bin
 DTB=${DTB:-$ROOT/tests/qemu/dtb/bcm2711-rpi-4-b.dtb}   # DTB=...-disable-bt.dtb: the tree real hardware gets
 EXPECTED=${1:-$ROOT/tests/qemu/M1-expected.txt}
@@ -26,7 +29,7 @@ LOG=$LOGDIR/raspi4b-$(date -u +%Y%m%dT%H%M%SZ)-$$.log
 [ -f "$BIN" ]  || { echo "no $BIN (run make in bootloader/american-pie)" >&2; exit 2; }
 [ -f "$DTB" ]  || { echo "no $DTB (run tests/qemu/fetch-dtb.sh)" >&2; exit 2; }
 
-echo "# $("$QEMU" --version | head -1)" >"$LOG"
+echo "# $("$QEMU" --version | head -1), $(basename "$QEMU")" >"$LOG"
 echo "# american-pie.bin sha256 $(sha256sum "$BIN" | cut -d' ' -f1)" >>"$LOG"
 echo "# dtb $(basename "$DTB")"  >>"$LOG"
 echo "# dtb sha256 $(sha256sum "$DTB" | cut -d' ' -f1)" >>"$LOG"

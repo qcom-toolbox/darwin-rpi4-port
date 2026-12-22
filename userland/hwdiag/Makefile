@@ -16,6 +16,6 @@ s-fault: hello.c
 s-spmis: hello.c
 	$(CC) $(FLAGS) -DSPMIS -o $@ $<
 u1bprog: ../u1btest/u1btest.c
-	$(CC) $(FLAGS) -march=armv8.3-a+fp16+aes -DPROGRESS -o $@ $<
+	$(CC) $(FLAGS) -march=armv8.3-a+fp16+aes+sha2 -DPROGRESS -o $@ $<
 
 .PHONY: all

@@ -4,3 +4,4 @@
 # (the reference from qemu-aarch64 -cpu max), u1btest: all 52848dbb804fd417.
 a64etest: PASS
 u1btest: all 52848dbb804fd417
+# (113 tests: the u1btest on the drive's partition 2. The 125-test version, with SHA and PMULL, gives f9ada58b278295bb.)

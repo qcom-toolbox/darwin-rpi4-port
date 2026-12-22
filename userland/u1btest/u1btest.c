@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-// M12 U1b: reference test for the kernel's emulation of AES, FP16 arithmetic, FCMLA and FCADD.
+// M12 U1b: reference test for the kernel's emulation of AES, SHA, PMULL, FP16 arithmetic, FCMLA and FCADD.
 // Run it on a CPU that has these instructions (QEMU virt -cpu max: the reference) and on the
 // Cortex-A72 model (raspi4b: the kernel emulates them); every line must be identical.
 // Each test: 1500 iterations of random/special inputs in v0 (accumulator), v1, v2 and x9, all four
@@ -178,6 +178,18 @@ T(t_fcmlad270, "fcmla v0.2d, v1.2d, v2.2d, #270")
 T(t_fcadd90, "fcadd v0.8h, v1.8h, v2.8h, #90")
 T(t_fcadd270, "fcadd v0.4h, v1.4h, v2.4h, #270")
 T(t_fcadds90, "fcadd v0.4s, v1.4s, v2.4s, #90")
+T(t_sha1c, "sha1c q0, s1, v2.4s")
+T(t_sha1p, "sha1p q0, s1, v2.4s")
+T(t_sha1m, "sha1m q0, s1, v2.4s")
+T(t_sha1h, "sha1h s0, s1")
+T(t_sha1su0, "sha1su0 v0.4s, v1.4s, v2.4s")
+T(t_sha1su1, "sha1su1 v0.4s, v1.4s")
+T(t_sha256h, "sha256h q0, q1, v2.4s")
+T(t_sha256h2, "sha256h2 q0, q1, v2.4s")
+T(t_sha256su0, "sha256su0 v0.4s, v1.4s")
+T(t_sha256su1, "sha256su1 v0.4s, v1.4s, v2.4s")
+T(t_pmull, "pmull v0.1q, v1.1d, v2.1d")
+T(t_pmull2, "pmull2 v0.1q, v1.2d, v2.2d")
 
 static const struct { const char *name; tfn fn; } tests[] = {
 #define E(n) { #n, n },
@@ -198,6 +210,7 @@ static const struct { const char *name; tfn fn; } tests[] = {
 	E(t_fmovwh) E(t_fmovhw)
 	E(t_fcmla0) E(t_fcmla90) E(t_fcmla180) E(t_fcmla270) E(t_fcmlas0) E(t_fcmlas90) E(t_fcmlas180) E(t_fcmlad270)
 	E(t_fcadd90) E(t_fcadd270) E(t_fcadds90)
+	E(t_sha1c) E(t_sha1p) E(t_sha1m) E(t_sha1h) E(t_sha1su0) E(t_sha1su1) E(t_sha256h) E(t_sha256h2) E(t_sha256su0) E(t_sha256su1) E(t_pmull) E(t_pmull2)
 };
 
 int run(void)
