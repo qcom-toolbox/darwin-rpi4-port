@@ -1,0 +1,12 @@
+# M12 U3 on the real Pi: root on partition 4 of the USB drive, Apple's launchd in single-user mode;
+# the commands of tests/qemu/U3-launchd-input.txt typed over serial
+BSD root: disk0s4
+hello, launchd
+Entering single-user mode.
+U3-sum-42
+25F71
+awk-two-ok
+n1,n2,n3,
+zsh-5.
+uid=0(root)
+data-42

@@ -93,6 +93,13 @@ if [ -n "${U2_BUNDLE:-}" ]; then
 	grep -q '^initramfs xnu-u2.bundle followkernel$' "$OUT/config.txt" || { echo "config.txt: no initramfs line" >&2; exit 1; }
 fi
 
+# U3_BUNDLE (M12): the same with xnu-u3.bundle, which then is the one config.txt boots.
+if [ -n "${U3_BUNDLE:-}" ]; then
+	cp "$U3_BUNDLE" "$OUT/xnu-u3.bundle"
+	sed -i -E 's/^initramfs (xnu(-u2)?\.bundle) followkernel$/# other boot: initramfs \1 followkernel\ninitramfs xnu-u3.bundle followkernel/' "$OUT/config.txt"
+	[ "$(grep -c '^initramfs xnu-u3.bundle followkernel$' "$OUT/config.txt")" = 1 ] || { echo "config.txt: no initramfs line" >&2; exit 1; }
+fi
+
 (cd "$OUT" && find . -type f | sort | xargs sha256sum) >"$REPO/out/pi-boot.manifest"
 du -sh "$OUT"
 cat "$REPO/out/pi-boot.manifest"

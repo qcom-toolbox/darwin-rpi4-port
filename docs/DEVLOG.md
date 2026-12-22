@@ -1038,3 +1038,10 @@ Stops on the way, and their causes:
   - Missing executables, because the image lacks /System/Library/{CoreServices,Frameworks,PrivateFrameworks}: powerd, apsd, mds, ManagedClient and others.
 - **Speed:** the first program that loads Foundation takes 42 s (41 s of it in the kernel), the next one 3.4 s; `true` takes 1.5 s. QEMU figures; to be measured on the Pi.
 - U2 again after the run-u2.sh change: 5/5 PASS. M8 4/4 PASS.
+
+### 2026-12-22: U3 prepared for the real Pi
+
+- New: tests/qemu/mk-u3-pi.sh (four-partition card, root image, u3-hw.bundle with `-s rd=disk0s4`); build/add-u2-partition.ps1 `-Number 4`; build/stage-pi-boot.sh `U3_BUNDLE=`; tests/hw/u3-expected.txt.
+- QEMU on the drive's exact four-partition layout: U3 from disk0s4 10/10; U2 from disk0s3 still 7/7.
+- Root image for partition 4: 8000 MiB, SHA-256 6cfc37d0…, offset 9513730048 (9073 MiB).
+- PIBOOT: config.txt boots xnu-u3.bundle (7c27490e…); xnu-u2.bundle, xnu.bundle and xnu-fallback.bundle stay for the other boots.

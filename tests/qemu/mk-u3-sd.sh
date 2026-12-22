@@ -60,3 +60,11 @@ grep '^   ' "$OUT/u3-fsck.log" | grep -vE 'Executing fsck_hfs|The volume name is
 	{ echo "the image has file system errors ($OUT/u3-fsck.log)" >&2; exit 1; }
 grep -q 'Checking volume information' "$OUT/u3-fsck.log" || { echo "fsck did not finish" >&2; exit 1; }
 sync "$NEW"; chmod a+r "$NEW"; mv "$NEW" "$SD"; ls -las "$SD"
+
+# PI=1: also the real Pi's version. The USB drive keeps partitions 1-3 and gets this root as partition 4,
+# so the bundle names disk0s4 (disk0 as long as no SD card is in the Pi) and starts launchd in
+# single-user mode. pi4-sd.img has the drive's exact layout; root for the drive: $PIROOT.
+if [ -n "${PI:-}" ]; then
+	losetup -d "$L"; trap - EXIT
+	bash "$REPO/tests/qemu/mk-u3-pi.sh"
+fi
