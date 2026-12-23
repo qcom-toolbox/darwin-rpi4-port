@@ -1136,3 +1136,11 @@ On the Pi, first boot of the image: lsd used a whole core for more than 32 minut
 - Not done: /System/Library/Perl is still missing (one Apple service runs a perl script).
 - On the four-partition layout: U3-login 12/12 on -fast and on -pi4 (second login attempt; raspi4b-20261223T141251Z-2208648.log), U3 single-user 9/9. PIBOOT staged: xnu-u3.bundle 956d7101..., xnu-u3s.bundle 0ba7e470.... The drive has NOT been written with this yet.
 - Drive written (16:07): partition 4 63e3c28d... verified, partition 2 and both ends of 3 unchanged; PIBOOT xnu-u3.bundle 956d7101..., xnu-u3s.bundle 0ba7e470..., the version before as xnu-u3-prev.bundle. Not booted on the Pi yet.
+
+### 2026-12-23: the quiet-services image on the real Pi 4
+
+- Login test 12/12, root login at the first attempt, no panic (run-20261223T151333.log and the live log of this boot).
+- **lsd: 0:20 of CPU time and quiet 7 minutes after the start** (before: more than 18:58 and still busy after 32 minutes). logd_helper 0:05 (before: about 4 minutes).
+- **nehelper is NOT fixed:** a whole core until about 14 minutes after the start, 9:07 of CPU time, then quiet (0:27 in the -fast QEMU, which has the instructions that the A72 lacks). `sample`: queue "Initialize tracking domain info", many -[NSString commonPrefixWithString:options:] calls. The kernel's "caught burning CPU" report: 38.6 s user, 51.5 s system. It ran in the boot before too, so probably at every boot; whether its result is stored is not known.
+- com.apple.Kerberos.digest-service: runs about 6 s at up to a whole core, exits with 1, is started again after a pause; 33 log lines with SPAWNED after 10 minutes. Cause not known. Added to u3-services-off.txt; NOT yet in an image, so not tested.
+- 14 minutes after the start: load 1.17 and falling, no service above about 1.5 % in the last listing (digest-service can still come back in between).

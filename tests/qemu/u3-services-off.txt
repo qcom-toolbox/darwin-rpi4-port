@@ -7,6 +7,7 @@ WindowServer                              needs a GPU driver
 InstallerProgress                         graphical; aborts and restarts for ever
 watchdogd                                 needs Apple's watchdog kext
 security.cryptexd                         dies in libimage4 like kmutil, restarts for ever
+Kerberos.digest-service                   exits with an error after 6 s of a whole core, restarts for ever
 kernelmanagerd                            kmutil panics in libimage4: no Image4 chip data
 endpointsecurity.endpointsecurityd        needs the EndpointSecurity kext
 iomfb_bics_daemon                         Apple's display controller
