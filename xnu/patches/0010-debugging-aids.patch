@@ -1,0 +1,181 @@
+darwin-rpi4 M12 U3: boot arguments to see what a program is doing.
+a72_errs=NAME logs its failing system calls, a72_stacks=NAME prints the stacks of its threads. Off by default.
+
+--- a/xnu/bsd/dev/arm/systemcalls.c	2026-12-23 01:51:37.602359910 +0100
++++ b/xnu/bsd/dev/arm/systemcalls.c	2026-12-23 01:51:37.605713998 +0100
+@@ -79,6 +79,86 @@
+ extern int mach_trap_count;
+ #endif
+ 
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++/*
++ * darwin-rpi4 M12, a debugging aid: boot argument a72_errs=NAME prints the failing system calls of the
++ * programs in NAME (one, or several with commas); a72_errs=+NAME prints all of them. At most 4000 lines.
++ */
++extern const char *syscallnames[];
++static TUNABLE_STR(a72_errs, 64, "a72_errs", "");
++
++/* a72_stacks=NAME[,NAME...] prints the user stacks of all threads of these programs every a72_stacks_every s (60). */
++static TUNABLE_STR(a72_stacks, 96, "a72_stacks", "");
++static TUNABLE(uint32_t, a72_stacks_every, "a72_stacks_every", 60);
++extern void a72_dump_stacks(const char *name);
++
++static __attribute__((noinline)) void
++a72_stacks_tick(void)
++{
++	static uint64_t next;
++	uint64_t now = mach_absolute_time(), due = os_atomic_load(&next, relaxed), step;
++
++	if (now < due) {
++		return;
++	}
++	nanoseconds_to_absolutetime((uint64_t)a72_stacks_every * NSEC_PER_SEC, &step);
++	if (os_atomic_cmpxchg(&next, due, now + step, relaxed) && due != 0) {
++		char name[MAXCOMLEN + 1];
++		const char *c = a72_stacks;
++		while (*c != 0) {
++			size_t n = 0;
++			while (*c != 0 && *c != ',') {
++				if (n < MAXCOMLEN) {
++					name[n++] = *c;
++				}
++				c++;
++			}
++			name[n] = 0;
++			c += *c == ',';
++			a72_dump_stacks(name);
++		}
++	}
++}
++
++static __attribute__((noinline)) void
++a72_log_syscall(struct proc *p, struct uthread *ut, unsigned short code, int nargs, int error)
++{
++	static int lines;
++	const char *want = a72_errs;
++	char path[128];
++
++	if (*want == '+') {
++		want++;
++	} else if (error <= 0) {
++		return;
++	}
++	if (p->p_comm[0] == 0 || strnstr(want, p->p_comm, sizeof(a72_errs)) == NULL || os_atomic_load(&lines, relaxed) >= 4000) {
++		return;
++	}
++	os_atomic_inc(&lines, relaxed);
++	path[0] = 0;
++	/* The first or second argument, if it is a path. */
++	for (int i = 0; i < 2 && i < nargs && path[0] != '/'; i++) {
++		size_t got;
++		path[0] = 0;
++		if (ut->uu_arg[i] > 0x100000000ULL) {
++			int e = copyinstr(ut->uu_arg[i], path, sizeof(path), &got);
++			if (e != 0 && e != ENAMETOOLONG) {
++				path[0] = 0;
++			}
++			path[sizeof(path) - 1] = 0;
++		}
++	}
++	if (path[0] != '/') {
++		path[0] = 0;
++	}
++	printf("a72_errs: %s[%d] %s(0x%llx, 0x%llx, 0x%llx) = %d errno %d %s\n", p->p_comm, proc_pid(p),
++	    code < nsysent ? syscallnames[code] : "?", nargs > 0 ? (uint64_t)ut->uu_arg[0] : 0ULL,
++	    nargs > 1 ? (uint64_t)ut->uu_arg[1] : 0ULL, nargs > 2 ? (uint64_t)ut->uu_arg[2] : 0ULL,
++	    ut->uu_rval[0], error, path);
++}
++#endif
++
+ /*
+  * Function:	unix_syscall
+  *
+@@ -189,6 +269,14 @@
+ 	    uthread->uu_rval[0], uthread->uu_rval[1],
+ 	    pid, get_bsdtask_info(current_task()) ? proc->p_comm : "unknown", thread_tid(current_thread()));
+ 
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++	if (__improbable(a72_stacks[0] != 0)) {
++		a72_stacks_tick();
++	}
++	if (__improbable(a72_errs[0] != 0)) {
++		a72_log_syscall(proc, uthread, syscode, callp->sy_narg, error);
++	}
++#endif
+ #ifdef CONFIG_IOCOUNT_TRACE
+ 	if (uthread->uu_iocount) {
+ 		printf("system call(%d) returned with uu_iocount(%d) != 0",
+--- a/xnu/osfmk/kern/bsd_kern.c	2026-12-23 01:51:37.603074683 +0100
++++ b/xnu/osfmk/kern/bsd_kern.c	2026-12-23 01:51:37.605838449 +0100
+@@ -1519,3 +1519,71 @@
+ 		return KERN_FAILURE;
+ 	}
+ }
++
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++/* darwin-rpi4 M12: for a72_stacks= in bsd/dev/arm/systemcalls.c. Shared cache addresses are unslid. */
++#include <vm/vm_map_xnu.h>
++#include <arm64/proc_reg.h>
++extern uint64_t a72_shared_region_slide(task_t);
++extern const char *proc_name_address(void *);
++void a72_dump_stacks(const char *name);
++
++#define A72_THREADS 40
++void
++a72_dump_stacks(const char *name)
++{
++	task_t task, found = TASK_NULL;
++	thread_t th, list[A72_THREADS];
++	int n = 0, pid;
++	uint64_t slide;
++
++	lck_mtx_lock(&tasks_threads_lock);
++	queue_iterate(&tasks, task, task_t, tasks) {
++		void *p = get_bsdtask_info(task);
++		if (p != NULL && strcmp(proc_name_address(p), name) == 0) {
++			found = task;
++			task_reference(found);
++			break;
++		}
++	}
++	lck_mtx_unlock(&tasks_threads_lock);
++	if (found == TASK_NULL) {
++		printf("a72: no program %s\n", name);
++		return;
++	}
++	slide = a72_shared_region_slide(found);
++	pid = task_pid(found);
++	task_lock(found);
++	if (found->active && found->map != NULL) {
++		queue_iterate(&found->threads, th, thread_t, task_threads) {
++			if (n < A72_THREADS) {
++				thread_reference(th);
++				list[n++] = th;
++			}
++		}
++	}
++	task_unlock(found);
++	for (int i = 0; i < n; i++) {
++		arm_saved_state_t *ss = get_user_regs(list[i]);
++		uint64_t fp = get_saved_state_fp(ss), pc = get_saved_state_pc(ss), next = get_saved_state_lr(ss);
++		uint64_t frame[2];
++
++		printf("a72: stack of %s (pid %d) thread %llu state 0x%x\n", name, pid, thread_tid(list[i]), list[i]->state);
++		for (int k = 0; k < 24 && pc != 0; k++) {
++			printf("a72:   %d.%d 0x%llx\n", pid, k, pc >= 0x180000000ULL && pc < 0x300000000ULL ? pc - slide : pc);
++			if (k == 0) {
++				pc = next & 0x7fffffffffULL;    /* the link register, then the frames */
++				continue;
++			}
++			if (fp == 0 || (fp & 7) != 0 ||
++			    vm_map_read_user(found->map, fp, frame, sizeof(frame)) != KERN_SUCCESS) {
++				break;
++			}
++			fp = frame[0];
++			pc = frame[1] & 0x7fffffffffULL;
++		}
++		thread_deallocate(list[i]);
++	}
++	task_deallocate(found);
++}
++#endif

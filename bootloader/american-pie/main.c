@@ -982,6 +982,20 @@ build_adt(struct machine *m, uint64_t ramdisk_pa, uint64_t ramdisk_size)
 	}
 	adt_set_u32(chosen, "debug-enabled", 1);
 	adt_set_str(chosen, "firmware-version", AMPIE_FIRMWARE_ID);
+	/*
+	 * American Pi(e): what the kernel makes IOPlatformUUID from (IOPlatformExpert.cpp). Without it
+	 * gethostuuid() waits until it times out, and XNU's opendirectoryd with it. The id is the
+	 * board's serial number, 16 hex digits from the Pi's firmware; QEMU has none, so 0 there.
+	 */
+	uint64_t chip_serial = 0;
+	if ((p = fdt_prop(froot, "serial-number"))) {
+		for (unsigned i = 0; i < p->len && p->val[i]; i++) {
+			unsigned c = p->val[i] | 0x20;
+			chip_serial = chip_serial << 4 | (c >= 'a' ? c - 'a' + 10 : p->val[i] - '0');
+		}
+	}
+	adt_set_u64(chosen, "unique-chip-id", chip_serial);
+	adt_set_u32(chosen, "chip-id", 0x2711);
 	uint8_t seed[256];     /* xnu requests 4 x 64 bytes (prng_random.c) */
 	uint64_t mix = read_cntpct() ^ 0x9e3779b97f4a7c15ULL;
 	struct fdt_prop *fseed = fdt_prop(fchosen, "rng-seed");

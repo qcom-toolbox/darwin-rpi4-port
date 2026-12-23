@@ -28,7 +28,7 @@
 #include <security/mac_framework.h>
 #include <security/mac_policy.h>
 
-#define SB_LOG_MAX 64
+#define SB_LOG_MAX 48
 
 static SInt64 sb_handles;
 static SInt32 sb_logged;
@@ -175,11 +175,48 @@ SECURITY_READ_ONLY_LATE(static struct mac_policy_conf) sb_conf = {
 
 SECURITY_READ_ONLY_LATE(static mac_policy_handle_t) sb_handle;
 
+/*
+ * The "Quarantine" policy's calls about processes. On XNU Quarantine.kext marks the files that a
+ * quarantined process writes. Daemons ask for that at their start, and cfprefsd exits when the call fails,
+ * which stops powerd, opendirectoryd and login. Accepted here, and no file is ever marked. All other calls
+ * (labels of files, responsible processes) still fail with ENOPOLICY: "Quarantine is unavailable".
+ * Numbers: XNU 26.5's libquarantine (docs/DEVLOG.md 2026-12-23).
+ */
+static int
+qtn_syscall(proc_t p, int call, user_addr_t arg __unused)
+{
+	switch (call) {
+	case 0x54:      /* quarantine state of this process */
+	case 0x55:      /* and of another one */
+		return ENOATTR;         /* not quarantined */
+	case 0x57:      /* set it */
+		sb_log(p, call, "quarantine state accepted, NO file will be marked");
+		return 0;
+	default:
+		return ENOPOLICY;
+	}
+}
+
+SECURITY_READ_ONLY_EARLY(static struct mac_policy_ops) qtn_ops = {
+	.mpo_policy_syscall = qtn_syscall,
+};
+
+SECURITY_READ_ONLY_LATE(static struct mac_policy_conf) qtn_conf = {
+	.mpc_name = "Quarantine",
+	.mpc_fullname = "No quarantine: accepts process states, marks no files (darwin-rpi4-port)",
+	.mpc_ops = &qtn_ops,
+	.mpc_loadtime_flags = 0,
+	.mpc_runtime_flags = 0,
+};
+
+SECURITY_READ_ONLY_LATE(static mac_policy_handle_t) qtn_handle;
+
 __startup_func
 static void
 sb_init(void)
 {
-	if (mac_policy_register(&sb_conf, &sb_handle, NULL) != 0) {
+	if (mac_policy_register(&sb_conf, &sb_handle, NULL) != 0 ||
+	    mac_policy_register(&qtn_conf, &qtn_handle, NULL) != 0) {
 		panic("nosandbox: the MAC policy did not register");
 	}
 	printf("nosandbox: there is NO sandbox on this system; profiles are accepted and ignored\n");

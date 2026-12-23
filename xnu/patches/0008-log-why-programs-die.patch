@@ -1,8 +1,8 @@
 darwin-rpi4 M12 U3: print why a program died (signal, exception, exit reason, user backtrace), first 64.
-There is no crash reporter on this system yet.
+There is no crash reporter on this system yet. Core dumps are off unless kern.coredump is set.
 
---- a/xnu/bsd/kern/kern_exit.c	2026-12-22 23:59:51.353466073 +0100
-+++ b/xnu/bsd/kern/kern_exit.c	2026-12-22 23:59:51.359901123 +0100
+--- a/xnu/bsd/kern/kern_exit.c	2026-12-23 00:37:07.063352314 +0100
++++ b/xnu/bsd/kern/kern_exit.c	2026-12-23 00:37:07.067911078 +0100
 @@ -2104,6 +2104,31 @@
  			}
  		}
@@ -35,8 +35,8 @@ There is no crash reporter on this system yet.
  		kr = task_exception_notify(EXC_CRASH, code, subcode, /* fatal */ false);
  		/* Nobody handled EXC_CRASH?? remember to make corpse */
  		if ((kr != 0 || corpse_source) && p == current_proc()) {
---- a/xnu/osfmk/vm/vm_shared_region.c	2026-12-22 23:59:51.355127291 +0100
-+++ b/xnu/osfmk/vm/vm_shared_region.c	2026-12-22 23:59:51.360755067 +0100
+--- a/xnu/osfmk/vm/vm_shared_region.c	2026-12-23 00:37:07.064421898 +0100
++++ b/xnu/osfmk/vm/vm_shared_region.c	2026-12-23 00:37:07.068527514 +0100
 @@ -4106,3 +4106,19 @@
  	vm_shared_region_unlock();
  	return vnode;
@@ -57,3 +57,18 @@ There is no crash reporter on this system yet.
 +	return slide;
 +}
 +#endif
+--- a/xnu/bsd/kern/kern_core.c	2026-12-23 00:37:07.064681817 +0100
++++ b/xnu/bsd/kern/kern_core.c	2026-12-23 00:37:07.069288687 +0100
+@@ -89,7 +89,12 @@
+ #ifdef SECURE_KERNEL
+ __XNU_PRIVATE_EXTERN int do_coredump = 0;       /* default: don't dump cores */
+ #else
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++/* darwin-rpi4 M12: a core here includes the shared cache and fills the disk; sysctl kern.coredump=1 */
++__XNU_PRIVATE_EXTERN int do_coredump = 0;
++#else
+ __XNU_PRIVATE_EXTERN int do_coredump = 1;       /* default: dump cores */
++#endif
+ #endif /* SECURE_KERNEL */
+ __XNU_PRIVATE_EXTERN int sugid_coredump = 0; /* default: but not SGUID binaries */
+ 

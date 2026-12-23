@@ -1,0 +1,82 @@
+darwin-rpi4 M12 U3: SIP-flagged system programs with a signature are CS_SIGNED, so exec does not wait for
+taskgated (which could then never start itself).
+
+--- a/xnu/bsd/kern/kern_pie_trust.c	2026-12-23 00:27:38.118927845 +0100
++++ b/xnu/bsd/kern/kern_pie_trust.c	2026-12-23 00:27:38.120673456 +0100
+@@ -30,6 +30,7 @@
+ 
+ extern bool amfi_builtin_xml_has_true(const char *xml, size_t len, const char *key);
+ bool pie_trust_proc_entitlement(proc_t p, const char *name);
++bool pie_trust_system_file(struct vnode *vp, off_t offset);
+ 
+ static LCK_GRP_DECLARE(pie_trust_grp, "pie_trust");
+ static LCK_RW_DECLARE(pie_trust_lock, &pie_trust_grp);
+@@ -96,7 +97,8 @@
+ 		return false;
+ 	}
+ 	blob = csproc_get_blob(p);
+-	if (!pie_trust_blob(blob)) {
++	if (!pie_trust_blob(blob) && !(p->p_textvp != NULLVP && blob == ubc_cs_blob_get(p->p_textvp, -1, -1, p->p_textoff) &&
++	    pie_trust_system_file(p->p_textvp, p->p_textoff))) {
+ 		return false;
+ 	}
+ 	if (csblob_get_entitlements(blob, &entitlements, &len) != 0 || len <= sizeof(CS_GenericBlob)) {
+@@ -191,6 +193,40 @@
+ 
+ #if CONFIG_MACF
+ 
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++/*
++ * darwin-rpi4 M12: a program with a code signature, in a file of root's that carries the SIP flag on the
++ * root volume. XNU finds the hashes of its own programs in a trust cache; there is none for them here,
++ * and a program that is not CS_SIGNED waits in exec for an answer from taskgated, taskgated included.
++ * It gets CS_SIGNED, and the kernel honours the entitlements that Apple signed it with, as on XNU.
++ * Limit: on XNU the Sandbox extension keeps root from writing to such files; nothing does so here. So
++ * this protects against users, not against root (who can also set the trust cache's sysctl).
++ */
++static bool
++pie_trust_vnode(struct vnode *vp);
++
++bool
++pie_trust_system_file(struct vnode *vp, off_t offset)
++{
++	struct vnode_attr va;
++	struct cs_blob *blob = ubc_cs_blob_get(vp, -1, -1, offset);
++
++	if (blob == NULL || (csblob_get_flags(blob) & CS_VALID) == 0 || !pie_trust_vnode(vp)) {
++		return false;
++	}
++	VATTR_INIT(&va);
++	VATTR_WANTED(&va, va_flags);
++	return vnode_getattr(vp, &va, vfs_context_current()) == 0 && VATTR_IS_SUPPORTED(&va, va_flags) &&
++	       (va.va_flags & SF_RESTRICTED) != 0;
++}
++#else
++bool
++pie_trust_system_file(struct vnode *vp __unused, off_t offset __unused)
++{
++	return false;
++}
++#endif
++
+ static bool
+ pie_trust_vnode(struct vnode *vp)
+ {
+@@ -244,7 +280,7 @@
+     struct label *scriptvnodelabel __unused, struct label *execlabel __unused,
+     struct proc *p, void *macpolicyattr __unused, size_t macpolicyattrlen __unused)
+ {
+-	return pie_trust_exec(p, vp, offset) ? 1 : 0;
++	return pie_trust_exec(p, vp, offset) || pie_trust_system_file(vp, offset) ? 1 : 0;
+ }
+ 
+ static int
+@@ -257,6 +293,8 @@
+ 	if (pie_trust_exec(p, vp, offset)) {
+ 		*csflags |= CS_SIGNED | CS_HARD | CS_KILL | CS_RESTRICT;
+ 		*disjointp = 1;
++	} else if (pie_trust_system_file(vp, offset)) {
++		*csflags |= CS_SIGNED;
+ 	}
+ 	return 0;
+ }

@@ -1054,3 +1054,26 @@ Stops on the way, and their causes:
 - No unemulated instruction, user fault or panic line in this boot.
 - Speed: launchd's hello at 10 s and the shell at 16 s on the kernel's clock. QEMU needed about 34 s and 78 s for the same.
 - Not tested on the Pi: the normal boot (`exit` from this shell, or without `-s`).
+
+### 2026-12-23: M12 U3, normal boot in QEMU: Apple's login prompt (stopped for the night)
+
+**Result:** launchd's normal boot reaches getty's banner `Darwin/BSD (localhost) (console)` and login's prompt `login: ` on the serial console, about 2 minutes after start. Only on the -fast QEMU, which is not for acceptance. Boot arguments: `panic_on_crash_disabled=1` (applekeystored always crashes: no keystore hardware). **Nobody can log in yet:** the automatic root login ends in "Login incorrect", and root has no password on XNU.
+
+What stopped it, in this order:
+
+- All 72 services hung in exec: a program without CS_SIGNED waits for taskgated, taskgated too. Patch 0009: signed files of root's with the SIP flag on the root volume count as signed, and their entitlements are honoured. It protects against users, not against root.
+- The disk was filled by a core dump of the shared cache. Core dumps are off by default (0008).
+- /System/Library/{OpenDirectory,UserEventPlugins,...} (121 small folders) and /usr/share were missing from the image. Without /usr/share/icu CFNumberFormatterCreate gives NULL and opendirectoryd dies.
+- cfprefsd exits when Quarantine's call 0x57 fails; powerd, then opendirectoryd, then login wait for it. Patch 0007 now has a "Quarantine" policy that accepts process states and marks no file.
+- gethostuuid() waited for a UUID: American Pi(e) now gives /chosen unique-chip-id (the board's serial number; 0 in QEMU) and chip-id.
+- 65 services are left out (tests/qemu/u3-services-off.txt, with reasons; tools/launchd_off.py). launchd ignores "Disabled" for protected ones.
+
+New debugging aids (patch 0010, off by default): `a72_errs=NAME` (failing system calls, `+NAME` for all), `a72_stacks=NAME,NAME` with `a72_stacks_every=SECONDS` (stacks of all threads).
+
+Open:
+
+- Why login is refused. Lead: cfprefsd used 76 % of a CPU for 118 s, and login's stack shows it repeating a preferences request after error replies. The diagnostic shell in place of login had shown no prompt when the run was stopped.
+- opendirectoryd's first start aborted in several runs ("connection != NULL" in PlistFile), not in the last ones. Cause unknown.
+- logind crashes once (XPC API misuse), then restarts and stays. init_featureflags aborts. libLaunchServicesSupport.dylib is LZBITMAP-compressed.
+
+**NOT tested:** the regressions (U1b, U2, U3 single-user, M8) with this kernel (cc4f91e6...), this bootloader (52c3a952...) and the -pi4 QEMU; mk-u3-sd.sh after its last changes (the test image was changed step by step instead); nothing of this on the Pi. The drive is unchanged.

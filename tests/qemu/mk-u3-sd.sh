@@ -15,6 +15,7 @@ OS=${OS:-/root/build/m12/os265u3}          # 7z x -snl -snld of the OS image (li
 DSC=${DSC:-/root/build/m12/dsc265/System/Library/dyld}
 OUT=${OUT:-/root/build/u2}
 FW=${FW:-/root/build/m12/os265fw}
+SL=${SL:-/root/build/m12/os265sl}
 HFSPLUS=${HFSPLUS:-/root/opt/libdmg-hfsplus/bin/hfsplus}
 T=$OS/System/Library/Templates/Data
 make -s -C "$REPO/userland/m8-init" launchd-u3
@@ -52,15 +53,27 @@ if [ -n "${FULL:-}" ]; then
 	# hfsplus takes longer per file the more there are. (The stage holds hard links: FW keeps its files.)
 	find "$R"/System/Library/PrivateFrameworks -type f -path '*.cat/*.bin' -delete
 	rm -rf "$R/System/Library/Frameworks/Ruby.framework"
+	# The small folders of /System/Library (OpenDirectory, UserEventPlugins, Security ...: list in
+	# docs/DEVLOG.md 2026-12-23). Not here: /usr/lib of the system cryptex (LZBITMAP, which 7z cannot
+	# read); loginwindow needs its libLaunchServicesSupport.dylib.
+	cp -al "$SL/System/Library/." "$R/System/Library/"
+	# /usr/share: above all icu, without which CFNumberFormatterCreate returns NULL and opendirectoryd dies.
+	cp -al --remove-destination "$SL/usr/share/." "$R/usr/share/"
 	# launchd takes com.apple.getty from its cache (/System/Library/xpc/launchd.plist): getty std.9600
 	# console. So change what std.9600 means, by an entry before Apple's.
 	E=$R/private/etc/gettytab; cp "$E" "$E.new"; rm "$E"
 	{ printf '# darwin-rpi4-port: the console at the speed of the serial line, root without a password\npie|std.9600:\\\n\t:np:sp#115200:al=root:\n\n'; cat "$E.new"; } >"$E"; rm "$E.new"
+	# Services that cannot work here, or cost too much, are left out: list and reasons in the file.
+	OFF=$REPO/tests/qemu/u3-services-off.txt; X=$R/System/Library/xpc/launchd.plist
+	python3 "$REPO/tools/launchd_off.py" "$OFF" "$X" --files | while IFS= read -r f; do rm -f "$R$f"; done
+	python3 "$REPO/tools/launchd_off.py" "$OFF" "$X" "$X.new"; mv -f "$X.new" "$X"
 	mkdir -p "$R/private/var/db/com.apple.xpc.launchd"
 	cat >"$R/private/var/db/com.apple.xpc.launchd/disabled.plist" <<'P'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict><key>com.apple.getty</key><false/></dict></plist>
+<plist version="1.0"><dict>
+<key>com.apple.getty</key><false/>
+</dict></plist>
 P
 fi
 du -sh "$R"; find "$R" | wc -l

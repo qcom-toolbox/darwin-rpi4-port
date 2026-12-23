@@ -2,8 +2,8 @@ darwin-rpi4 M12 U3: a "Sandbox" MAC policy that says yes to everything and enfor
 XNU's Sandbox kernel extension is closed source; without any policy of that name libsystem_sandbox
 reports every check as denied. Source: xnu/sandbox/kern_nosandbox.c (ours, BSD-2-Clause).
 
---- a/xnu/bsd/conf/files	2026-12-22 23:59:51.290935381 +0100
-+++ b/xnu/bsd/conf/files	2026-12-22 23:59:51.293319229 +0100
+--- a/xnu/bsd/conf/files	2026-12-23 01:57:11.546204424 +0100
++++ b/xnu/bsd/conf/files	2026-12-23 01:57:11.548846340 +0100
 @@ -414,6 +414,7 @@
  bsd/kern/kern_devmmap.c			standard
  bsd/kern/kern_previous_panic.c		standard
@@ -14,7 +14,7 @@ reports every check as denied. Source: xnu/sandbox/kern_nosandbox.c (ours, BSD-2
  bsd/dev/evdev/evdev_utils.c		optional config_rpi
 --- a/xnu/bsd/kern/kern_nosandbox.c	1970-01-01 01:00:00.000000000 +0100
 +++ b/xnu/bsd/kern/kern_nosandbox.c	1970-01-01 01:00:00.000000000 +0100
-@@ -0,0 +1,187 @@
+@@ -0,0 +1,224 @@
 +/*
 + * SPDX-License-Identifier: BSD-2-Clause
 + *
@@ -45,7 +45,7 @@ reports every check as denied. Source: xnu/sandbox/kern_nosandbox.c (ours, BSD-2
 +#include <security/mac_framework.h>
 +#include <security/mac_policy.h>
 +
-+#define SB_LOG_MAX 64
++#define SB_LOG_MAX 48
 +
 +static SInt64 sb_handles;
 +static SInt32 sb_logged;
@@ -192,11 +192,48 @@ reports every check as denied. Source: xnu/sandbox/kern_nosandbox.c (ours, BSD-2
 +
 +SECURITY_READ_ONLY_LATE(static mac_policy_handle_t) sb_handle;
 +
++/*
++ * The "Quarantine" policy's calls about processes. On XNU Quarantine.kext marks the files that a
++ * quarantined process writes. Daemons ask for that at their start, and cfprefsd exits when the call fails,
++ * which stops powerd, opendirectoryd and login. Accepted here, and no file is ever marked. All other calls
++ * (labels of files, responsible processes) still fail with ENOPOLICY: "Quarantine is unavailable".
++ * Numbers: XNU 26.5's libquarantine (docs/DEVLOG.md 2026-12-23).
++ */
++static int
++qtn_syscall(proc_t p, int call, user_addr_t arg __unused)
++{
++	switch (call) {
++	case 0x54:      /* quarantine state of this process */
++	case 0x55:      /* and of another one */
++		return ENOATTR;         /* not quarantined */
++	case 0x57:      /* set it */
++		sb_log(p, call, "quarantine state accepted, NO file will be marked");
++		return 0;
++	default:
++		return ENOPOLICY;
++	}
++}
++
++SECURITY_READ_ONLY_EARLY(static struct mac_policy_ops) qtn_ops = {
++	.mpo_policy_syscall = qtn_syscall,
++};
++
++SECURITY_READ_ONLY_LATE(static struct mac_policy_conf) qtn_conf = {
++	.mpc_name = "Quarantine",
++	.mpc_fullname = "No quarantine: accepts process states, marks no files (darwin-rpi4-port)",
++	.mpc_ops = &qtn_ops,
++	.mpc_loadtime_flags = 0,
++	.mpc_runtime_flags = 0,
++};
++
++SECURITY_READ_ONLY_LATE(static mac_policy_handle_t) qtn_handle;
++
 +__startup_func
 +static void
 +sb_init(void)
 +{
-+	if (mac_policy_register(&sb_conf, &sb_handle, NULL) != 0) {
++	if (mac_policy_register(&sb_conf, &sb_handle, NULL) != 0 ||
++	    mac_policy_register(&qtn_conf, &qtn_handle, NULL) != 0) {
 +		panic("nosandbox: the MAC policy did not register");
 +	}
 +	printf("nosandbox: there is NO sandbox on this system; profiles are accepted and ignored\n");
