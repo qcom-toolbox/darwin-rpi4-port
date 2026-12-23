@@ -1100,3 +1100,9 @@ Regressions with this kernel, bootloader 52c3a952... and qemu-system-aarch64-pi4
 - QEMU on the four-partition layout, root disk0s4: U3-login 12/12 (-fast), U3 single-user 9/9 (-pi4).
 - Still no login on -pi4: a third run also ended its first attempt with login's 300 s limit.
 - **Later: U3-login 12/12 on the -pi4 QEMU** in a run of up to 55 minutes (raspi4b-20261223T112641Z-278539.log). login timed out twice (300 s each); getty restarted it and the third attempt gave the shell. So it is slow there, not stuck: in a sampled run login waited for root's record while opendirectoryd was computing.
+
+### 2026-12-23: drive written for the normal boot on the Pi
+
+- Partition 4 deleted and made again (offset 9513730048, 12000 MiB); written and read back: a4e56fe6...; partition 2 and both ends of partition 3 unchanged. (-Replace now tested for real.)
+- PIBOOT: american-pie.bin 52c3a952... (new), xnu-u3.bundle 824fd07b... (normal boot, what config.txt starts), xnu-u3s.bundle 11248e38... (single-user). The versions before: american-pie-old.bin, xnu-u3-old.bundle, config-old.txt.
+- Not booted on the Pi yet.
