@@ -1134,3 +1134,4 @@ On the Pi, first boot of the image: lsd used a whole core for more than 32 minut
 - `halt` works (QEMU resets instead of stopping: -no-reboot in the script, that change has not been run).
 - mk-u3-pi.sh with checked copies: ran, root 63e3c28d...
 - Not done: /System/Library/Perl is still missing (one Apple service runs a perl script).
+- On the four-partition layout: U3-login 12/12 on -fast and on -pi4 (second login attempt; raspi4b-20261223T141251Z-2208648.log), U3 single-user 9/9. PIBOOT staged: xnu-u3.bundle 956d7101..., xnu-u3s.bundle 0ba7e470.... The drive has NOT been written with this yet.
