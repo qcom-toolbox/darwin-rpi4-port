@@ -7,6 +7,11 @@ CC := $(TC)/bin/cc -mcpu=cortex-a72+nocrypto
 LIBS := CoreFoundation IOSurface IOMobileFramebuffer
 DYLIBS := $(LIBS:%=obj/%.dylib)
 
+all: gfxtest wlist
+
+wlist: wlist.c
+	$(CC) -O1 -Wall -fno-stack-protector -o $@ $< -Wl,-adhoc_codesign
+
 gfxtest: gfxtest.c $(DYLIBS)
 	$(CC) -O1 -Wall -fno-stack-protector -fno-builtin -o $@ $< $(DYLIBS) -Wl,-adhoc_codesign
 

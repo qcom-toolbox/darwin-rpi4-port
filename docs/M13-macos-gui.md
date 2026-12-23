@@ -21,14 +21,29 @@ their error messages and calls, or is in the cited Apple source; what is only as
 | File | Stands in for | What it does |
 |---|---|---|
 | PIEMacSurface | IOSurfaceRoot | shared pixel buffers with the calls that IOSurface.framework of 26.5 makes |
-| PIEMacDisplay | IOMobileFramebuffer | one display: the firmware's framebuffer; up to 4 layers put together by the CPU at each swap |
-| PIEMacInput | IOHIDSystem | session, default parameters and event queue calls; **no keyboard or mouse input yet** |
+| PIEMacDisplay | IOMobileFramebuffer | one display: the firmware's framebuffer; up to 4 layers put together by the CPU; each layer is copied at its swap |
+| PIEMacInput | IOHIDSystem, IOHIDEventService | session and event queue calls; a keyboard and a mouse service that WindowServer's own HID system reads |
 
 - IOHIDSystem must be a direct child of IOResources: IOKit.framework opens it by the path
   `IOService:/IOResources/IOHIDSystem`. Its property `HIDParameters` must have the defaults that Apple's driver sets
   (IOHIDFamily-2238.120.5, IOHIDSystem.cpp). Otherwise WindowServer asks the HID event system for them, which it serves
   itself, and waits for itself for ever.
 - QuartzCore's screen buffers ask for the memory region "PurpleGfxMem". It is accepted and ordinary memory is used.
+- **Two buffers.** WindowServer draws by turns into two full-screen buffers, into each only what changed since the last
+  frame, and never calls IOMobileFramebufferSwapDirtyRegion. What the other buffer got in between is missing (with a GPU
+  driver the GPU copies it): black areas. PIEMacDisplay completes a new buffer from the last one and copies the
+  changed lines of each frame into the others. It also keeps its own copy of each layer, because a frame that only moves
+  the pointer shows the main buffer again while WindowServer is already drawing in it.
+- **Two connections.** WindowServer opens the display twice: one connection owns layer 0 (the picture, two buffers by turns),
+  the other layer 1 (a 128x128 surface with the pointer). So the layers belong to the display, not to the connection.
+  Lines that did not change are found by comparing them and skipped before the colour conversion.
+- Calls 17, 40/41, 43 and 57 of IOSurface are not supported; nothing seen so far depends on them.
+- The display's size in millimetres (call 29) is two **floats**. With whole numbers there the dots per inch become
+  infinite, and ControlCenter sorts display modes for ever (a whole core, gigabytes of memory).
+- **Input.** WindowServer hosts the HID event system (hidd only serves preferences). It matches services with
+  `HIDServiceSupport` and loads `/System/Library/HIDPlugins/ServicePlugins/IOHIDEventServicePlugin.plugin`. The event
+  format is that of Apple's IOHIDFamily source. `IOTaskHasEntitlement` works in our kernel, `copyClientEntitlement`
+  always gives NULL. For tests: sysctl `kern.macinput` ("k USAGE DOWN", "m DX DY BUTTONS"); `kern.macframes=1` logs frames.
 - Accepted but without effect: the accessibility colour matrix (call 0x45), display notifications (0x48).
 - WindowServer (user 88) needs PRIV_WORK_INTERVAL, which XNU grants by entitlement: kern_nosandbox.c does the same.
 - Parts of these drivers are derived from ProjectMalum (MIT, (c) 2026 cam396); noted in the files.
@@ -37,14 +52,47 @@ their error messages and calls, or is in the cited Apple source; what is only as
 
 - The image needs XNU's pictures, translations, fonts and nib files, which the text-only image leaves out.
 - `libLaunchServicesSupport.dylib` is in the system cryptex with LZBITMAP compression: `tools/decmpfs.py` decodes it.
+- An app speaks a language when its LANGUAGE.lproj folder exists, also an empty one. 7z with a list of files leaves empty
+  folders out; then the login window shows raw text keys.
+- The rest of the system cryptex belongs under `/System/Cryptexes/OS`.
+- Setup Assistant and Language Chooser need Metal: skipped with `/var/db/.AppleSetupDone`; `tools/mac_user.py` makes the
+  user record (uid 501, admin) instead. The mark `;DisabledTags;SecureToken` keeps XNU from giving it a SecureToken.
+- `opendirectoryd` crashes after a correct password when its volume is not APFS (its SecureToken state stays NULL and is
+  used unchecked): the kernel tells it alone that HFS+ is "apfs" (patch 0012).
+- An extension that should be in a sandbox stops itself when the answer to "am I in one?" is no. kern_nosandbox.c
+  now remembers that a process accepted a profile, and passes that on to its children. Still nothing is enforced.
+- PlugInKit stops an extension whose process has no container ("plugin has invalid sandbox or container"): the kernel
+  keeps the container path that comes with a profile (sandbox calls 0, 4 and 51).
+- **Questions about a peer's signature.** The Dock and Spotlight compare the programs that call them with a "lightweight
+  code requirement": AMFI call 0x66, a DER dictionary of facts and operators. libxpc aborts when the call fails.
+  `xnu/sandbox/kern_pie_lwcr.c` evaluates it from the real signature; a fact or operator it does not know counts as "does
+  not match", and is logged ("lwcr: ..."). Test: `tests/lwcr/test_lwcr.py` (48 requirements, 200000 damaged ones).
+- SecurityAgent accepts only callers with CS_VALID and CS_PLATFORM_BINARY: patch 0009 sets them for system programs.
+- **No folder `/System/Volumes/Preboot`.** Before its service runs, CarbonCore registers "/" and that path as two volumes and
+  aborts when they are one. `init_featureflags` died of it at every boot; without its table every program reads the
+  feature flags from about 500 files.
+- First login: UserAccountUpdater runs first; its Dock part waits until lsd has registered every program. Then Setup
+  Assistant would run ("Your Mac has been updated"): `tools/mac_user.py` writes what it stores when all pages were seen.
+- coreauthd asks for biometrickitd without a pause when that service is missing: it stays in although there is no sensor.
+- `com.apple.DiskArbitration.diskarbitrationd.plist`: DADisableUnreadableNotification. Otherwise the desktop starts with
+  "The disk you attached was not readable" and a button "Initialize...", which on the Pi means the firmware's partition.
+- Apps need their whole bundle: with only the language folders the Dock shows crossed-out icons.
+- `userland/rc.server` (XNU runs `/etc/rc.server` at start): empties /tmp and /var/run, sets the clock to at least the
+  image's date (the Pi has no clock), gives a new home folder to its user.
+- 219 of the 465 agents of a login (iCloud, Siri, phone, Home ...) are left out: `tests/qemu/u3-agents-off.txt`.
+- XNU's own log is the best way to see what is wrong: `log show --last 5m --info --debug --predicate 'process == "..."'`.
 - `tools/hfs_grow.py` replays an image's journal and enlarges its volume. An image that was booted with writes must have
   its journal replayed before it is edited: the next boot replays the journal over the edits.
 
 ## Tests
 
 - `userland/gfxtest`: Apple's IOSurface and IOMobileFramebuffer frameworks against the drivers, without WindowServer.
+- QEMU's raspi4b has 2 GB, and its device tree describes only the part below 1 GB: XNU had 960 MB and swapped until
+  nothing answered. `PIE_RASPI4B_4GB=1` in the environment gives the -pi4 and -fast variants 4 GB (build/qemu.sh), and
+  `tests/qemu/run-u2.sh` tells the bootloader about the rest (`pieboot.addmem`). The Pi's own firmware reports all its memory.
+- `tests/qemu/mk-u3-gui.sh` builds the image.
 - `tests/qemu/screenshots.py`: pictures of QEMU's screen whenever it changes.
 
 ## Not done
 
-Keyboard and mouse input, GPU acceleration, display modes other than the one the firmware set, sleep.
+GPU acceleration, display modes other than the one the firmware set, sleep, sound. 

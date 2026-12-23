@@ -5,6 +5,7 @@
   dsc_dis.py CACHE_DIR images PATTERN          images whose path matches
   dsc_dis.py CACHE_DIR syms IMAGE PATTERN      symbols of one image (exports and locals it keeps)
   dsc_dis.py CACHE_DIR dis IMAGE SYMBOL [N]    disassemble N instructions (default: to the next symbol)
+  dsc_dis.py CACHE_DIR calls IMAGE PATTERN     direct calls (bl/b) in one image to functions that match
   dsc_dis.py CACHE_DIR addr ADDRESS [N]        image, nearest symbol and code around an unslid address
 Needs python3-capstone. Output is for study only; do not commit it.
 """
@@ -179,6 +180,21 @@ def main(v):
         nxt = next((s[0] for s in syms[k + 1:] if s[0] > syms[k][0]), syms[k][0] + 400)
         print(syms[k][1])
         dis(c, syms[k][0], int(v[5]) if len(v) > 5 else min(400, (nxt - syms[k][0]) // 4), syms)
+    elif v[2] == "calls":
+        t = next(s for s in c.segs_syms(c.image(v[3])[0])[0] if s[0] == "__TEXT")
+        names = {}
+        for i, (w,) in enumerate(struct.iter_unpack("<I", c.read(t[1], t[2] & ~3))):
+            if w & 0x7C000000 == 0x14000000:
+                pc = t[1] + 4 * i
+                a = pc + (((w & 0x3FFFFFF) ^ 0x2000000) - 0x2000000) * 4
+                if a not in names:
+                    try:
+                        names[a] = stub(c, a)
+                    except (SystemExit, struct.error):
+                        names[a] = "?"
+                n = names[a]
+                if "+0x0 " in n and re.search(v[4], n):
+                    print(f"{pc:#x} in {symbol_at(c, pc)}: {n}")
     elif v[2] == "addr":
         a, n = int(v[3], 16), int(v[4]) if len(v) > 4 else 12
         print(symbol_at(c, a))

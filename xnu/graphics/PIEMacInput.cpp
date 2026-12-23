@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // IOHIDSystem as XNU 26.5's WindowServer needs it to start: the shared page with the cursor, and the calls that
 // tell it about displays (boot-arg macgfx=1). Our own code; the calls and the page's layout are those of Apple's
-// published IOHIDFamily-2238.120.5 (IOHIDUserClient.cpp, IOHIDShared.h). No events arrive yet.
+// published IOHIDFamily-2238.120.5 (IOHIDUserClient.cpp, IOHIDShared.h). Below it, a keyboard and a mouse as
+// IOHIDEventService: what the HID event system inside WindowServer reads its events from.
 #include <IOKit/IOBSD.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IOKitKeysPrivate.h>
@@ -11,7 +12,11 @@
 #include <IOKit/IOUserClient.h>
 #include <libkern/c++/OSUnserialize.h>
 #include <sys/proc.h>
+#include <sys/sysctl.h>
 #include "PIEMacSurface.h"
+
+bool PIEInputUsage(uint32_t usage, int32_t value);      // for Drivers/usb/PIEUSBHID.cpp
+void PIEInputSync();
 
 struct EventSlot {
 	int32_t next, sema;
@@ -352,6 +357,359 @@ IOHIDSystem::newUserClient(task_t task, void *security, UInt32 type, OSDictionar
 	return kIOReturnSuccess;
 }
 
+// ---- Keyboard and mouse ----
+// Service, user client and queue element as in Apple's IOHIDFamily-2238.120.5 (IOHIDEventService.cpp,
+// IOHIDEventServiceUserClient.cpp, IOHIDEventData.h). The payloads are not in the published headers: they are what
+// IOHIDEventCreateKeyboardEvent, ...RelativePointerEvent, ...ButtonEvent and ...ScrollEvent of XNU 26.5 build.
+
+struct __attribute__((packed, aligned(4))) QueueElement {
+	uint64_t time, sender;
+	uint32_t options, attributes, count;
+};
+struct EventHead { uint32_t size, type, options; uint8_t depth, pad[3]; };
+struct KeyEvent { EventHead head; uint16_t page, usage; uint32_t down, flags; uint8_t presses, pad[3]; };
+struct ButtonEvent { EventHead head; uint32_t mask; int32_t pressure; uint8_t number, clicks, pad[2]; uint32_t down; };
+struct ScrollEvent { EventHead head; int32_t x, y, z; };               // 16.16
+struct PointerEvent { EventHead head; uint64_t x, y, z; uint32_t buttons, pad; };      // IEEE doubles
+static_assert(sizeof(QueueElement) == 28 && sizeof(KeyEvent) == 0x20 && sizeof(ButtonEvent) == 0x20);
+static_assert(sizeof(PointerEvent) == 0x30 && sizeof(ScrollEvent) == 0x1c);
+enum { kEventButton = 2, kEventKey = 3, kEventScroll = 6, kEventPointer = 17, kAbsolute = 1 };
+
+class IOHIDEventService final : public IOService {
+	OSDeclareDefaultStructors(IOHIDEventService)
+public:
+	bool setup(IOService *provider, bool keyboard);
+	IOReturn setProperties(OSObject *properties) override;
+	IOReturn newUserClient(task_t, void *, UInt32, OSDictionary *, IOUserClient **) override;
+};
+
+class IOHIDEventServiceUserClient final : public IOUserClient {
+	OSDeclareDefaultStructors(IOHIDEventServiceUserClient)
+public:
+	bool start(IOService *provider) override;
+	void stop(IOService *provider) override;
+	IOReturn clientClose() override;
+	void free() override;
+	IOService *getService() override { return service; }
+	IOReturn setProperties(OSObject *properties) override { return service->setProperties(properties); }
+	IOReturn clientMemoryForType(UInt32 type, IOOptionBits *options, IOMemoryDescriptor **memory) override;
+	IOReturn registerNotificationPort(mach_port_t port, UInt32 type, UInt32 refCon) override;
+	IOReturn externalMethod(uint32_t, IOExternalMethodArguments *, IOExternalMethodDispatch *, OSObject *, void *) override;
+	IOHIDEventService *service;
+	IOSharedDataQueue *queue;
+	bool               open;
+};
+
+OSDefineMetaClassAndStructors(IOHIDEventService, IOService)
+OSDefineMetaClassAndStructors(IOHIDEventServiceUserClient, IOUserClient)
+
+static IOLock *gInputLock;                              // everything below, and the clients' queue and open
+static IOHIDEventService *gKeyboard, *gMouse;
+static IOHIDEventServiceUserClient *gKeyboardClient, *gMouseClient;
+static uint8_t gDown[256];                              // keys of usage page 7
+static struct { int32_t x, y, wheel; uint32_t buttons, sent; } gPointer;
+
+bool
+IOHIDEventService::setup(IOService *provider, bool keyboard)
+{
+	OSObject *p = OSUnserialize(keyboard ?
+	    "{ PrimaryUsagePage = 1:32; PrimaryUsage = 6:32; DeviceUsagePairs = ({ DeviceUsagePage = 1:32; DeviceUsage = 6:32; });"
+	    " Product = \"Pi 4 USB keyboard\"; LocationID = 1:32; HIDVirtualDevice = .false.;"
+	    " Transport = \"USB\"; VendorID = 0:32; ProductID = 1:32; HIDServiceSupport = .true.;"
+	    " IOCFPlugInTypes = { \"7DDEECA8-A7B4-11DA-8A0E-0014519758EF\" = \"IOHIDFamily.kext/Contents/PlugIns/IOHIDLib.plugin\"; }; }" :
+	    "{ PrimaryUsagePage = 1:32; PrimaryUsage = 2:32; DeviceUsagePairs = ({ DeviceUsagePage = 1:32; DeviceUsage = 2:32; });"
+	    " Product = \"Pi 4 USB mouse\"; LocationID = 2:32; HIDVirtualDevice = .false.; HIDPointerButtonCount = 3:32;"
+	    " HIDPointerResolution = 26214400:32; HIDScrollResolution = 589824:32; HIDPointerAccelerationType = \"HIDMouseAcceleration\";"
+	    " HIDScrollAccelerationType = \"HIDMouseScrollAcceleration\";"
+	    " Transport = \"USB\"; VendorID = 0:32; ProductID = 2:32; HIDServiceSupport = .true.;"
+	    " IOCFPlugInTypes = { \"7DDEECA8-A7B4-11DA-8A0E-0014519758EF\" = \"IOHIDFamily.kext/Contents/PlugIns/IOHIDLib.plugin\"; }; }",
+	    nullptr);
+	OSDictionary *d = OSDynamicCast(OSDictionary, p);
+	bool ok = d && init(d) && attach(provider);
+	OSSafeReleaseNULL(p);
+	if (ok) {
+		registerService();
+	}
+	return ok;
+}
+
+IOReturn
+IOHIDEventService::setProperties(OSObject *properties)  // kept, not used
+{
+	OSDictionary *d = OSDynamicCast(OSDictionary, properties);
+	if (!d || d->getCount() > 64) {
+		return kIOReturnBadArgument;
+	}
+	OSObject *o = copyProperty("HIDEventServiceProperties");
+	OSDictionary *have = OSDynamicCast(OSDictionary, o);
+	OSDictionary *all = have ? OSDictionary::withDictionary(have) : OSDictionary::withCapacity(8);
+	bool ok = all && all->merge(d) && all->getCount() < 256 && setProperty("HIDEventServiceProperties", all);
+	OSSafeReleaseNULL(all);
+	OSSafeReleaseNULL(o);
+	return ok ? kIOReturnSuccess : kIOReturnNoMemory;
+}
+
+IOReturn
+IOHIDEventService::newUserClient(task_t task, void *id, UInt32 type, OSDictionary *, IOUserClient **out)
+{
+	// It delivers every key press, passwords too.
+	if (!IOTaskHasEntitlement(task, "com.apple.hid.system.user-access-service")) {
+		return kIOReturnNotPrivileged;
+	}
+	auto c = OSTypeAlloc(IOHIDEventServiceUserClient);
+	if (!c || !c->initWithTask(task, id, type, nullptr) || !c->attach(this)) {
+		OSSafeReleaseNULL(c);
+		return kIOReturnNoMemory;
+	}
+	if (!c->start(this)) {
+		c->detach(this);
+		c->release();
+		return kIOReturnNoMemory;
+	}
+	*out = c;
+	return kIOReturnSuccess;
+}
+
+bool
+IOHIDEventServiceUserClient::start(IOService *provider)
+{
+	service = OSDynamicCast(IOHIDEventService, provider);
+	queue = IOSharedDataQueue::withCapacity(16384);
+	setProperty(kIOUserClientDefaultLockingKey, kOSBooleanTrue);
+	setProperty(kIOUserClientDefaultLockingSetPropertiesKey, kOSBooleanTrue);
+	setProperty(kIOUserClientDefaultLockingSingleThreadExternalMethodKey, kOSBooleanTrue);
+	setProperty(kIOUserClientEntitlementsKey, kOSBooleanFalse);     // checked in newUserClient
+	return service && queue && IOUserClient::start(provider);
+}
+
+void
+IOHIDEventServiceUserClient::stop(IOService *provider)
+{
+	IOLockLock(gInputLock);
+	open = false;
+	if (gKeyboardClient == this) {
+		gKeyboardClient = nullptr;
+	}
+	if (gMouseClient == this) {
+		gMouseClient = nullptr;
+	}
+	IOLockUnlock(gInputLock);
+	IOUserClient::stop(provider);
+}
+
+IOReturn
+IOHIDEventServiceUserClient::clientClose()
+{
+	terminate();
+	return kIOReturnSuccess;
+}
+
+void
+IOHIDEventServiceUserClient::free()
+{
+	OSSafeReleaseNULL(queue);
+	IOUserClient::free();
+}
+
+IOReturn
+IOHIDEventServiceUserClient::clientMemoryForType(UInt32, IOOptionBits *options, IOMemoryDescriptor **memory)
+{
+	*options = 0;
+	*memory = queue->getMemoryDescriptor();         // a new reference
+	return *memory ? kIOReturnSuccess : kIOReturnNoMemory;
+}
+
+IOReturn
+IOHIDEventServiceUserClient::registerNotificationPort(mach_port_t port, UInt32, UInt32)
+{
+	IOLockLock(gInputLock);
+	queue->setNotificationPort(port);
+	IOLockUnlock(gInputLock);
+	return kIOReturnSuccess;
+}
+
+IOReturn
+IOHIDEventServiceUserClient::externalMethod(uint32_t call, IOExternalMethodArguments *a, IOExternalMethodDispatch *, OSObject *, void *)
+{
+	auto &slot = service == gKeyboard ? gKeyboardClient : gMouseClient;
+	IOReturn ret = kIOReturnUnsupported;
+	IOLockLock(gInputLock);
+	if (call == 0 && a->scalarInputCount == 1) {            // open
+		ret = !slot || slot == this ? kIOReturnSuccess : kIOReturnExclusiveAccess;
+		if (ret == kIOReturnSuccess && !isInactive()) {
+			slot = this;
+			open = true;
+		}
+	} else if (call == 1) {                                 // close
+		open = false;
+		slot = slot == this ? nullptr : slot;
+		ret = kIOReturnSuccess;
+	} else if (call == 3) {                                 // set an element: the keyboard's lights, not done
+		ret = kIOReturnSuccess;
+	}
+	IOLockUnlock(gInputLock);
+	IOLog("PIEInput: %s service, pid %d: call %u: %#x\n", service == gKeyboard ? "keyboard" : "mouse", proc_selfpid(), call, ret);
+	return ret;
+}
+
+// An integer as an IEEE double (the kernel does not use the floating-point registers).
+static uint64_t
+asDouble(int32_t v)
+{
+	if (!v) {
+		return 0;
+	}
+	uint64_t m = v < 0 ? -int64_t(v) : v, e = 63 - __builtin_clzll(m);
+	return (v < 0 ? 1ull << 63 : 0) | (1023 + e) << 52 | ((m << (52 - e)) & ((1ull << 52) - 1));
+}
+
+static QueueElement
+element(IOService *s, uint64_t now, uint32_t count, uint32_t options)
+{
+	QueueElement q = { now, s->getRegistryEntryID(), options, 0, count };
+	return q;
+}
+
+// From the USB driver: a usage has this value now (keys: 0 or 1; mouse axes: how far). Returns true when XNU
+// takes the event, so that the text console does not get it as well.
+bool
+PIEInputUsage(uint32_t usage, int32_t value)
+{
+	uint16_t page = usage >> 16, id = uint16_t(usage);
+	bool taken = false;
+	if (!gInputLock) {
+		return false;
+	}
+	IOLockLock(gInputLock);
+	if (page == 7 && id < 256) {
+		taken = gKeyboardClient && gKeyboardClient->open;
+		if (gDown[id] != (value != 0)) {
+			gDown[id] = value != 0;
+			if (taken) {
+				struct __attribute__((packed)) { QueueElement q; KeyEvent e; } m = {};
+				m.q = element(gKeyboard, mach_absolute_time(), 1, kAbsolute);
+				m.e.head.size = sizeof(m.e);
+				m.e.head.type = kEventKey;
+				m.e.head.options = kAbsolute;
+				m.e.page = page;
+				m.e.usage = id;
+				m.e.down = value != 0;
+				m.e.presses = 1;
+				gKeyboardClient->queue->enqueue(&m, sizeof(m));
+			}
+		}
+	} else if ((page == 1 && (id == 0x30 || id == 0x31 || id == 0x38)) || (page == 9 && id >= 1 && id <= 8)) {
+		taken = gMouseClient && gMouseClient->open;
+		if (page == 9) {
+			uint32_t bit = 1u << (id - 1);
+			gPointer.buttons = value ? gPointer.buttons | bit : gPointer.buttons & ~bit;
+		} else {
+			(id == 0x30 ? gPointer.x : id == 0x31 ? gPointer.y : gPointer.wheel) += value;
+		}
+	}
+	IOLockUnlock(gInputLock);
+	return taken;
+}
+
+// The end of a USB report: the mouse's axes and buttons as one event, with one child per button that changed.
+void
+PIEInputSync()
+{
+	struct __attribute__((packed)) {
+		QueueElement q;
+		PointerEvent e;
+		struct __attribute__((packed)) { QueueElement q; ButtonEvent e; } b[8];
+	} m = {};
+	struct __attribute__((packed)) { QueueElement q; ScrollEvent e; } w = {};
+	if (!gInputLock) {
+		return;
+	}
+	IOLockLock(gInputLock);
+	auto p = gPointer;
+	uint32_t changed = p.buttons ^ p.sent, n = 0;
+	gPointer = { 0, 0, 0, p.buttons, p.buttons };
+	if (gMouseClient && gMouseClient->open) {
+		uint64_t now = mach_absolute_time();
+		if (p.x || p.y || changed) {
+			for (uint32_t i = 0; i < 8; i++) {
+				if (changed >> i & 1) {
+					auto &b = m.b[n++];
+					uint32_t down = p.buttons >> i & 1;
+					b.q = element(gMouse, now, 1, kAbsolute);
+					b.e.head.size = sizeof(b.e);
+					b.e.head.type = kEventButton;
+					b.e.head.options = kAbsolute;
+					b.e.head.depth = 1;
+					b.e.mask = p.buttons;
+					b.e.pressure = down ? 0x10000 : 0;
+					b.e.number = uint8_t(i + 1);
+					b.e.clicks = 1;
+					b.e.down = down;
+				}
+			}
+			m.q = element(gMouse, now, 1 + n, 0);
+			m.e.head.size = sizeof(m.e);
+			m.e.head.type = kEventPointer;
+			m.e.x = asDouble(p.x);
+			m.e.y = asDouble(p.y);
+			m.e.buttons = p.buttons;
+			gMouseClient->queue->enqueue(&m, uint32_t(sizeof(m.q) + sizeof(m.e) + n * sizeof(m.b[0])));
+		}
+		if (p.wheel) {
+			w.q = element(gMouse, now, 1, 0);
+			w.e.head.size = sizeof(w.e);
+			w.e.head.type = kEventScroll;
+			w.e.y = p.wheel << 16;
+			gMouseClient->queue->enqueue(&w, sizeof(w));
+		}
+	}
+	IOLockUnlock(gInputLock);
+}
+
+// For tests without a USB keyboard (QEMU): sysctl kern.macinput="k USAGE DOWN" or "m DX DY BUTTONS", decimal, root only.
+static int
+testInput SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	char text[48] = "";
+	int error = sysctl_handle_string(oidp, text, sizeof(text), req);
+	if (error || !req->newptr) {
+		return error;
+	}
+	long v[3] = {};
+	const char *c = text + 1;
+	for (int i = 0; i < 3 && *c; i++) {
+		char *end;
+		v[i] = strtol(c, &end, 10);
+		c = end;
+	}
+	if (text[0] == 'k') {
+		PIEInputUsage(7u << 16 | uint16_t(v[0]), v[1] != 0);
+	} else if (text[0] == 'm') {
+		PIEInputUsage(1u << 16 | 0x30, int32_t(v[0]));
+		PIEInputUsage(1u << 16 | 0x31, int32_t(v[1]));
+		for (int i = 0; i < 3; i++) {
+			PIEInputUsage(9u << 16 | (i + 1), v[2] >> i & 1);
+		}
+		PIEInputSync();
+	} else {
+		return EINVAL;
+	}
+	return 0;
+}
+SYSCTL_PROC(_kern, OID_AUTO, macinput, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_LOCKED, nullptr, 0, testInput, "A",
+    "test: a key or mouse event for XNU");
+
+static bool
+startDevices(IOService *provider)
+{
+	gInputLock = IOLockAlloc();
+	auto k = OSTypeAlloc(IOHIDEventService), m = OSTypeAlloc(IOHIDEventService);
+	gKeyboard = k;
+	gMouse = m;
+	return gInputLock && k && m && k->setup(provider, true) && m->setup(provider, false);
+}
+
 bool
 PIEInputStart(IOService *provider)
 {
@@ -362,5 +720,5 @@ PIEInputStart(IOService *provider)
 		ok = false;
 	}
 	OSSafeReleaseNULL(s);
-	return ok;
+	return ok && startDevices(provider);
 }

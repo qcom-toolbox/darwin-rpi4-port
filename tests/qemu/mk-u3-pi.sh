@@ -4,10 +4,13 @@
 # and the root image for build/add-u2-partition.ps1.
 #   FULL=1: the same for the normal boot, from u3-full.img. The bundle for it is u3-full-hw.bundle;
 #   u3-hw.bundle (single-user mode) works on that root too.
+#   GUI=1: the same with XNU's GUI (M13), from u3-gui.img: u3-gui-hw.bundle, pi4-gui-sd.img (64 GB, sparse).
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 OUT=${OUT:-/root/build/u2}
-if [ -n "${FULL:-}" ]; then MB=${MB:-12000} SRC=u3-full.img N=u3-full-root; else MB=${MB:-8000} SRC=u3-sd.img N=u3-root; fi
+S=$OUT/pi4-sd.img CARD=32G
+if [ -n "${GUI:-}" ]; then MB=${MB:-28000} SRC=u3-gui.img N=u3-gui-root S=$OUT/pi4-gui-sd.img CARD=64G
+elif [ -n "${FULL:-}" ]; then MB=${MB:-12000} SRC=u3-full.img N=u3-full-root; else MB=${MB:-8000} SRC=u3-sd.img N=u3-root; fi
 PIROOT=${PIROOT:-/mnt/d/darwin-rpi4-work/macos-26.5/$N.hfs}
 P4=9073                                   # MiB: 1 + 1024 (PIBOOT) + 2048 (M9 root) + 6000 (U2 root)
 python3 "$REPO/bootloader/american-pie/mkbundle.py" -o "$OUT/u3-hw.bundle" \
@@ -16,8 +19,10 @@ cp "$OUT/u3-hw.bundle" "$REPO/out/u3-hw.bundle"
 python3 "$REPO/bootloader/american-pie/mkbundle.py" -o "$OUT/u3-full-hw.bundle" \
 	-k "$REPO/out/xnu/kernel.development.bcm2711" -a "debug=0x8 serial=3 -v panic_on_crash_disabled=1 rd=disk0s4" >/dev/null
 cp "$OUT/u3-full-hw.bundle" "$REPO/out/u3-full-hw.bundle"
-S=$OUT/pi4-sd.img
-rm -f "$S"; cp --sparse=always "$OUT/pi-sd.img" "$S"; truncate -s 32G "$S"
+python3 "$REPO/bootloader/american-pie/mkbundle.py" -o "$OUT/u3-gui-hw.bundle" \
+	-k "$REPO/out/xnu/kernel.development.bcm2711" -a "debug=0x8 serial=3 -v panic_on_crash_disabled=1 macgfx=1 rd=disk0s4" >/dev/null
+cp "$OUT/u3-gui-hw.bundle" "$REPO/out/u3-gui-hw.bundle"
+rm -f "$S"; cp --sparse=always "$OUT/pi-sd.img" "$S"; truncate -s $CARD "$S"
 printf 'start=%d, size=%d, type=af\n' $((P4 * 2048)) $((MB * 2048)) | sfdisk -q --append "$S"
 # Each copy must end without an error (a bare "wait" would hide it), and is read back.
 dd if="$OUT/$SRC" of="$S" bs=1M skip=1 seek=$P4 count="$MB" conv=notrunc,sparse status=none & A=$!
@@ -28,4 +33,4 @@ sfdisk -l "$S" | tail -4
 dd if="$PIROOT" bs=64k status=none | sha256sum | cut -c1-64 >"$OUT/$N.sha256" & B=$!
 a=$(dd if="$S" bs=1M skip=$P4 count="$MB" status=none | sha256sum | cut -c1-64); wait $B
 [ "$a" = "$(cat "$OUT/$N.sha256")" ] || { echo "the two copies differ" >&2; exit 1; }
-echo "root image $a"; ls -la "$PIROOT"; chmod a+r "$S" "$OUT/u3-hw.bundle" "$OUT/u3-full-hw.bundle"
+echo "root image $a"; ls -la "$PIROOT"; chmod a+r "$S" "$OUT"/u3-{hw,full-hw,gui-hw}.bundle

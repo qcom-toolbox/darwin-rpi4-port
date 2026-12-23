@@ -104,6 +104,7 @@ public:
 	SharedState  *state;
 	SurfaceInfo   info;
 	bool          global;
+	int32_t       writers;                          // for the frame log only
 };
 
 class PIESurfaceMapping final : public OSObject {
@@ -792,9 +793,11 @@ IOSurfaceRootUserClient::trapped(uint32_t index, uint64_t id, uint64_t a, uint64
 		}
 		break;
 	case 2:
+		__atomic_add_fetch(&s->writers, a & 1 ? 0 : 1, __ATOMIC_RELAXED);
 		seed = __atomic_load_n(&s->state->seed, __ATOMIC_ACQUIRE);
 		break;
 	case 3:                                         // bit 0: it was only read
+		__atomic_sub_fetch(&s->writers, a & 1 ? 0 : 1, __ATOMIC_RELAXED);
 		seed = a & 1 ? __atomic_load_n(&s->state->seed, __ATOMIC_ACQUIRE) :
 		    __atomic_add_fetch(&s->state->seed, 1, __ATOMIC_RELEASE);
 		break;
@@ -918,6 +921,12 @@ PIESurfaceDrop(PIESurfaceView &v)
 		v.object->release();
 	}
 	v = {};
+}
+
+int32_t
+PIESurfaceBusy(const PIESurfaceView &v)
+{
+	return __atomic_load_n(&static_cast<PIESurface *>(v.object)->writers, __ATOMIC_RELAXED);
 }
 
 IOReturn

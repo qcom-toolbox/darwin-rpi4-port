@@ -13,7 +13,7 @@ QEMU_COMMIT=d82d183997549b1c62836a19621dad1cb48fbaf5   # v11.1.4^{} (annotated t
 SRC=${QEMU_SRC:-$HOME/build/qemu-$QEMU_TAG}
 PREFIX=${QEMU_PREFIX:-$HOME/opt/qemu-$QEMU_TAG}
 
-sudo apt-get install -y -q git build-essential ninja-build pkg-config python3-venv \
+[ -n "${NO_APT:-}" ] || sudo apt-get install -y -q git build-essential ninja-build pkg-config python3-venv \
     libglib2.0-dev libpixman-1-dev flex bison libslirp-dev
 
 if [ ! -d "$SRC/.git" ]; then
@@ -33,13 +33,22 @@ make install
 # AES, SHA or PMULL traps as it does on the Pi. tests/qemu/run-raspi4b.sh uses it when present.
 F=$SRC/target/arm/tcg/cpu64.c
 P=$SRC/hw/arm/bcm2835_peripherals.c
-restore() { git -C "$SRC" checkout -q -- target/arm/tcg/cpu64.c hw/arm/bcm2835_peripherals.c hw/sd/sd.c target/arm/helper.c target/arm/tcg/pauth_helper.c; }
+B=$SRC/hw/arm/raspi4b.c
+restore() { git -C "$SRC" checkout -q -- target/arm/tcg/cpu64.c hw/arm/bcm2835_peripherals.c hw/sd/sd.c target/arm/helper.c target/arm/tcg/pauth_helper.c hw/arm/raspi4b.c; }
 trap restore EXIT
+# QEMU's raspi4b has 2 GB, too little for XNU's desktop: with PIE_RASPI4B_4GB=1 in the environment both variants
+# below have 4 GB, of which the part up to the device registers at 0xfc000000 can be used.
+more_ram() {
+	sed -i 's|^    rmc->board_rev = 0xb03115; .*|    rmc->board_rev = getenv("PIE_RASPI4B_4GB") ? 0xc03115 : 0xb03115;|;s|ram_size - UPPER_RAM_BASE);|MIN(ram_size, 0xfc000000) - UPPER_RAM_BASE);|' "$B"
+	[ "$(git -C "$SRC" diff --numstat -- hw/arm/raspi4b.c | cut -f1)" = 2 ] || { echo "RAM patch did not apply" >&2; exit 1; }
+}
+more_ram
 sed -i '/^static void aarch64_a72_initfn/,/^}/s/ID_AA64ISAR0, 0x00011120/ID_AA64ISAR0, 0x00010000/' "$F"
 [ "$(git -C "$SRC" diff --numstat -- target/arm/tcg/cpu64.c | cut -f1)" = 1 ] || { echo "a72 crypto patch did not apply" >&2; exit 1; }
 make -j"$(nproc)"
 install -m 755 qemu-system-aarch64 "$PREFIX/bin/qemu-system-aarch64-pi4"
 restore
+more_ram
 
 # A third binary for finding problems faster, NOT for acceptance: its A72 also has what Apple's arm64e code
 # uses (PAC, LSE, RCPC, FCMA, JSCVT, FP16, DotProd, crypto), so nothing traps into xnu/a72. PAC stays

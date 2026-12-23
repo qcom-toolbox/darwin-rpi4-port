@@ -1,0 +1,25 @@
+darwin-rpi4 M13: opendirectoryd is told that its HFS+ volume is APFS
+
+XNU checks a password, finds it right, and then looks at the list of SecureToken users. That state is
+only set up when statfs() says "apfs"; otherwise its pointer stays NULL and opendirectoryd crashes.
+
+--- a/xnu/bsd/vfs/vfs_syscalls.c
++++ b/xnu/bsd/vfs/vfs_syscalls.c
+@@ -3890,6 +3890,17 @@
+ 		/* This process does not want to see a seperate data volume mountpoint */
+ 		strlcpy(&sfsp->f_mntonname[0], "/", sizeof("/"));
+ 	}
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++	/*
++	 * darwin-rpi4 M13: XNU's opendirectoryd keeps its SecureToken state on APFS volumes only, and after
++	 * a correct password it uses that state without checking that there is any (NULL lock in PlistFile's
++	 * sepCredential_list_credentials). There is no APFS here, so this one program is told that HFS+ is it.
++	 */
++	if (!strcmp(p->p_comm, "opendirectoryd") && kauth_cred_issuser(vfs_context_ucred(ctxp)) &&
++	    !strcmp(sfsp->f_fstypename, "hfs")) {
++		strlcpy(sfsp->f_fstypename, "apfs", sizeof(sfsp->f_fstypename));
++	}
++#endif
+ 	error = copyout(sfsp, uap->buf, sizeof(*sfsp));
+ 	vnode_put(vp);
+ 

@@ -1,27 +1,59 @@
 darwin-rpi4 M12 U3: SIP-flagged system programs with a signature are CS_SIGNED, so exec does not wait for
-taskgated (which could then never start itself).
+taskgated (which could then never start itself). With Apple's platform identifier in the signature they are also
+CS_PLATFORM_BINARY for whoever asks (csops): SecurityAgent takes orders only from such programs. The kernel's own
+rules for platform tasks (task_set_platform_binary) stay off.
 
---- a/xnu/bsd/kern/kern_pie_trust.c	2026-12-23 00:27:38.118927845 +0100
-+++ b/xnu/bsd/kern/kern_pie_trust.c	2026-12-23 00:27:38.120673456 +0100
-@@ -30,6 +30,7 @@
+--- a/xnu/bsd/kern/kern_pie_trust.c	2026-12-23 23:32:53.103078643 +0100
++++ b/xnu/bsd/kern/kern_pie_trust.c	2026-12-23 23:32:53.105576998 +0100
+@@ -30,6 +30,8 @@
  
  extern bool amfi_builtin_xml_has_true(const char *xml, size_t len, const char *key);
  bool pie_trust_proc_entitlement(proc_t p, const char *name);
 +bool pie_trust_system_file(struct vnode *vp, off_t offset);
++struct cs_blob *pie_trust_proc_blob(proc_t p);
  
  static LCK_GRP_DECLARE(pie_trust_grp, "pie_trust");
  static LCK_RW_DECLARE(pie_trust_lock, &pie_trust_grp);
-@@ -96,7 +97,8 @@
- 		return false;
+@@ -84,19 +86,32 @@
+ 	return pie_trust_cdhash(csblob_get_cdhash(blob));
+ }
+ 
+-bool
+-pie_trust_proc_entitlement(proc_t p, const char *name)
++/* The signature of a running program, when its entitlements count; or NULL. */
++struct cs_blob *
++pie_trust_proc_blob(proc_t p)
+ {
+ 	struct cs_blob *blob;
+-	void *entitlements = NULL;
+-	size_t len = 0;
+ 
+ 	if ((proc_getcsflags(p) & (CS_VALID | CS_SIGNED | CS_DEBUGGED)) != (CS_VALID | CS_SIGNED) ||
+ 	    (p->p_lflag & P_LTRACED) != 0) {
+-		return false;
++		return NULL;
  	}
  	blob = csproc_get_blob(p);
 -	if (!pie_trust_blob(blob)) {
 +	if (!pie_trust_blob(blob) && !(p->p_textvp != NULLVP && blob == ubc_cs_blob_get(p->p_textvp, -1, -1, p->p_textoff) &&
 +	    pie_trust_system_file(p->p_textvp, p->p_textoff))) {
++		return NULL;
++	}
++	return blob;
++}
++
++bool
++pie_trust_proc_entitlement(proc_t p, const char *name)
++{
++	struct cs_blob *blob = pie_trust_proc_blob(p);
++	void *entitlements = NULL;
++	size_t len = 0;
++
++	if (blob == NULL) {
  		return false;
  	}
  	if (csblob_get_entitlements(blob, &entitlements, &len) != 0 || len <= sizeof(CS_GenericBlob)) {
-@@ -191,6 +193,40 @@
+@@ -191,6 +206,40 @@
  
  #if CONFIG_MACF
  
@@ -62,7 +94,7 @@ taskgated (which could then never start itself).
  static bool
  pie_trust_vnode(struct vnode *vp)
  {
-@@ -244,7 +280,7 @@
+@@ -244,7 +293,7 @@
      struct label *scriptvnodelabel __unused, struct label *execlabel __unused,
      struct proc *p, void *macpolicyattr __unused, size_t macpolicyattrlen __unused)
  {
@@ -71,12 +103,21 @@ taskgated (which could then never start itself).
  }
  
  static int
-@@ -257,6 +293,8 @@
+@@ -254,9 +303,17 @@
+     struct label *execlabel __unused, u_int *csflags, void *macpolicyattr __unused,
+     size_t macpolicyattrlen __unused, int *disjointp)
+ {
++	struct cs_blob *blob;
++
  	if (pie_trust_exec(p, vp, offset)) {
  		*csflags |= CS_SIGNED | CS_HARD | CS_KILL | CS_RESTRICT;
  		*disjointp = 1;
 +	} else if (pie_trust_system_file(vp, offset)) {
 +		*csflags |= CS_SIGNED;
++		blob = ubc_cs_blob_get(vp, -1, -1, offset);
++		if (blob != NULL && csblob_get_code_directory(blob)->platform != 0) {
++			*csflags |= CS_PLATFORM_BINARY;         // Apple's; SecurityAgent and others ask for it
++		}
  	}
  	return 0;
  }

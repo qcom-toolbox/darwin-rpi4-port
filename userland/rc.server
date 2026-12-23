@@ -1,0 +1,17 @@
+#!/bin/sh
+# launchd runs /etc/rc.server at each boot, after its own dirs_cleaner. That one empties /tmp and /var/run by
+# swapping them with new folders (RENAME_SWAP), which only APFS can do: on HFS+ everything stays, also
+# markers like /var/run/com.apple.logind.didRunThisBoot, with which logind starts no graphical session.
+# Sockets stay: launchd has made some of them already.
+/usr/bin/find -x /private/var/run /private/tmp /private/var/boot -mindepth 1 -type f -delete
+/usr/bin/find -x /private/tmp -mindepth 1 -delete
+# The Pi has no clock that runs without power. The time of this file is closer than 1970.
+now=$(/bin/date +%s) least=$(/usr/bin/stat -f %m /private/etc/rc.server)
+[ "$now" -lt "$least" ] && /bin/date -f %s "$least" >/dev/null
+# A home folder that was made on another computer (tools/mac_user.py) is given to its user.
+for h in /Users/*; do
+	if [ -f "$h/.new-home" ]; then
+		/usr/sbin/chown -R "$(/bin/cat "$h/.new-home")" "$h" && /bin/rm "$h/.new-home"
+	fi
+done
+exit 0

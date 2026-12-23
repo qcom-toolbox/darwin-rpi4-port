@@ -10,8 +10,14 @@ security.cryptexd                         dies in libimage4 like kmutil, restart
 Kerberos.digest-service                   exits with an error after 6 s of a whole core, restarts for ever
 kernelmanagerd                            kmutil panics in libimage4: no Image4 chip data
 endpointsecurity.endpointsecurityd        needs the EndpointSecurity kext
+sandboxd                                  needs the Sandbox kext; asks for its patterns for ever, 60 % of a core
+scsid                                     needs Apple's SCSI kext; keeps looking for it
 iomfb_bics_daemon                         Apple's display controller
 iomfb_fdr_loader
+icloud.findmydeviced                      iCloud; no account and no network at first
+mobileactivationd                         Apple's activation server and a Secure Enclave; dies and restarts for ever
+rapportd                                  Continuity between Apple devices
+rtcreportingd                             usage reports to Apple
 bluetoothd
 bluetoothuiservice
 airportd                                  Wi-Fi
@@ -19,7 +25,6 @@ wifiFirmwareLoader
 wifianalyticsd
 wifip2pd
 wifivelocityd
-biometrickitd
 AirPlayXPCHelper
 corebrightnessd
 displaypolicyd
@@ -37,6 +42,8 @@ cmio.registerassistantservice
 
 # Die at their start, cause not looked into
 warmd
+
+nehelper                                  computes its list of tracking domains again at each boot: 9 minutes of a core on the Pi
 
 # Work, but cost much time on this machine and do nothing for a text login
 ReportCrash.Root                          70% of a CPU for minutes; the kernel prints crashes itself (patch 0008)
@@ -68,7 +75,6 @@ symptomsd-diag
 modelmanagerd
 aned
 security.xprotectd
-iconservices.iconservicesd
 apsd
 adid
 fairplayd

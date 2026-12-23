@@ -12,9 +12,10 @@
 #include <pexpert/pexpert.h>
 #include <sys/kauth.h>
 #include <sys/proc.h>
+#include <sys/sysctl.h>
 #include "PIEMacSurface.h"
 
-static constexpr unsigned kLayers = 4;
+static constexpr unsigned kLayers = 4, kBuffers = 4;
 static constexpr uint32_t kSwapSize = 0x588;
 static constexpr uint32_t kBGRA = 'BGRA', kHalf = 'RGhA', kX2R10 = 'l10r', kX2R10b = 'w30r';
 enum { oTicket = 0x98, oSurface = 0x9c, oSource = 0xac, oDest = 0x10c, oUpdated = 0x14c, oDisabled = 0x150, oTransform = 0x15c };
@@ -26,17 +27,32 @@ struct Layer {
 	PIESurfaceView surface;
 	Rect           from, to;
 };
+// A layer of the screen. WindowServer opens the display twice, once for the picture (layer 0) and once for the
+// pointer (layer 1, 128x128), so the layers belong to the display; a connection only sets some of them.
+struct Slot {
+	Layer          now;
+	const void    *client;                          // the connection that set it last
+	uint32_t      *copy;                            // its pixels (to.w x to.h) when it was handed over
+	uint8_t       *raw;                             // of a full-screen buffer also the bytes as they came
+	size_t         rawSize;
+	uint32_t       rawFormat;
+	PIESurfaceView buffers[kBuffers];               // the program's full-screen buffers; retained, not counted as in use
+};
+
+static int gLogFrames;
+SYSCTL_INT(_kern, OID_AUTO, macframes, CTLFLAG_RW | CTLFLAG_LOCKED, &gLogFrames, 0, "log every frame of the XNU display");
 
 class IOMobileFramebuffer final : public IOService {
 	OSDeclareDefaultStructors(IOMobileFramebuffer)
 public:
 	bool start(IOService *provider) override;
 	IOReturn newUserClient(task_t, void *, UInt32, OSDictionary *, IOUserClient **) override;
-	void show(const Layer *layers);
+	void show(int32_t from, int32_t to);            // with the lock held
 	uint32_t width, height, pitch, id;
 	bool     on;
+	IOLock  *lock;                                  // one call at a time, from all connections
+	Slot     slots[kLayers];
 private:
-	IOLock             *lock;
 	IOMemoryDescriptor *memory;
 	IOMemoryMap        *mapping;
 	uint8_t            *screen;
@@ -55,12 +71,14 @@ public:
 private:
 	IOReturn method(uint32_t selector, IOExternalMethodArguments *a);
 	IOReturn swap(const uint8_t *in);
+	size_t copySize() { return size_t(display->width) * display->height * 4; }
+	void leave();
+	bool isBuffer(const PIESurfaceView &s);
 	task_t               owner;
 	IOMobileFramebuffer *display;
-	IOLock              *gate;
-	Layer                layers[kLayers];
 	uint32_t             ticket, done, shown;
 	uint64_t             told[2];
+	uint32_t            *line;
 	bool                 shut;
 };
 
@@ -125,10 +143,38 @@ half8(uint16_t h)       // half float, 0.0 to 1.0, already in the display's enco
 	return uint32_t(((1024 + m) * 255 + (1 << (24 - e))) >> (25 - e));
 }
 
-static void
-blend(uint32_t *out, const Layer &l, uint32_t row)
+// The kernel's memcmp goes byte by byte, too slow for whole pictures. Count: a multiple of 8.
+static bool
+sameBytes(const void *a, const void *b, size_t count)
 {
-	const uint8_t *in = l.surface.bytes + l.surface.offset + uint64_t(row) * l.surface.pitch;
+	const uint64_t *p = static_cast<const uint64_t *>(a), *q = static_cast<const uint64_t *>(b), *end = p + count / 8;
+	for (; end - p >= 4; p += 4, q += 4) {
+		if ((p[0] ^ q[0]) | (p[1] ^ q[1]) | (p[2] ^ q[2]) | (p[3] ^ q[3])) {
+			return false;
+		}
+	}
+	for (; p < end; p++, q++) {
+		if (*p != *q) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static const uint8_t *
+rowOf(const PIESurfaceView &s, uint32_t row)
+{
+	return s.bytes + s.offset + uint64_t(row) * s.pitch;
+}
+
+// One line of a layer's surface, scaled to its place on the screen.
+static void
+fetch(uint32_t *out, const Layer &l, const uint8_t *in)
+{
+	if (l.surface.format == kBGRA && l.from.w == l.to.w) {
+		bcopy(in + 4 * uint64_t(l.from.x), out, size_t(l.to.w) * 4);
+		return;
+	}
 	for (int32_t x = 0; x < l.to.w; x++) {
 		uint32_t sx = l.from.x + (l.from.w == l.to.w ? x : int32_t(int64_t(x) * l.from.w / l.to.w)), c;
 		if (l.surface.format == kHalf) {
@@ -140,10 +186,18 @@ blend(uint32_t *out, const Layer &l, uint32_t row)
 				c = 0xff000000 | (c >> 22 & 255) << 16 | (c >> 12 & 255) << 8 | (c >> 2 & 255);
 			}
 		}
-		uint32_t a = c >> 24;
+		out[x] = c;
+	}
+}
+
+static void
+blend(uint32_t *out, const uint32_t *in, int32_t count)
+{
+	for (int32_t x = 0; x < count; x++) {
+		uint32_t c = in[x], a = c >> 24;
 		if (a == 255) {
 			out[x] = c;
-		} else if (a || c) {
+		} else if (c) {
 			uint32_t old = out[x], n = 255 - a, r = 0xff000000;
 			for (unsigned s = 0; s < 24; s += 8) {
 				uint32_t t = (c >> s & 255) + ((old >> s & 255) * n + 127) / 255;
@@ -155,28 +209,28 @@ blend(uint32_t *out, const Layer &l, uint32_t row)
 }
 
 void
-IOMobileFramebuffer::show(const Layer *layers)
+IOMobileFramebuffer::show(int32_t from, int32_t to)
 {
-	IOLockLock(lock);
 	if (!taken) {
 		taken = true;
 		getPlatform()->setConsoleInfo(nullptr, kPEReleaseScreen);      // the text console stops drawing (serial goes on)
+		from = 0;
+		to = int32_t(height);
 	}
-	for (uint32_t y = 0; y < height; y++) {
+	for (int32_t y = from; y < to; y++) {
 		for (uint32_t x = 0; x < width; x++) {
 			line[x] = 0xff000000;
 		}
 		for (unsigned i = 0; on && i < kLayers; i++) {
-			const Layer &l = layers[i];
-			int32_t r = int32_t(y) - l.to.y;
+			const Layer &l = slots[i].now;
+			int32_t r = y - l.to.y;
 			if (l.surface.object && r >= 0 && r < l.to.h) {
-				blend(line + l.to.x, l, l.from.y + uint32_t(int64_t(r) * l.from.h / l.to.h));
+				blend(line + l.to.x, slots[i].copy + size_t(r) * l.to.w, l.to.w);
 			}
 		}
 		bcopy(line, screen + uint64_t(y) * pitch, width * 4);
 	}
 	OSSynchronizeIO();
-	IOLockUnlock(lock);
 }
 
 bool
@@ -187,38 +241,141 @@ IOMobileFramebufferUserClient::initWithTask(task_t task, void *security, UInt32 
 	}
 	owner = task;
 	task_reference(owner);
-	gate = IOLockAlloc();
-	return gate;
+	return true;
 }
 
 bool
 IOMobileFramebufferUserClient::start(IOService *provider)
 {
 	display = OSDynamicCast(IOMobileFramebuffer, provider);
-	return display && IOUserClient::start(provider);
+	line = display ? static_cast<uint32_t *>(IOMallocData(display->width * 4)) : nullptr;
+	return line && IOUserClient::start(provider);
+}
+
+static void
+forgetBuffers(Slot &slot)
+{
+	for (auto &b : slot.buffers) {
+		OSSafeReleaseNULL(b.object);
+	}
+}
+
+// With the lock held: this connection's layers are not shown any more. The picture stays until the next frame.
+void
+IOMobileFramebufferUserClient::leave()
+{
+	for (auto &s : display->slots) {
+		if (s.client == this) {
+			PIESurfaceDrop(s.now.surface);
+			forgetBuffers(s);
+			s.client = nullptr;
+		}
+	}
 }
 
 IOReturn
 IOMobileFramebufferUserClient::clientClose()
 {
-	IOLockLock(gate);
+	IOLockLock(display->lock);
 	shut = true;
-	for (auto &l : layers) {
-		PIESurfaceDrop(l.surface);
-	}
-	IOLockUnlock(gate);
+	leave();
+	IOLockUnlock(display->lock);
 	terminate();
 	return kIOReturnSuccess;
+}
+
+// WindowServer's software compositor draws the screen into two buffers by turns, but into each only what changed
+// since the last frame. What the other one got in between is missing (with a GPU driver, the GPU copies it). Seen as
+// black areas that come and go. So: a buffer that is new is completed from the last one, and each frame's changed
+// lines are copied into all other buffers.
+bool
+IOMobileFramebufferUserClient::isBuffer(const PIESurfaceView &s)
+{
+	return s.object && s.width == display->width && s.height == display->height;
+}
+
+static bool
+sameShape(const PIESurfaceView &a, const PIESurfaceView &b)
+{
+	return a.width == b.width && a.height == b.height && a.pitch == b.pitch && a.format == b.format;
+}
+
+static void
+completeBuffer(Slot &slot, const PIESurfaceView &s, const PIESurfaceView &last)
+{
+	PIESurfaceView *place = &slot.buffers[kBuffers - 1];
+	for (auto &b : slot.buffers) {
+		if (b.object == s.object) {
+			return;
+		}
+	}
+	for (auto &b : slot.buffers) {
+		if (b.object && !sameShape(b, s)) {
+			OSSafeReleaseNULL(b.object);
+		}
+	}
+	for (auto &b : slot.buffers) {
+		if (!b.object) {
+			place = &b;
+			break;
+		}
+	}
+	OSSafeReleaseNULL(place->object);
+	*place = s;
+	place->object->retain();
+	if (!last.object || !sameShape(s, last) || last.object == s.object) {
+		return;
+	}
+	unsigned words = s.format == kHalf ? 2 : 1;             // what was never drawn is zero, also its alpha
+	for (uint32_t y = 0; y < s.height; y++) {
+		uint32_t *to = reinterpret_cast<uint32_t *>(const_cast<uint8_t *>(s.bytes) + s.offset + uint64_t(y) * s.pitch);
+		const uint32_t *from = reinterpret_cast<const uint32_t *>(last.bytes + last.offset + uint64_t(y) * last.pitch);
+		for (uint32_t x = 0; x < s.width * words; x += words) {
+			if (!to[x] && !to[x + words - 1]) {
+				to[x] = from[x];
+				to[x + words - 1] = from[x + words - 1];
+			}
+		}
+	}
+}
+
+static void
+carryOver(Slot &slot, const PIESurfaceView &s, int32_t from, int32_t to)
+{
+	for (auto &b : slot.buffers) {
+		if (b.object && b.object != s.object && sameShape(b, s)) {
+			for (int32_t y = from; y < to; y++) {
+				uint64_t at = uint64_t(y) * s.pitch;
+				bcopy(s.bytes + s.offset + at, const_cast<uint8_t *>(b.bytes) + b.offset + at, s.width * size_t(s.format == kHalf ? 8 : 4));
+			}
+		}
+	}
+}
+
+static uint8_t *
+rawCopy(Slot &slot, size_t size)
+{
+	if (slot.rawSize != size) {
+		if (slot.raw) {
+			IOFreeData(slot.raw, slot.rawSize);
+		}
+		slot.raw = static_cast<uint8_t *>(IOMallocData(size));
+		slot.rawSize = slot.raw ? size : 0;
+		slot.rawFormat = 0;
+	}
+	return slot.raw;
 }
 
 void
 IOMobileFramebufferUserClient::free()
 {
-	for (auto &l : layers) {
-		PIESurfaceDrop(l.surface);
-	}
-	if (gate) {
-		IOLockFree(gate);
+	if (display) {
+		IOLockLock(display->lock);
+		leave();
+		IOLockUnlock(display->lock);
+		if (line) {
+			IOFreeData(line, display->width * 4);
+		}
 	}
 	if (owner) {
 		task_deallocate(owner);
@@ -265,19 +422,90 @@ IOMobileFramebufferUserClient::swap(const uint8_t *in)
 			PIESurfaceDrop(s);
 		}
 	}
+	// The program draws on in a surface that it has shown before; a frame that only moves the cursor must not let
+	// that be seen. So each layer is copied here, once, and the screen is made of the copies. Only lines that
+	// changed are drawn again.
+	int32_t from = int32_t(display->height), to = 0;
+	auto changed = [&](int32_t y0, int32_t y1) { from = y0 < from ? y0 : from; to = y1 > to ? y1 : to; };
 	for (unsigned i = 0; i < kLayers; i++) {
-		if ((updated | disabled) >> i & 1) {
-			PIESurfaceDrop(layers[i].surface);
-			layers[i] = next[i];
+		if (!((updated | disabled) >> i & 1)) {
+			continue;
 		}
+		Slot &slot = display->slots[i];
+		Layer &l = slot.now, &n = next[i];
+		if (slot.client != this) {
+			forgetBuffers(slot);
+			slot.client = this;
+			slot.rawFormat = 0;
+		}
+		bool same = l.surface.object && n.surface.object && !memcmp(&l.to, &n.to, sizeof(l.to));
+		if (!same && l.surface.object) {
+			changed(l.to.y, l.to.y + l.to.h);
+		}
+		if (n.surface.object && !slot.copy && !(slot.copy = static_cast<uint32_t *>(IOMallocData(copySize())))) {
+			PIESurfaceDrop(n.surface);
+		}
+		if (n.surface.object) {
+			bool buffer = isBuffer(n.surface) && n.from.w == int32_t(display->width) && n.from.h == int32_t(display->height) &&
+			    !memcmp(&n.from, &n.to, sizeof(n.to));
+			int32_t first = n.to.h, end = 0;
+			if (buffer) {
+				completeBuffer(slot, n.surface, l.surface);
+			}
+			// For the full-screen buffers also the lines as they came: most have not changed, which is seen
+			// at once then, without converting their colours.
+			size_t rowBytes = size_t(n.surface.width) * (n.surface.format == kHalf ? 8 : 4);
+			uint8_t *raw = buffer && !(rowBytes & 7) ? rawCopy(slot, rowBytes * n.surface.height) : nullptr;
+			bool rawSame = raw && same && slot.rawFormat == n.surface.format;
+			for (int32_t y = 0; y < n.to.h; y++) {
+				uint32_t *out = slot.copy + size_t(y) * n.to.w;
+				const uint8_t *in = rowOf(n.surface, n.from.y + uint32_t(int64_t(y) * n.from.h / n.to.h));
+				if (raw) {
+					uint8_t *kept = raw + size_t(y) * rowBytes;
+					if (rawSame && sameBytes(kept, in, rowBytes)) {
+						continue;
+					}
+					bcopy(in, kept, rowBytes);
+					in = kept;
+				}
+				fetch(line, n, in);
+				if (!same || memcmp(out, line, size_t(n.to.w) * 4)) {
+					bcopy(line, out, size_t(n.to.w) * 4);
+					changed(n.to.y + y, n.to.y + y + 1);
+					first = y < first ? y : first;
+					end = y + 1;
+				}
+			}
+			slot.rawFormat = raw ? n.surface.format : 0;
+			if (buffer) {
+				carryOver(slot, n.surface, first, end);
+			}
+		}
+		PIESurfaceDrop(l.surface);
+		l = n;
 	}
-	display->show(layers);
+	display->show(from, to);
+	if (gLogFrames) {
+		clock_sec_t sec;
+		clock_usec_t us;
+		clock_get_system_microtime(&sec, &us);
+		IOLog("PIEDisplay: %lu.%03u frame %u: layers 0x%x off 0x%x, surfaces %u %u %u %u, lines %d to %d\n", (unsigned long)sec, us / 1000,
+		    word(oTicket), updated, disabled, word(oSurface), word(oSurface + 4), word(oSurface + 8), word(oSurface + 12), from, to);
+	}
 	done = word(oTicket);
 	if (shown++ < 6) {
 		IOLog("PIEDisplay: frame %u: layers 0x%x off 0x%x, surfaces %u %u %u %u, transform %u\n", done, updated, disabled,
-		    layers[0].surface.id, layers[1].surface.id, layers[2].surface.id, layers[3].surface.id, word(oTransform));
+		    word(oSurface), word(oSurface + 4), word(oSurface + 8), word(oSurface + 12), word(oTransform));
 	}
 	return kIOReturnSuccess;
+}
+
+// A whole number as the bits of a float: the kernel does not use the floating point registers. 0 < n < 2^24
+static uint32_t
+floatBits(uint32_t n)
+{
+	int top = 31 - __builtin_clz(n);
+	return uint32_t(127 + top) << 23 | (n << (23 - top) & 0x7fffff);
 }
 
 IOReturn
@@ -316,7 +544,7 @@ IOMobileFramebufferUserClient::method(uint32_t selector, IOExternalMethodArgumen
 			return kIOReturnBadArgument;
 		}
 		display->on = in[0];
-		display->show(layers);
+		display->show(0, int32_t(display->height));
 		return kIOReturnSuccess;
 	case 18:                                        // the main display
 		if (no < 1) {
@@ -324,8 +552,8 @@ IOMobileFramebufferUserClient::method(uint32_t selector, IOExternalMethodArgumen
 		}
 		out[0] = 1;
 		return kIOReturnSuccess;
-	case 29: {                                      // size in mm, at 96 dpi
-		uint32_t mm[2] = {display->width * 254 / 960, display->height * 254 / 960};
+	case 29: {                                      // size in mm, at 96 dpi; two floats
+		uint32_t mm[2] = {floatBits(display->width * 254 / 960), floatBits(display->height * 254 / 960)};
 		if (a->structureOutputSize < sizeof(mm)) {
 			return kIOReturnBadArgument;
 		}
@@ -346,7 +574,8 @@ IOMobileFramebufferUserClient::method(uint32_t selector, IOExternalMethodArgumen
 		if (no < 1 || ni < 1 || in[0] >= kLayers) {
 			return kIOReturnBadArgument;
 		}
-		IOReturn ret = layers[in[0]].surface.object ? PIESurfacePort(owner, layers[in[0]].surface, &name) : kIOReturnNotFound;
+		const Slot &slot = display->slots[in[0]];
+		IOReturn ret = slot.client == this && slot.now.surface.object ? PIESurfacePort(owner, slot.now.surface, &name) : kIOReturnNotFound;
 		out[0] = name;
 		return ret;
 	}
@@ -361,7 +590,7 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
 	if (current_task() != owner) {
 		return kIOReturnNotPermitted;
 	}
-	IOLockLock(gate);
+	IOLockLock(display->lock);
 	IOReturn ret = shut ? kIOReturnNotOpen : method(selector, a);
 	if (selector < 128 && !(told[selector / 64] >> selector % 64 & 1)) {
 		told[selector / 64] |= 1ull << selector % 64;
@@ -369,7 +598,7 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
 		    a->scalarInputCount, a->scalarInputCount > 0 ? a->scalarInput[0] : 0, a->scalarInputCount > 1 ? a->scalarInput[1] : 0,
 		    a->structureInputSize, a->asyncWakePort ? ", async" : "", a->scalarOutputCount, a->structureOutputSize, ret);
 	}
-	IOLockUnlock(gate);
+	IOLockUnlock(display->lock);
 	return ret;
 }
 

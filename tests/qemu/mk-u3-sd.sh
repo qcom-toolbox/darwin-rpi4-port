@@ -28,7 +28,9 @@ done
 
 # A staging tree of hard links on the same file system: no data is copied twice.
 R=$OUT/u3-stage${FULL:+-full}; rm -rf "$R"; mkdir -p "$R"
-mkdir -p "$R"/{dev,Volumes,cores,Users,Applications,opt,usr/share,System/Library,System/Volumes/{Data,Preboot,VM,Update}}
+# No System/Volumes/Preboot: CarbonCore registers "/" and that path as two volumes, and aborts when both are the
+# same one (init_featureflags at boot did, and then every program read the feature flags from their files).
+mkdir -p "$R"/{dev,Volumes,cores,Users,Applications,opt,usr/share,System/Library,System/Volumes/{Data,VM,Update}}
 cp -al "$OS/bin" "$OS/sbin" "$R/"
 cp -al "$OS"/usr/{bin,sbin,libexec,lib} "$R/usr/"
 cp -al "$OS"/usr/share/{terminfo,zsh} "$R/usr/share/"

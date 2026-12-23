@@ -36,6 +36,9 @@
 /userland/m8-init/launchd-u2
 /userland/m8-init/launchd-u3
 /userland/gfxtest/gfxtest
+/userland/gfxtest/wlist
 /userland/gfxtest/tbd/
 /userland/wsnogpu/wsnogpu.dylib
 __pycache__/
+# the test account of the GUI image (tools/mac_user.py writes it when it is missing)
+tests/qemu/test-user.txt

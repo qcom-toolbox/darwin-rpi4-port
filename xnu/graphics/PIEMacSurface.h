@@ -13,6 +13,7 @@ struct PIESurfaceView {
 
 bool PIESurfaceHold(task_t task, uint32_t id, PIESurfaceView &view);
 void PIESurfaceDrop(PIESurfaceView &view);
+int32_t PIESurfaceBusy(const PIESurfaceView &view);     // locks for writing that are held
 IOReturn PIESurfacePort(task_t task, const PIESurfaceView &view, mach_port_name_t *name);
 bool PIEDisplayStart(IOService *provider);
 bool PIEInputStart(IOService *provider);

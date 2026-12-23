@@ -1156,3 +1156,16 @@ Design and findings: docs/M13-macos-gui.md. Everything here ran in the -fast QEM
 - loginwindow connects to it and starts "Language Chooser", the first step of a new Mac's setup. That aborts: "required built-in appearance SystemAppearance not found". The image lacks XNU's pictures, nib files and translations (left out for the text-only boot).
 - An image booted with writes keeps a journal that the next boot replays, also over later offline edits. The first-boot image had 5 block lists left; replaying them changes 10 bytes, so u3-full.img (and the drive) are consistent. Edit images only after tools/hfs_grow.py IMAGE.
 - Regression with this kernel (0 or no macgfx, stock QEMU): M8 4/4, U1b, U2 5/5, U3 shell 8/8, U3 launchd 9/9. Login test: not yet repeated.
+
+### 2026-12-24: M13: XNU 26.5's desktop in QEMU: login, menu bar, Dock, a Finder window
+
+Findings and reasons: docs/M13-macos-gui.md. All GUI results are from the -fast QEMU with 4 GB, not from the acceptance QEMU or the Pi.
+
+- **Reached, in this order:** login window with the Tahoe wallpaper; login with the test account; Setup Assistant ("Software Update Complete"); after its flags were set, the desktop: Finder's menu bar, clock, Spotlight and Control Center symbols, the Dock with icons, a dialog that was closed with the mouse, the Dock's menu, and a Finder window ("Recents").
+- **All earlier GUI runs had only 960 MB:** QEMU's device tree leaves out the memory above 1 GB. With `pieboot.addmem` hw.memsize is 4160225280, no swap, login window after 407 s instead of 897 s. The Pi was never affected.
+- Causes found and fixed: display layers kept per connection (black strips); extensions without a container path (PlugInKit); AMFI call 0x66 (Dock and Spotlight aborted in libxpc): new kern_pie_lwcr.c, tests/lwcr PASS (48 requirements, 200000 damaged ones); display size as whole numbers instead of floats (ControlCenter: a whole core and 2.4 GB); biometrickitd left out (coreauthd in a loop).
+- init_featureflags' crash at every boot: CarbonCore registers "/" and /System/Volumes/Preboot as two volumes, and the image has that path as a folder. Folder removed from the image scripts; NOT yet tested.
+- Crossed-out Dock icons: the image had only the language folders of the apps. All of /System/Applications (1.4 GB) is now in tests/qemu/mk-u3-gui.sh.
+- nehelper and digest-service do not run (checked twice with ps in the desktop session).
+- Open: the desktop's wallpaper (WallpaperAgent gives up after seconds while a dozen extensions start: white), grey 128/128/128 areas in Finder's sidebar (a glass effect that the software compositor cannot draw), iconservicesagent renders every icon with the CPU (29 minutes and not finished).
+- Regressions with this kernel (39419b075cf01378...): M8 4/4, U1b f9ada58b278295bb, U2 5/5, U3 shell 8/8, U3 launchd 9/9. Login test on -pi4: not yet repeated.

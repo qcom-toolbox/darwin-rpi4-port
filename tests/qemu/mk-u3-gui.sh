@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# M13: the root with XNU's GUI (WindowServer, login window, desktop), from the OWNER'S OWN XNU 26.5
+# image. It is the root of FULL=1 tests/qemu/mk-u3-sd.sh (its staging tree must be there) plus the parts
+# that need a screen, and the apps. Result: u3-gui.img, 28000 MiB.
+#   wsl -d Ubuntu-26.04 -u root -- bash tests/qemu/mk-u3-gui.sh
+# The folders below come from the image with 7z (lists and commands: docs/M13-macos-gui.md). Apple's files
+# stay outside the repository (M12, OUT, in WSL).
+set -euo pipefail
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
+M12=${M12:-/root/build/m12}
+OUT=${OUT:-/root/build/u2}
+BASE=${BASE:-$OUT/u3-stage-full}
+GUI=${GUI:-$M12/os265gui}                 # what the GUI programs read besides the shared cache
+FONTS=${FONTS:-$M12/os265fonts}
+ZBM=${ZBM:-$M12/os265zbm}                 # /usr/lib files that only the system cryptex has
+HID=${HID:-$M12/os265hid}                 # IOHIDFamily's plug-in for programs (IOHIDLib)
+APPS=${APPS:-$M12/os265apps}              # the apps, dictionaries and manual pages
+CX=${CX:-$M12/os265cx2}                   # the rest of the system cryptex, after tools/decmpfs.py
+LIST=${LIST:-$M12/b.list}                 # 7z l of the system volume
+USERFILE=${USERFILE:-$REPO/tests/qemu/test-user.txt}
+HFSPLUS=${HFSPLUS:-/root/opt/libdmg-hfsplus/bin/hfsplus}
+MB=${MB:-28000}
+T=$M12/os265u3/System/Library/Templates/Data
+make -s -C "$REPO/userland/wsnogpu"
+[ -d "$BASE" ] || { echo "run FULL=1 tests/qemu/mk-u3-sd.sh first ($BASE is missing)" >&2; exit 1; }
+
+# Hard links again: no data is copied twice. Later folders win over earlier ones.
+R=$OUT/u3-stage-gui; rm -rf "$R"; cp -al "$BASE" "$R"
+over() { cp -al --remove-destination "$1/." "$R/${2:-}"; }
+for d in "$APPS" "$GUI" "$FONTS" "$HID"; do
+	for s in System usr Library; do [ ! -d "$d/$s" ] || { mkdir -p "$R/$s"; over "$d/$s" "$s"; }; done
+done
+over "$ZBM/usr" usr
+mkdir -p "$R/System/Cryptexes/OS"; over "$CX" System/Cryptexes/OS
+find "$R" -name "*:com.apple.*" -delete      # what 7z writes next to compressed files; only this copy's names
+# 7z -snl puts its output directory in front of absolute link targets: undo that.
+for d in "$APPS" "$GUI" "$FONTS" "$ZBM" "$HID" "$CX"; do
+	find "$R" -type l -lname "$d/*" -print0 | while IFS= read -r -d '' l; do t=$(readlink "$l"); ln -sfn "${t#"$d"}" "$l"; done
+done
+# XNU sees that a program speaks a language by its LANGUAGE.lproj folder, also when that is empty; 7z
+# with a list of files leaves empty folders out. Without them the login window shows raw text keys.
+grep '/\(en\|English\|Base\)\.lproj$' "$LIST" | grep 'D\.\.\.' | cut -c54- |
+	grep '^\(System/Library\|System/Applications\|usr\|Library\)' | sed "s|^|$R/|" | tr '\n' '\0' | xargs -0 mkdir -p
+
+# launchd: WindowServer and loginwindow back in; WindowServer with userland/wsnogpu (no GPU driver).
+OFF=$REPO/tests/qemu/u3-services-off.txt; X=$R/System/Library/xpc/launchd.plist
+O=$M12/os265u3; D=$R/System/Library/LaunchDaemons; KEEP=(--keep WindowServer --keep loginwindow)
+cp -al --remove-destination "$O/System/Library/LaunchDaemons/." "$D/"
+rm -f "$X"
+python3 "$REPO/tools/launchd_off.py" "${KEEP[@]}" "$OFF" "$O/System/Library/xpc/launchd.plist" --files |
+	while IFS= read -r f; do rm -f "$R$f"; done
+W=$(mktemp -d); trap 'rm -rf "$W"' EXIT; mkdir "$W/plists"
+python3 "$REPO/tools/launchd_off.py" "${KEEP[@]}" --env WindowServer DYLD_INSERT_LIBRARIES=/usr/local/lib/wsnogpu.dylib \
+	--plists "$W/plists" "$OFF" "$O/System/Library/xpc/launchd.plist" "$X"
+for f in "$W"/plists/*; do install -m 644 "$f" "$D/"; done
+sed 's/#.*//' "$REPO/tests/qemu/u3-agents-off.txt" | awk 'NF { print $1 }' | while read -r a; do
+	rm -f "$R/System/Library/LaunchAgents/com.apple.$a.plist"
+done
+install -D -m 755 "$REPO/userland/wsnogpu/wsnogpu.dylib" "$R/usr/local/lib/wsnogpu.dylib"
+
+# Settings: no Setup Assistant (it needs Metal), no transparency and motion (all drawing is done by the CPU)
+mkdir -p "$R/private/var/db" "$R/Library/Preferences/SystemConfiguration"; : >"$R/private/var/db/.AppleSetupDone"
+python3 - "$R/Library/Preferences" <<'P'
+import plistlib, sys, os
+def put(name, d):
+    p = os.path.join(sys.argv[1], name)
+    if os.path.lexists(p): os.remove(p)
+    plistlib.dump(d, open(p, "wb"))
+put(".GlobalPreferences.plist", {"CAEnableIOSurfaceCompression": False, "AppleLanguages": ["en-US"], "AppleLocale": "en_US"})
+put("com.apple.universalaccess.plist", {"reduceTransparency": True, "reduceMotion": True})
+# no "The disk you attached was not readable ... Initialize" for the firmware's partition: our kernel has no FAT
+put("SystemConfiguration/com.apple.DiskArbitration.diskarbitrationd.plist", {"DADisableUnreadableNotification": True})
+P
+tr -d '\r' <"$REPO/userland/rc.server" >"$W/rc.server"; install -m 755 "$W/rc.server" "$R/private/etc/rc.server"
+python3 "$REPO/tools/mac_user.py" "$T" "$USERFILE" "$W/user"; cp -a --remove-destination "$W/user/." "$R/"
+find "$R" | wc -l
+
+SD=$OUT/u3-gui.img; NEW=$SD.new; rm -f "$NEW"; truncate -s $(((MB + 1) * 1048576)) "$NEW"
+printf 'label: dos\nstart=2048, size=%d, type=af\n' $((MB * 2048)) | sfdisk -q "$NEW"
+L=$(losetup --show -f -o 1048576 --sizelimit $((MB * 1048576)) "$NEW"); trap 'losetup -d "$L"; rm -rf "$W"' EXIT
+mkfs.hfsplus -J -v U3Root "$L" >/dev/null
+"$HFSPLUS" -s clone_link -m no "$L" addall "$R" / >"$OUT/gui-addall.log" 2>&1 || { tail -5 "$OUT/gui-addall.log"; exit 1; }
+python3 "$REPO/tools/hfs_restrict.py" "$L" --system
+python3 "$REPO/tools/hfs_restrict.py" "$L" dyld_shared_cache_arm64e
+fsck.hfsplus -fn "$L" >"$OUT/gui-fsck.log" 2>&1 || true        # see mk-u3-sd.sh about the "minor repair" line
+grep '^   ' "$OUT/gui-fsck.log" | grep -vE 'Executing fsck_hfs|The volume name is|Volume header needs minor repair' &&
+	{ echo "the image has file system errors ($OUT/gui-fsck.log)" >&2; exit 1; }
+grep -q 'Checking volume information' "$OUT/gui-fsck.log" || { echo "fsck did not finish" >&2; exit 1; }
+sync "$NEW"; chmod a+rw "$NEW"; mv "$NEW" "$SD"; ls -las "$SD"
