@@ -1144,3 +1144,15 @@ On the Pi, first boot of the image: lsd used a whole core for more than 32 minut
 - **nehelper is NOT fixed:** a whole core until about 14 minutes after the start, 9:07 of CPU time, then quiet (0:27 in the -fast QEMU, which has the instructions that the A72 lacks). `sample`: queue "Initialize tracking domain info", many -[NSString commonPrefixWithString:options:] calls. The kernel's "caught burning CPU" report: 38.6 s user, 51.5 s system. It ran in the boot before too, so probably at every boot; whether its result is stored is not known.
 - com.apple.Kerberos.digest-service: runs about 6 s at up to a whole core, exits with 1, is started again after a pause; 33 log lines with SPAWNED after 10 minutes. Cause not known. Added to u3-services-off.txt; NOT yet in an image, so not tested.
 - 14 minutes after the start: load 1.17 and falling, no service above about 1.5 % in the last listing (digest-service can still come back in between).
+
+### 2026-12-23: M13: Apple's WindowServer draws in QEMU (software compositor)
+
+Design and findings: docs/M13-macos-gui.md. Everything here ran in the -fast QEMU only (not the acceptance QEMU, not the Pi), boot argument `macgfx=1`.
+
+- New: kernel stand-ins for IOSurfaceRoot, IOMobileFramebuffer and IOHIDSystem (xnu/graphics, patch 0011), PRIV_WORK_INTERVAL by entitlement and one AMFI answer (kern_nosandbox.c), userland/wsnogpu, userland/gfxtest, tools/hfs_grow.py, tests/qemu/screenshots.py. tools/decmpfs.py now has its own LZBITMAP decoder: byte-identical with libzbitmap's output on three cache files.
+- gfxtest (Apple's IOSurface and IOMobileFramebuffer frameworks against the drivers): PASSED-42.
+- WindowServer, in the order of the obstacles: display count from the device tree; IOHIDSystem missing; crash in work_interval_instance_alloc (privilege); waited for itself in NXClickTime (IOHIDSystem was not a direct child of IOResources, no default HID parameters); abort after 30 s without a Metal device (wsnogpu); its screen buffers refused (memory region "PurpleGfxMem").
+- **Result: WindowServer stays alive, reaches its server loop and shows its mouse pointer on a black screen** (raspi4b-20261223T164859Z-556241.log); two-layer frames without errors after the last fix (raspi4b-20261223T170201Z-589572.log).
+- loginwindow connects to it and starts "Language Chooser", the first step of a new Mac's setup. That aborts: "required built-in appearance SystemAppearance not found". The image lacks XNU's pictures, nib files and translations (left out for the text-only boot).
+- An image booted with writes keeps a journal that the next boot replays, also over later offline edits. The first-boot image had 5 block lists left; replaying them changes 10 bytes, so u3-full.img (and the drive) are consistent. Edit images only after tools/hfs_grow.py IMAGE.
+- Regression with this kernel (0 or no macgfx, stock QEMU): M8 4/4, U1b, U2 5/5, U3 shell 8/8, U3 launchd 9/9. Login test: not yet repeated.

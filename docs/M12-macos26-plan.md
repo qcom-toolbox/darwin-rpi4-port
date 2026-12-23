@@ -34,7 +34,7 @@ The owner chose this path after the census (docs/M12-census.md) and the survey o
 | **U4** | Build-time rewriting of the user's own shared cache (PAC → plain, LSE/FP16 → trampolines) | per-shape verification against the emulation; boot time and trap counts before/after | trap rate down by orders of magnitude |
 | **U5** | Measure: trap counts, boot time, simple benchmarks on the A72 | the Pi | numbers for the report |
 
-**Not in scope until U3 works:** WindowServer and the graphical desktop. They need Metal, and no Metal driver exists for V3D 4.2.
+WindowServer and the graphical desktop: docs/M13-macos-gui.md. (This plan first said that they need Metal. WindowServer also has a software compositor.)
 
 ## 4. Risks
 

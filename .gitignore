@@ -35,3 +35,7 @@
 /userland/hwdiag/s-spmis
 /userland/m8-init/launchd-u2
 /userland/m8-init/launchd-u3
+/userland/gfxtest/gfxtest
+/userland/gfxtest/tbd/
+/userland/wsnogpu/wsnogpu.dylib
+__pycache__/

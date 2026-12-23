@@ -16,12 +16,14 @@
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/errno.h>
+#include <sys/priv.h>
 #include <sys/proc.h>
 #include <sys/sysctl.h>
 #include <sys/vnode.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <kern/startup.h>
+#include <pexpert/pexpert.h>
 #include <libkern/libkern.h>
 #include <libkern/OSAtomic.h>
 #include <security/mac.h>
@@ -161,8 +163,25 @@ SYSCTL_NODE(_security_mac, OID_AUTO, sandbox, CTLFLAG_RW | CTLFLAG_LOCKED, 0, "n
 static char sb_sentinel[] = ".sb-nosandbox";
 SYSCTL_STRING(_security_mac_sandbox, OID_AUTO, sentinel, CTLFLAG_RD | CTLFLAG_LOCKED, sb_sentinel, 0, "");
 
+/*
+ * Privileges that a program without root has through an entitlement. On XNU Apple's AMFI policy grants them.
+ * Only what turned out to be needed is here; nothing here enforces who may carry an entitlement.
+ */
+extern boolean_t IOCurrentTaskHasEntitlement(const char *entitlement);
+
+static int
+sb_priv_grant(kauth_cred_t cred __unused, int priv)
+{
+	/* WindowServer (user 88) tells the scheduler about its frames, and crashes when it may not. */
+	if (priv == PRIV_WORK_INTERVAL && IOCurrentTaskHasEntitlement("com.apple.private.kernel.work-interval")) {
+		return 0;
+	}
+	return EPERM;
+}
+
 SECURITY_READ_ONLY_EARLY(static struct mac_policy_ops) sb_ops = {
 	.mpo_policy_syscall = sb_syscall,
+	.mpo_priv_grant = sb_priv_grant,
 };
 
 SECURITY_READ_ONLY_LATE(static struct mac_policy_conf) sb_conf = {
@@ -215,12 +234,50 @@ SECURITY_READ_ONLY_LATE(static struct mac_policy_conf) qtn_conf = {
 
 SECURITY_READ_ONLY_LATE(static mac_policy_handle_t) qtn_handle;
 
+/*
+ * One question of the "AMFI" policy: which DYLD_ variables may this process use? { input flags, uint64_t *output }.
+ * Without an answer dyld ignores DYLD_INSERT_LIBRARIES. WindowServer alone, and only with the boot argument
+ * macgfx=1, may insert a library: userland/wsnogpu, which selects the software compositor while there is no GPU
+ * driver. Everyone else gets ENOPOLICY, as before.
+ */
+#define AMFI_CHECK_DYLD_POLICY  0x5a
+#define AMFI_ALLOW_PATH_VARS    0x2ULL
+
+static int
+amfi_syscall(proc_t p, int call, user_addr_t arg)
+{
+	uint64_t a[2], allowed = AMFI_ALLOW_PATH_VARS;
+	int on = 0, error;
+	if (call != AMFI_CHECK_DYLD_POLICY || strcmp(proc_best_name(p), "WindowServer") != 0 ||
+	    !PE_parse_boot_argn("macgfx", &on, sizeof(on)) || !on ||
+	    !IOCurrentTaskHasEntitlement("com.apple.private.kernel.work-interval")) {
+		return ENOPOLICY;
+	}
+	error = copyin(arg, a, sizeof(a));
+	return error ? error : copyout(&allowed, CAST_USER_ADDR_T(a[1]), sizeof(allowed));
+}
+
+SECURITY_READ_ONLY_EARLY(static struct mac_policy_ops) amfi_ops = {
+	.mpo_policy_syscall = amfi_syscall,
+};
+
+SECURITY_READ_ONLY_LATE(static struct mac_policy_conf) amfi_conf = {
+	.mpc_name = "AMFI",
+	.mpc_fullname = "Not Apple's AMFI: lets WindowServer insert a library, nothing else (darwin-rpi4-port)",
+	.mpc_ops = &amfi_ops,
+	.mpc_loadtime_flags = 0,
+	.mpc_runtime_flags = 0,
+};
+
+SECURITY_READ_ONLY_LATE(static mac_policy_handle_t) amfi_handle;
+
 __startup_func
 static void
 sb_init(void)
 {
 	if (mac_policy_register(&sb_conf, &sb_handle, NULL) != 0 ||
-	    mac_policy_register(&qtn_conf, &qtn_handle, NULL) != 0) {
+	    mac_policy_register(&qtn_conf, &qtn_handle, NULL) != 0 ||
+	    mac_policy_register(&amfi_conf, &amfi_handle, NULL) != 0) {
 		panic("nosandbox: the MAC policy did not register");
 	}
 	printf("nosandbox: there is NO sandbox on this system; profiles are accepted and ignored\n");

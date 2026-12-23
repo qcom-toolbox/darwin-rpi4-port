@@ -1,0 +1,1776 @@
+darwin-rpi4 M13: IOSurfaceRoot and IOMobileFramebuffer for XNU 26.5's own frameworks, drawn by the CPU.
+Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from ProjectMalum).
+
+--- a/xnu/iokit/conf/files.arm64	2026-12-23 18:08:07.573620631 +0100
++++ b/xnu/iokit/conf/files.arm64	2026-12-23 18:08:07.576063496 +0100
+@@ -67,6 +67,9 @@
+ iokit/Drivers/rpi/RPiMIP.cpp					optional config_pie_hardware
+ iokit/Drivers/rpi/RP1.cpp					optional config_pie_hardware
+ iokit/Drivers/rpi/PIEBootUUID.cpp				optional config_rpi
++iokit/Drivers/rpi/PIEMacSurface.cpp				optional config_rpi
++iokit/Drivers/rpi/PIEMacDisplay.cpp				optional config_rpi
++iokit/Drivers/rpi/PIEMacInput.cpp				optional config_rpi
+ iokit/Drivers/usb/XHCIController.cpp				optional config_pie_hardware
+ iokit/Drivers/usb/PIEUSB.cpp				optional config_rpi
+ iokit/Drivers/usb/EHCIController.cpp				optional config_rpi
+--- a/xnu/iokit/KernelConfigTables.cpp	2026-12-23 18:08:07.573761336 +0100
++++ b/xnu/iokit/KernelConfigTables.cpp	2026-12-23 18:08:07.576223103 +0100
+@@ -55,6 +55,12 @@
+     "("
+ #if CONFIG_RPI
+     "   {"
++    "     'IOClass'         = IOSurfaceRoot;"
++    "     'IOProviderClass' = IOResources;"
++    "     'IOResourceMatch' = IOKit;"
++    "     'IOMatchCategory' = IOSurfaceRoot;"
++    "   },"
++    "   {"
+     "     'IOClass'         = RPiPlatformExpert;"
+     "     'IOProviderClass' = IOPlatformExpertDevice;"
+     "     'IONameMatch'     = ('raspberrypi,4-model-b', 'raspberrypi,400', 'raspberrypi,4-compute-module', 'brcm,bcm2711', 'raspberrypi,5-model-b', 'raspberrypi,500', 'raspberrypi,5-compute-module', 'brcm,bcm2712', 'rockchip,rk3566', 'allwinner,sun50i-h700', 'allwinner,sun50i-h616', 'allwinner,sun50i-h618', 'linux,dummy-virt');"
+--- a/xnu/iokit/Drivers/rpi/PIEMacSurface.h	1970-01-01 01:00:00.000000000 +0100
++++ b/xnu/iokit/Drivers/rpi/PIEMacSurface.h	1970-01-01 01:00:00.000000000 +0100
+@@ -0,0 +1,18 @@
++// SPDX-License-Identifier: MIT
++// Between the two XNU graphics services: a surface, held by the display while it is on screen.
++#pragma once
++#include <IOKit/IOUserClient.h>
++#include <libkern/c++/OSObject.h>
++
++struct PIESurfaceView {
++	OSObject      *object;
++	const uint8_t *bytes;
++	uint64_t       length;
++	uint32_t       id, width, height, pitch, offset, bytesPerElement, format, planes;
++};
++
++bool PIESurfaceHold(task_t task, uint32_t id, PIESurfaceView &view);
++void PIESurfaceDrop(PIESurfaceView &view);
++IOReturn PIESurfacePort(task_t task, const PIESurfaceView &view, mach_port_name_t *name);
++bool PIEDisplayStart(IOService *provider);
++bool PIEInputStart(IOService *provider);
+--- a/xnu/iokit/Drivers/rpi/PIEMacSurface.cpp	1970-01-01 01:00:00.000000000 +0100
++++ b/xnu/iokit/Drivers/rpi/PIEMacSurface.cpp	1970-01-01 01:00:00.000000000 +0100
+@@ -0,0 +1,936 @@
++// SPDX-License-Identifier: MIT
++// IOSurfaceRoot for XNU 26.5's own IOSurface.framework, in memory that the CPU draws into (boot-arg macgfx=1).
++// Derived from ProjectMalum's Big Sur version, arm64/tools/iosurface-arm64.cpp, Copyright (c) 2026 cam396 (MIT).
++// Changed for 26.5: the calls, sizes and layouts below, traps, planes, global look-up.
++// The interface was read from the owner's 26.5 (25F71) framework: docs/M13-macos-gui.md.
++#include <IOKit/IOBufferMemoryDescriptor.h>
++#include <IOKit/IOLib.h>
++#include <IOKit/IOService.h>
++#include <IOKit/IOUserClient.h>
++#include <libkern/c++/OSArray.h>
++#include <libkern/c++/OSBoolean.h>
++#include <libkern/c++/OSDictionary.h>
++#include <libkern/c++/OSNumber.h>
++#include <libkern/c++/OSString.h>
++#include <libkern/c++/OSSerialize.h>
++#include <libkern/c++/OSUnserialize.h>
++#include <mach/mach_interface.h>
++#include <pexpert/pexpert.h>
++#include <sys/proc.h>
++#include "PIEMacSurface.h"
++
++#define super IOUserClient
++
++static constexpr uint32_t kUserPage     = 16384;        // XNU's page size
++static constexpr uint32_t kRowAlign     = 64;
++static constexpr uint32_t kMaxDimension = 16384;
++static constexpr uint64_t kMaxBytes     = 256ull << 20;
++static constexpr uint32_t kMaxPlanes    = 4;            // the reply has room for 20
++
++struct SurfaceLimits {                                  // selector 13
++	uint32_t rowAlignMask, offsetAlignMask;
++	uint64_t maxBytesPerRow, maxWidth, maxHeight;
++	uint16_t clientWritable, version;               // the framework wants version 1 at 0x22
++	uint32_t pad;
++};
++
++struct PlaneInfo {
++	uint64_t width, height, unknown10;
++	uint64_t offset, bytesPerRow, size;
++	uint16_t bytesPerElement;
++	uint8_t  elementWidth, elementHeight, components;
++	uint8_t  rest[0x98 - 0x35];
++};
++static_assert(sizeof(PlaneInfo) == 0x98);
++static_assert(__builtin_offsetof(PlaneInfo, elementHeight) == 0x33);
++
++struct SurfaceInfo {                                    // the reply that describes a surface; client object + 0x70
++	uint64_t  pixels;                               // 0x00  address in the client; ~0: "you have it already"
++	uint64_t  shared;                               // 0x08  address of SharedState
++	uint64_t  timestamps;                           // 0x10
++	uint32_t  id, pad1c;                            // 0x18
++	uint64_t  allocSize, width, height, bytesPerRow, offset;        // 0x20 ..
++	uint32_t  format, pad4c;                        // 0x48
++	uint64_t  mapped;                               // 0x50
++	uint32_t  planeCount, pad5c;                    // 0x58
++	uint16_t  bytesPerElement;                      // 0x60
++	uint8_t   elementWidth, elementHeight;          // 0x62
++	uint32_t  pad64;
++	uint32_t  seed, pad6c;                          // 0x68
++	uint32_t  cacheMode, pad74;                     // 0x70
++	uint64_t  pad78;
++	uint64_t  protection;                           // 0x80
++	PlaneInfo planes[20];                           // 0x88
++};
++static_assert(__builtin_offsetof(SurfaceInfo, format) == 0x48);
++static_assert(__builtin_offsetof(SurfaceInfo, planeCount) == 0x58);
++static_assert(__builtin_offsetof(SurfaceInfo, bytesPerElement) == 0x60);
++static_assert(__builtin_offsetof(SurfaceInfo, seed) == 0x68);
++static_assert(__builtin_offsetof(SurfaceInfo, planes) == 0x88);
++static_assert(sizeof(SurfaceInfo) == 0xc68);
++
++struct SharedState {                                    // a page that every client can read
++	uint64_t registryID;                            // 0x00
++	uint32_t pad08, seed;                           // 0x0c
++	uint64_t pad10, useCount;                       // 0x18
++	uint32_t valuesSeed, pad24, valuesSize;         // 0x20, 0x28
++	uint8_t  pad2c[8];
++	uint8_t  bulk[0x84];                            // 0x34: colour metadata
++};
++static_assert(__builtin_offsetof(SharedState, useCount) == 0x18);
++static_assert(__builtin_offsetof(SharedState, valuesSize) == 0x28);
++static_assert(__builtin_offsetof(SharedState, bulk) == 0x34);
++
++struct BulkValues {                                     // selector 27
++	uint8_t  bytes[0x88];
++	uint64_t size, mask;
++	uint32_t id, pad;
++};
++static_assert(sizeof(BulkValues) == 0xa0);
++static const struct { uint8_t offset, size; } kBulk[22] = {
++	{0, 0x20}, {0x20, 0x10}, {0x30, 8}, {0x38, 1}, {0x39, 1}, {0x3a, 1}, {0x3b, 1}, {0x3c, 1}, {0x3d, 1}, {0x3e, 1}, {0x3f, 1},
++	{0x40, 0x18}, {0x58, 4}, {0x5c, 8}, {0x64, 1}, {0x68, 8}, {0x70, 4}, {0x65, 1}, {0x66, 1}, {0x74, 0xc}, {0x80, 2}, {0x82, 2},
++};
++
++class PIESurface final : public OSObject {
++	OSDeclareDefaultStructors(PIESurface)
++public:
++	bool allocate(OSDictionary *properties);
++	void free() override;
++	void use(int64_t by) { __atomic_add_fetch(&state->useCount, by, __ATOMIC_ACQ_REL); }
++	IOBufferMemoryDescriptor *pixels, *stateMemory, *timeMemory;
++	OSDictionary *values;
++	IOLock       *lock;
++	SharedState  *state;
++	SurfaceInfo   info;
++	bool          global;
++};
++
++class PIESurfaceMapping final : public OSObject {
++	OSDeclareDefaultStructors(PIESurfaceMapping)
++public:
++	bool map(PIESurface *surface, task_t task);
++	void describe(SurfaceInfo *out);
++	void free() override;
++	PIESurface        *surface;
++	IOMemoryMap       *pixels, *shared, *times;
++	int64_t            uses;
++	task_t             owner;
++	PIESurfaceMapping *next;
++	bool               listed;
++};
++
++class PIESurfaceRight final : public OSObject {
++	OSDeclareDefaultStructors(PIESurfaceRight)
++public:
++	void free() override;
++	bool start() { return OSObject::init(); }
++	PIESurface *surface;
++};
++
++class IOSurfaceRootUserClient final : public IOUserClient {
++	OSDeclareDefaultStructors(IOSurfaceRootUserClient)
++public:
++	bool initWithTask(task_t task, void *security, UInt32 type, OSDictionary *properties) override;
++	IOReturn clientClose() override;
++	void free() override;
++	IOReturn externalMethod(uint32_t selector, IOExternalMethodArguments *args, IOExternalMethodDispatch *,
++	    OSObject *, void *) override;
++	IOExternalTrap *getTargetAndTrapForIndex(IOService **target, UInt32 index) override;
++	bool mapGraphicsPage(IOBufferMemoryDescriptor *page);
++private:
++	IOReturn method(uint32_t selector, IOExternalMethodArguments *args);
++	IOReturn create(IOExternalMethodArguments *args);
++	IOReturn setValue(IOExternalMethodArguments *args);
++	IOReturn copyValues(IOExternalMethodArguments *args);
++	IOReturn removeValue(IOExternalMethodArguments *args);
++	IOReturn insert(PIESurface *surface, SurfaceInfo *out);
++	PIESurfaceMapping *find(uint64_t id, unsigned *index = nullptr);
++	template <uint32_t N> IOReturn trap(void *, void *, void *, void *, void *, void *);
++	IOReturn trapped(uint32_t index, uint64_t id, uint64_t a, uint64_t b, uint64_t c);
++	task_t       owner;
++	IOLock      *gate;
++	OSArray     *mine;
++	IOMemoryMap *graphicsPage;
++	bool         shut;
++};
++
++class IOSurfaceRoot final : public IOService {
++	OSDeclareDefaultStructors(IOSurfaceRoot)
++public:
++	IOService *probe(IOService *provider, SInt32 *score) override;
++	bool start(IOService *provider) override;
++	IOReturn newUserClient(task_t task, void *security, UInt32 type, OSDictionary *properties,
++	    IOUserClient **handler) override;
++private:
++	IOBufferMemoryDescriptor *graphicsPage;
++};
++
++OSDefineMetaClassAndStructors(PIESurface, OSObject)
++OSDefineMetaClassAndStructors(PIESurfaceMapping, OSObject)
++OSDefineMetaClassAndStructors(PIESurfaceRight, OSObject)
++OSDefineMetaClassAndStructors(IOSurfaceRootUserClient, IOUserClient)
++OSDefineMetaClassAndStructors(IOSurfaceRoot, IOService)
++
++static IOLock            *gListLock;            // order: a client's lock, then this one, then a surface's
++static PIESurfaceMapping *gMappings;
++static uint32_t           gNextID;
++
++static bool
++number(OSDictionary *d, const char *key, uint64_t &value)
++{
++	OSObject *o = d->getObject(key);
++	OSNumber *n = OSDynamicCast(OSNumber, o);
++	if (n) {
++		value = n->unsigned64BitValue();
++	}
++	return !o || n;
++}
++
++// Everything for one task's pages: whole 16K pages, so that no other kernel memory is in them.
++static IOBufferMemoryDescriptor *
++sharedMemory(uint64_t size, IOOptionBits more = 0)
++{
++	return IOBufferMemoryDescriptor::withOptions(kIODirectionInOut | kIOMemoryKernelUserShared | more,
++	           (size + kUserPage - 1) & ~uint64_t(kUserPage - 1), kUserPage);
++}
++
++bool
++PIESurface::allocate(OSDictionary *p)
++{
++	uint64_t width = 0, height = 0, bpe = 0, row = 0, alloc = 0, format = 0, offset = 0, ew = 1, eh = 1, cache = 0, end = 0;
++	if (!OSObject::init() ||
++	    p->getObject("IOSurfaceAddress") || p->getObject("IOSurfaceAddressRanges") ||
++	    !number(p, "IOSurfaceWidth", width) || !number(p, "IOSurfaceHeight", height) ||
++	    !number(p, "IOSurfaceBytesPerElement", bpe) || !number(p, "IOSurfaceBytesPerRow", row) ||
++	    !number(p, "IOSurfaceElementWidth", ew) || !number(p, "IOSurfaceElementHeight", eh) ||
++	    !number(p, "IOSurfaceAllocSize", alloc) || !number(p, "IOSurfacePixelFormat", format) ||
++	    !number(p, "IOSurfaceOffset", offset) || !number(p, "IOSurfaceCacheMode", cache)) {
++		return false;
++	}
++	// IOSurfaceMemoryRegion (QuartzCore's screen buffers: "PurpleGfxMem") only says where the memory should come from.
++	// There is one kind of memory here, and the display driver takes all of it.
++	OSArray *planes = OSDynamicCast(OSArray, p->getObject("IOSurfacePlaneInfo"));
++	if (!width && !height && alloc) {               // only bytes
++		width = alloc;
++		height = bpe = 1;
++	} else if (width > kMaxDimension || height > kMaxDimension) {
++		return false;
++	}
++	if (!width || !height || !ew || !eh || ew > 16 || eh > 16 || bpe > 64 || alloc > kMaxBytes || offset > kMaxBytes ||
++	    row > kMaxBytes || (planes && planes->getCount() > kMaxPlanes)) {
++		return false;
++	}
++	if (planes && planes->getCount()) {
++		for (unsigned i = 0; i < planes->getCount(); i++) {
++			OSDictionary *d = OSDynamicCast(OSDictionary, planes->getObject(i));
++			uint64_t pw = 0, ph = 0, pr = 0, po = ~0ull, ps = 0, pb = 1, pew = 1, peh = 1;
++			if (!d || !number(d, "IOSurfacePlaneWidth", pw) || !number(d, "IOSurfacePlaneHeight", ph) ||
++			    !number(d, "IOSurfacePlaneBytesPerRow", pr) || !number(d, "IOSurfacePlaneOffset", po) ||
++			    !number(d, "IOSurfacePlaneSize", ps) || !number(d, "IOSurfacePlaneBytesPerElement", pb) ||
++			    !number(d, "IOSurfacePlaneElementWidth", pew) || !number(d, "IOSurfacePlaneElementHeight", peh) ||
++			    !pw || !ph || !pb || !pew || !peh || pw > kMaxDimension || ph > kMaxDimension || pb > 64 || pew > 16 ||
++			    peh > 16 || pr > kMaxBytes || ps > kMaxBytes || (po != ~0ull && po > kMaxBytes)) {
++				return false;
++			}
++			uint64_t least = (pw + pew - 1) / pew * pb, rows = (ph + peh - 1) / peh;
++			pr = pr ? pr : (least + kRowAlign - 1) & ~uint64_t(kRowAlign - 1);
++			po = po != ~0ull ? po : (end + kRowAlign - 1) & ~uint64_t(kRowAlign - 1);
++			ps = ps ? ps : pr * rows;
++			if (pr < least || ps < pr * rows || ps > kMaxBytes) {
++				return false;
++			}
++			PlaneInfo &q = info.planes[i];
++			q.width = pw; q.height = ph; q.offset = po; q.bytesPerRow = pr; q.size = ps;
++			q.bytesPerElement = uint16_t(pb); q.elementWidth = uint8_t(pew); q.elementHeight = uint8_t(peh);
++			end = po + ps > end ? po + ps : end;
++		}
++		info.planeCount = planes->getCount();
++		row = row ? row : info.planes[0].bytesPerRow;
++		bpe = bpe ? bpe : info.planes[0].bytesPerElement;
++	} else {
++		bpe = bpe ? bpe : 1;
++		uint64_t least = (width + ew - 1) / ew * bpe;
++		row = row ? row : (least + kRowAlign - 1) & ~uint64_t(kRowAlign - 1);
++		if (row < least) {
++			return false;
++		}
++		end = offset + row * ((height + eh - 1) / eh);
++	}
++	alloc = alloc ? alloc : end;
++	if (alloc < end || alloc > kMaxBytes) {
++		return false;
++	}
++	pixels = sharedMemory(alloc, kIOMemoryPageable);
++	stateMemory = sharedMemory(kUserPage);
++	timeMemory = sharedMemory(kUserPage);
++	values = OSDictionary::withCapacity(4);
++	lock = IOLockAlloc();
++	if (!pixels || !stateMemory || !timeMemory || !values || !lock || pixels->prepare() != kIOReturnSuccess) {
++		return false;
++	}
++	state = static_cast<SharedState *>(stateMemory->getBytesNoCopy());
++	bzero(state, kUserPage);
++	bzero(timeMemory->getBytesNoCopy(), kUserPage);
++	global = p->getObject("IOSurfaceIsGlobal") == kOSBooleanTrue;
++	info.id = __atomic_add_fetch(&gNextID, 1, __ATOMIC_RELAXED);
++	state->registryID = 0x100000000ull | info.id;
++	info.allocSize = alloc; info.width = width; info.height = height; info.bytesPerRow = row; info.offset = offset;
++	info.format = uint32_t(format); info.mapped = pixels->getLength();
++	info.bytesPerElement = uint16_t(bpe); info.elementWidth = uint8_t(ew); info.elementHeight = uint8_t(eh);
++	info.cacheMode = uint32_t(cache);
++	return true;
++}
++
++void
++PIESurface::free()
++{
++	if (pixels && state) {
++		pixels->complete();
++	}
++	OSSafeReleaseNULL(pixels);
++	OSSafeReleaseNULL(stateMemory);
++	OSSafeReleaseNULL(timeMemory);
++	OSSafeReleaseNULL(values);
++	if (lock) {
++		IOLockFree(lock);
++	}
++	OSObject::free();
++}
++
++bool
++PIESurfaceMapping::map(PIESurface *s, task_t task)
++{
++	if (!OSObject::init()) {
++		return false;
++	}
++	owner = task;
++	surface = s;
++	surface->retain();
++	pixels = s->pixels->createMappingInTask(task, 0, kIOMapAnywhere);
++	shared = s->stateMemory->createMappingInTask(task, 0, kIOMapAnywhere | kIOMapReadOnly);
++	times = s->timeMemory->createMappingInTask(task, 0, kIOMapAnywhere | kIOMapReadOnly);
++	if (!pixels || !shared || !times) {
++		return false;
++	}
++	IOLockLock(gListLock);
++	next = gMappings;
++	gMappings = this;
++	listed = true;
++	IOLockUnlock(gListLock);
++	return true;
++}
++
++void
++PIESurfaceMapping::describe(SurfaceInfo *out)
++{
++	*out = surface->info;
++	out->pixels = pixels->getAddress();
++	out->shared = shared->getAddress();
++	out->timestamps = times->getAddress();
++	out->seed = __atomic_load_n(&surface->state->seed, __ATOMIC_ACQUIRE);
++}
++
++void
++PIESurfaceMapping::free()
++{
++	if (listed) {
++		IOLockLock(gListLock);
++		PIESurfaceMapping **link = &gMappings;
++		while (*link != this) {
++			link = &(*link)->next;
++		}
++		*link = next;
++		IOLockUnlock(gListLock);
++	}
++	OSSafeReleaseNULL(pixels);
++	OSSafeReleaseNULL(shared);
++	OSSafeReleaseNULL(times);
++	if (surface) {
++		if (uses) {
++			surface->use(-uses);
++		}
++		surface->release();
++	}
++	OSObject::free();
++}
++
++void
++PIESurfaceRight::free()
++{
++	OSSafeReleaseNULL(surface);
++	OSObject::free();
++}
++
++// A surface that this task has, or a global one. The caller releases it.
++static PIESurface *
++copySurface(task_t task, uint32_t id, bool globals)
++{
++	PIESurface *found = nullptr;
++	IOLockLock(gListLock);
++	for (PIESurfaceMapping *m = gMappings; m; m = m->next) {
++		if (m->surface->info.id == id && (m->owner == task || (globals && m->surface->global))) {
++			found = m->surface;
++			found->retain();
++			break;
++		}
++	}
++	IOLockUnlock(gListLock);
++	return found;
++}
++
++// ---- the client
++
++bool
++IOSurfaceRootUserClient::initWithTask(task_t task, void *security, UInt32 type, OSDictionary *properties)
++{
++	if (!super::initWithTask(task, security, type, properties)) {
++		return false;
++	}
++	owner = task;
++	task_reference(owner);
++	gate = IOLockAlloc();
++	mine = OSArray::withCapacity(16);
++	return gate && mine;
++}
++
++bool
++IOSurfaceRootUserClient::mapGraphicsPage(IOBufferMemoryDescriptor *page)
++{
++	graphicsPage = page->createMappingInTask(owner, 0, kIOMapAnywhere | kIOMapReadOnly);
++	return graphicsPage;
++}
++
++IOReturn
++IOSurfaceRootUserClient::clientClose()
++{
++	IOLockLock(gate);
++	shut = true;
++	mine->flushCollection();
++	IOLockUnlock(gate);
++	terminate();
++	return kIOReturnSuccess;
++}
++
++void
++IOSurfaceRootUserClient::free()
++{
++	OSSafeReleaseNULL(graphicsPage);
++	OSSafeReleaseNULL(mine);
++	if (gate) {
++		IOLockFree(gate);
++	}
++	if (owner) {
++		task_deallocate(owner);
++	}
++	super::free();
++}
++
++PIESurfaceMapping *
++IOSurfaceRootUserClient::find(uint64_t id, unsigned *index)
++{
++	for (unsigned i = mine->getCount(); i-- > 0;) {
++		auto m = static_cast<PIESurfaceMapping *>(mine->getObject(i));
++		if (m->surface->info.id == id) {
++			if (index) {
++				*index = i;
++			}
++			return m;
++		}
++	}
++	return nullptr;
++}
++
++IOReturn
++IOSurfaceRootUserClient::insert(PIESurface *surface, SurfaceInfo *out)
++{
++	if (PIESurfaceMapping *have = find(surface->info.id)) {
++		have->describe(out);
++		out->pixels = ~0ull;                    // the framework then uses the object it already has
++		return kIOReturnSuccess;
++	}
++	auto m = OSTypeAlloc(PIESurfaceMapping);
++	if (!m) {
++		return kIOReturnNoMemory;
++	}
++	bool ok = m->map(surface, owner) && mine->setObject(m);
++	if (ok) {
++		m->describe(out);
++	}
++	m->release();
++	return ok ? kIOReturnSuccess : kIOReturnNoMemory;
++}
++
++// A call's input bytes, wherever they are. *copy has to be freed when it is set.
++static const uint8_t *
++input(IOExternalMethodArguments *a, size_t &size, void **copy)
++{
++	*copy = nullptr;
++	if (!a->structureInputDescriptor) {
++		size = a->structureInputSize;
++		return static_cast<const uint8_t *>(a->structureInput);
++	}
++	size = a->structureInputDescriptor->getLength();
++	if (!size || size > (1u << 20) || !(*copy = IOMallocData(size))) {
++		return nullptr;
++	}
++	if (a->structureInputDescriptor->prepare(kIODirectionOut) != kIOReturnSuccess) {
++		return nullptr;
++	}
++	bool ok = a->structureInputDescriptor->readBytes(0, *copy, size) == size;
++	a->structureInputDescriptor->complete(kIODirectionOut);
++	return ok ? static_cast<const uint8_t *>(*copy) : nullptr;
++}
++
++IOReturn
++IOSurfaceRootUserClient::create(IOExternalMethodArguments *args)
++{
++	size_t size;
++	void *copy;
++	const uint8_t *in = input(args, size, &copy);
++	OSObject *object = in && size ? OSUnserializeXML(reinterpret_cast<const char *>(in), size) : nullptr;
++	OSDictionary *properties = OSDynamicCast(OSDictionary, object);
++	IOReturn ret = kIOReturnBadArgument;
++	if (properties) {
++		auto s = OSTypeAlloc(PIESurface);
++		if (s && s->allocate(properties)) {
++			ret = insert(s, static_cast<SurfaceInfo *>(args->structureOutput));
++		} else {
++			static uint32_t told;
++			if (__atomic_fetch_add(&told, 1, __ATOMIC_RELAXED) < 16) {
++				OSSerialize *xml = OSSerialize::withCapacity(4096);
++				if (xml && properties->serialize(xml)) {
++					IOLog("PIESurface: pid %d: cannot make this surface:\n", proc_selfpid());
++					for (size_t at = 0, end = strlen(xml->text()); at < end; at += 180) {    // the log cuts long lines
++						IOLog("  %.180s\n", xml->text() + at);
++					}
++				}
++				OSSafeReleaseNULL(xml);
++			}
++		}
++		OSSafeReleaseNULL(s);
++	}
++	OSSafeReleaseNULL(object);
++	if (copy) {
++		IOFreeData(copy, size);
++	}
++	return ret;
++}
++
++// With the surface locked: the values changed.
++static uint32_t
++newValues(PIESurface *s)
++{
++	OSSerialize *b = OSSerialize::binaryWithCapacity(1024);
++	s->state->valuesSize = b && s->values->serialize(b) ? b->getLength() : 0;
++	OSSafeReleaseNULL(b);
++	uint32_t seed = (s->state->valuesSeed | 1) + 2;         // as the framework expects
++	__atomic_store_n(&s->state->valuesSeed, seed, __ATOMIC_RELEASE);
++	return seed;
++}
++
++IOReturn
++IOSurfaceRootUserClient::setValue(IOExternalMethodArguments *args)      // u32 id, 8 bytes, then (value, key) or (values)
++{
++	size_t size;
++	void *copy;
++	const uint8_t *in = input(args, size, &copy);
++	IOReturn ret = kIOReturnBadArgument;
++	OSObject *object = in && size > 12 ? OSUnserializeXML(reinterpret_cast<const char *>(in + 12), size - 12) : nullptr;
++	OSArray *a = OSDynamicCast(OSArray, object);
++	if (a && a->getCount() >= 1) {
++		uint32_t id;
++		bcopy(in, &id, 4);
++		PIESurfaceMapping *m = find(id);
++		OSString *key = a->getCount() > 1 ? OSDynamicCast(OSString, a->getObject(1)) : nullptr;
++		OSDictionary *many = a->getCount() == 1 ? OSDynamicCast(OSDictionary, a->getObject(0)) : nullptr;
++		if (!m) {
++			ret = kIOReturnNotFound;
++		} else if (key || many) {
++			PIESurface *s = m->surface;
++			IOLockLock(s->lock);
++			if (s->values->getCount() < 256 && (key ? s->values->setObject(key, a->getObject(0)) : s->values->merge(many))) {
++				*static_cast<uint32_t *>(args->structureOutput) = newValues(s);
++				ret = kIOReturnSuccess;
++			}
++			IOLockUnlock(s->lock);
++		}
++	}
++	OSSafeReleaseNULL(object);
++	if (copy) {
++		IOFreeData(copy, size);
++	}
++	return ret;
++}
++
++IOReturn
++IOSurfaceRootUserClient::copyValues(IOExternalMethodArguments *args)    // u32 id, 8 bytes, key; reply: 12 bytes, the value(s)
++{
++	auto in = static_cast<const uint8_t *>(args->structureInput);
++	if (args->structureInputSize < 13 || in[args->structureInputSize - 1]) {
++		return kIOReturnBadArgument;
++	}
++	uint32_t id;
++	bcopy(in, &id, 4);
++	PIESurfaceMapping *m = find(id);
++	if (!m) {
++		return kIOReturnNotFound;
++	}
++	PIESurface *s = m->surface;
++	const char *key = reinterpret_cast<const char *>(in + 12);
++	IOReturn ret = kIOReturnNotFound;
++	IOLockLock(s->lock);
++	OSObject *value = key[0] ? s->values->getObject(key) : s->values;
++	OSSerialize *b = OSSerialize::binaryWithCapacity(1024);
++	if (value && b && value->serialize(b)) {
++		uint32_t head[3] = {id, s->state->valuesSeed, 0}, size = 12 + b->getLength();
++		IOMemoryDescriptor *d = args->structureOutputDescriptor;
++		if (size > (d ? d->getLength() : args->structureOutputSize)) {
++			ret = kIOReturnNoSpace;                 // the framework comes back with more room
++		} else if (d) {
++			if ((ret = d->prepare(kIODirectionIn)) == kIOReturnSuccess) {
++				d->writeBytes(0, head, 12);
++				d->writeBytes(12, b->text(), b->getLength());
++				d->complete(kIODirectionIn);
++				args->structureOutputDescriptorSize = size;
++			}
++		} else {
++			bcopy(head, args->structureOutput, 12);
++			bcopy(b->text(), static_cast<uint8_t *>(args->structureOutput) + 12, b->getLength());
++			args->structureOutputSize = size;
++			ret = kIOReturnSuccess;
++		}
++	}
++	OSSafeReleaseNULL(b);
++	IOLockUnlock(s->lock);
++	return ret;
++}
++
++IOReturn
++IOSurfaceRootUserClient::removeValue(IOExternalMethodArguments *args)   // u32 id, 8 bytes, key ("" = all)
++{
++	auto in = static_cast<const uint8_t *>(args->structureInput);
++	if (args->structureInputSize < 13 || in[args->structureInputSize - 1]) {
++		return kIOReturnBadArgument;
++	}
++	uint32_t id;
++	bcopy(in, &id, 4);
++	PIESurfaceMapping *m = find(id);
++	if (!m) {
++		return kIOReturnNotFound;
++	}
++	PIESurface *s = m->surface;
++	const char *key = reinterpret_cast<const char *>(in + 12);
++	IOLockLock(s->lock);
++	if (key[0]) {
++		s->values->removeObject(key);
++	} else {
++		s->values->flushCollection();
++	}
++	*static_cast<uint32_t *>(args->structureOutput) = newValues(s);
++	IOLockUnlock(s->lock);
++	return kIOReturnSuccess;
++}
++
++IOReturn
++IOSurfaceRootUserClient::method(uint32_t selector, IOExternalMethodArguments *args)
++{
++	auto out = static_cast<SurfaceInfo *>(args->structureOutput);
++	const uint64_t *in = args->scalarInput;
++	switch (selector) {
++	case 0:
++		return create(args);
++	case 9:
++		return setValue(args);
++	case 10:
++		return copyValues(args);
++	case 11:
++		return removeValue(args);
++	case 13: {
++		SurfaceLimits l = {kRowAlign - 1, kUserPage - 1, kMaxBytes / 16, kMaxDimension, kMaxDimension, 0, 1, 0};
++		bcopy(&l, args->structureOutput, sizeof(l));
++		return kIOReturnSuccess;
++	}
++	case 32:
++		args->scalarOutput[0] = graphicsPage->getAddress();
++		return kIOReturnSuccess;
++	case 34: {
++		OSObject *o = nullptr;
++		IOReturn ret = copyObjectForPortNameInTask(owner, mach_port_name_t(in[0]), &o);
++		PIESurfaceRight *r = ret == kIOReturnSuccess ? OSDynamicCast(PIESurfaceRight, o) : nullptr;
++		ret = r ? insert(r->surface, out) : kIOReturnBadArgument;
++		OSSafeReleaseNULL(o);
++		return ret;
++	}
++	case 4: {
++		PIESurface *s = copySurface(owner, uint32_t(in[0]), true);
++		IOReturn ret = s ? insert(s, out) : kIOReturnNotFound;
++		OSSafeReleaseNULL(s);
++		return ret;
++	}
++	case 27: {
++		auto b = static_cast<const BulkValues *>(args->structureInput);
++		PIESurfaceMapping *m = find(b->id);
++		if (!m) {
++			return kIOReturnNotFound;
++		}
++		IOLockLock(m->surface->lock);
++		for (unsigned i = 0; i < 22; i++) {
++			if (b->mask >> i & 1) {
++				bcopy(b->bytes + kBulk[i].offset, m->surface->state->bulk + kBulk[i].offset, kBulk[i].size);
++			}
++		}
++		IOLockUnlock(m->surface->lock);
++		return kIOReturnSuccess;
++	}
++	}
++	PIESurfaceMapping *m = find(in[0]);
++	if (!m) {
++		return kIOReturnNotFound;
++	}
++	PIESurface *s = m->surface;
++	switch (selector) {
++	case 5:
++		s->state->bulk[0x3a] = uint8_t(in[1]);
++		return kIOReturnSuccess;
++	case 20:                                        // purgeable: never purged, so it was non-volatile
++		args->scalarOutput[0] = 0;
++		return kIOReturnSuccess;
++	case 21: case 47: case 45: case 12:             // ownership, detach mode, a GPU: nothing to do
++		return kIOReturnSuccess;
++	case 33:
++		if (in[1] >= 4) {
++			return kIOReturnBadArgument;
++		}
++		static_cast<uint64_t *>(s->timeMemory->getBytesNoCopy())[in[1]] = in[2];
++		return kIOReturnSuccess;
++	case 35: {
++		auto r = OSTypeAlloc(PIESurfaceRight);
++		mach_port_name_t name = 0;
++		if (!r || !r->start()) {
++			OSSafeReleaseNULL(r);
++			return kIOReturnNoMemory;
++		}
++		r->surface = s;
++		s->retain();
++		IOReturn ret = copyPortNameForObjectInTask(owner, r, &name);
++		r->release();
++		args->scalarOutput[0] = name;
++		return ret;
++	}
++	}
++	return kIOReturnUnsupported;
++}
++
++IOReturn
++IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments *args, IOExternalMethodDispatch *,
++    OSObject *, void *)
++{
++	static constexpr uint32_t any = kIOUCVariableStructureSize;
++	static constexpr struct { uint32_t selector, in, inSize, out, outSize; } methods[] = {
++		{0, 1, any, 0, sizeof(SurfaceInfo)}, {4, 1, 0, 0, sizeof(SurfaceInfo)}, {5, 2, 0, 0, 0},
++		{9, 0, any, 0, 4}, {10, 0, any, 0, any}, {11, 0, any, 0, 4}, {12, 3, 0, 0, 0}, {13, 0, 0, 0, sizeof(SurfaceLimits)},
++		{20, 2, 0, 1, 0}, {21, 4, 0, 0, 0}, {27, 0, sizeof(BulkValues), 0, 0}, {32, 0, 0, 1, 0}, {33, 3, 0, 0, 0},
++		{34, 1, 0, 0, sizeof(SurfaceInfo)}, {35, 2, 0, 1, 0}, {45, 4, 0, 0, 0}, {47, 4, 0, 0, 0},
++	};
++	IOReturn ret = kIOReturnUnsupported;
++	if (current_task() != owner) {
++		return kIOReturnNotPermitted;
++	}
++	for (auto &m : methods) {
++		if (m.selector != selector) {
++			continue;
++		}
++		if (args->scalarInputCount != m.in || args->scalarOutputCount < m.out || args->asyncWakePort ||
++		    (m.inSize != any && (args->structureInputDescriptor || args->structureInputSize != m.inSize)) ||
++		    (m.outSize != any && (args->structureOutputDescriptor || args->structureOutputSize < m.outSize))) {
++			ret = kIOReturnBadArgument;
++			break;
++		}
++		IOLockLock(gate);
++		ret = shut ? kIOReturnNotOpen : method(selector, args);
++		IOLockUnlock(gate);
++		break;
++	}
++	static uint32_t told[64];
++	if (ret != kIOReturnSuccess && ret != kIOReturnNoSpace && ret != kIOReturnNotFound && selector < 64 &&
++	    __atomic_fetch_add(&told[selector], 1, __ATOMIC_RELAXED) < 3) {
++		IOLog("PIESurface: pid %d: call %u (%u numbers, %u bytes; room for %u, %u): 0x%x\n", proc_selfpid(), selector,
++		    args->scalarInputCount, args->structureInputSize, args->scalarOutputCount, args->structureOutputSize, ret);
++	}
++	return ret;
++}
++
++// Traps: 0/1 use count up/down, 2/3 lock/unlock(id, options, seed *), 4/5 release, 8/9 remove metadata(id, mask)
++IOReturn
++IOSurfaceRootUserClient::trapped(uint32_t index, uint64_t id, uint64_t a, uint64_t b, uint64_t)
++{
++	unsigned at = 0;
++	if (current_task() != owner) {
++		return kIOReturnNotPermitted;
++	}
++	IOLockLock(gate);
++	PIESurfaceMapping *m = shut ? nullptr : find(uint32_t(id), &at);
++	if (!m) {
++		IOLockUnlock(gate);
++		return kIOReturnNotFound;
++	}
++	PIESurface *s = m->surface;
++	IOReturn ret = kIOReturnSuccess;
++	uint32_t seed = 0;
++	switch (index) {
++	case 0:
++		m->uses++;
++		s->use(1);
++		break;
++	case 1:
++		if (m->uses > 0) {
++			m->uses--;
++			s->use(-1);
++		} else {
++			ret = kIOReturnBadArgument;
++		}
++		break;
++	case 2:
++		seed = __atomic_load_n(&s->state->seed, __ATOMIC_ACQUIRE);
++		break;
++	case 3:                                         // bit 0: it was only read
++		seed = a & 1 ? __atomic_load_n(&s->state->seed, __ATOMIC_ACQUIRE) :
++		    __atomic_add_fetch(&s->state->seed, 1, __ATOMIC_RELEASE);
++		break;
++	case 4: case 5:
++		mine->removeObject(at);
++		break;
++	case 8: case 9:
++		IOLockLock(s->lock);
++		for (unsigned i = 0; i < 22; i++) {
++			if (a >> i & 1) {
++				bzero(s->state->bulk + kBulk[i].offset, kBulk[i].size);
++			}
++		}
++		IOLockUnlock(s->lock);
++		break;
++	}
++	IOLockUnlock(gate);
++	if ((index == 2 || index == 3) && b && copyout(&seed, b, 4)) {
++		ret = kIOReturnVMError;
++	}
++	return ret;
++}
++
++template <uint32_t N> IOReturn
++IOSurfaceRootUserClient::trap(void *id, void *a, void *b, void *c, void *, void *)
++{
++	return trapped(N, uint64_t(id), uint64_t(a), uint64_t(b), uint64_t(c));
++}
++
++IOExternalTrap *
++IOSurfaceRootUserClient::getTargetAndTrapForIndex(IOService **target, UInt32 index)
++{
++#define T(n) { nullptr, (IOTrap)&IOSurfaceRootUserClient::trap<n> }
++	static const IOExternalTrap traps[] = { T(0), T(1), T(2), T(3), T(4), T(5), T(6), T(7), T(8), T(9) };
++	if (index > 9 || index == 6 || index == 7) {    // shared events, transactions
++		static uint32_t told;
++		if (__atomic_fetch_add(&told, 1, __ATOMIC_RELAXED) < 8) {
++			IOLog("PIESurface: pid %d: trap %u: not implemented\n", proc_selfpid(), index);
++		}
++		return nullptr;
++	}
++	*target = this;
++	return const_cast<IOExternalTrap *>(&traps[index]);
++}
++
++// ---- the service
++
++IOService *
++IOSurfaceRoot::probe(IOService *provider, SInt32 *score)
++{
++	int on = 0;
++	return PE_parse_boot_argn("macgfx", &on, sizeof(on)) && on ? IOService::probe(provider, score) : nullptr;
++}
++
++bool
++IOSurfaceRoot::start(IOService *provider)
++{
++	if (!IOService::start(provider)) {
++		return false;
++	}
++	gListLock = IOLockAlloc();
++	graphicsPage = sharedMemory(kUserPage);
++	if (!gListLock || !graphicsPage) {
++		return false;
++	}
++	bzero(graphicsPage->getBytesNoCopy(), kUserPage);
++	setName("IOSurfaceRoot");
++	registerService();
++	IOLog("PIESurface: IOSurfaceRoot for XNU 26.5\n");
++	if (!PIEDisplayStart(this)) {
++		IOLog("PIESurface: no display\n");
++	}
++	if (!PIEInputStart(getResourceService())) {     // frameworks open IOService:/IOResources/IOHIDSystem
++		IOLog("PIESurface: no input\n");
++	}
++	return true;
++}
++
++IOReturn
++IOSurfaceRoot::newUserClient(task_t task, void *security, UInt32 type, OSDictionary *properties, IOUserClient **handler)
++{
++	auto c = type ? nullptr : OSTypeAlloc(IOSurfaceRootUserClient);
++	if (!c) {
++		return type ? kIOReturnUnsupported : kIOReturnNoMemory;
++	}
++	if (!c->initWithTask(task, security, type, properties) || !c->mapGraphicsPage(graphicsPage) || !c->attach(this)) {
++		c->release();
++		return kIOReturnNoMemory;
++	}
++	if (!c->start(this)) {
++		c->detach(this);
++		c->release();
++		return kIOReturnNotReady;
++	}
++	*handler = c;
++	return kIOReturnSuccess;
++}
++
++// ---- for the display
++
++bool
++PIESurfaceHold(task_t task, uint32_t id, PIESurfaceView &v)
++{
++	PIESurface *s = copySurface(task, id, true);
++	v = {};
++	if (!s) {
++		return false;
++	}
++	s->use(1);
++	v = {s, static_cast<const uint8_t *>(s->pixels->getBytesNoCopy()), s->pixels->getLength(), id, uint32_t(s->info.width),
++	     uint32_t(s->info.height), uint32_t(s->info.bytesPerRow), uint32_t(s->info.offset), s->info.bytesPerElement,
++	     s->info.format, s->info.planeCount};
++	return true;
++}
++
++void
++PIESurfaceDrop(PIESurfaceView &v)
++{
++	if (v.object) {
++		static_cast<PIESurface *>(v.object)->use(-1);
++		v.object->release();
++	}
++	v = {};
++}
++
++IOReturn
++PIESurfacePort(task_t task, const PIESurfaceView &v, mach_port_name_t *name)
++{
++	auto r = OSTypeAlloc(PIESurfaceRight);
++	if (!r || !r->start()) {
++		OSSafeReleaseNULL(r);
++		return kIOReturnNoMemory;
++	}
++	r->surface = static_cast<PIESurface *>(v.object);
++	r->surface->retain();
++	IOReturn ret = IOUserClient::copyPortNameForObjectInTask(task, r, name);
++	r->release();
++	return ret;
++}
+--- a/xnu/iokit/Drivers/rpi/PIEMacDisplay.cpp	1970-01-01 01:00:00.000000000 +0100
++++ b/xnu/iokit/Drivers/rpi/PIEMacDisplay.cpp	1970-01-01 01:00:00.000000000 +0100
+@@ -0,0 +1,414 @@
++// SPDX-License-Identifier: MIT
++// IOMobileFramebuffer for XNU 26.5's WindowServer on the firmware's framebuffer (boot-arg macgfx=1). The CPU puts
++// the layers together. Derived from ProjectMalum's Big Sur version, arm64/tools/iomobile-framebuffer-arm64.cpp,
++// Copyright (c) 2026 cam396 (MIT); changed for 26.5's swap layout and calls: docs/M13-macos-gui.md.
++#include <IOKit/IOBSD.h>
++#include <IOKit/IODeviceTreeSupport.h>
++#include <IOKit/IOLib.h>
++#include <IOKit/IOMemoryDescriptor.h>
++#include <IOKit/IOPlatformExpert.h>
++#include <IOKit/IOService.h>
++#include <IOKit/IOUserClient.h>
++#include <pexpert/pexpert.h>
++#include <sys/kauth.h>
++#include <sys/proc.h>
++#include "PIEMacSurface.h"
++
++static constexpr unsigned kLayers = 4;
++static constexpr uint32_t kSwapSize = 0x588;
++static constexpr uint32_t kBGRA = 'BGRA', kHalf = 'RGhA', kX2R10 = 'l10r', kX2R10b = 'w30r';
++enum { oTicket = 0x98, oSurface = 0x9c, oSource = 0xac, oDest = 0x10c, oUpdated = 0x14c, oDisabled = 0x150, oTransform = 0x15c };
++
++struct Rect {
++	int32_t x, y, w, h;
++};
++struct Layer {
++	PIESurfaceView surface;
++	Rect           from, to;
++};
++
++class IOMobileFramebuffer final : public IOService {
++	OSDeclareDefaultStructors(IOMobileFramebuffer)
++public:
++	bool start(IOService *provider) override;
++	IOReturn newUserClient(task_t, void *, UInt32, OSDictionary *, IOUserClient **) override;
++	void show(const Layer *layers);
++	uint32_t width, height, pitch, id;
++	bool     on;
++private:
++	IOLock             *lock;
++	IOMemoryDescriptor *memory;
++	IOMemoryMap        *mapping;
++	uint8_t            *screen;
++	uint32_t           *line;
++	bool                taken;
++};
++
++class IOMobileFramebufferUserClient final : public IOUserClient {
++	OSDeclareDefaultStructors(IOMobileFramebufferUserClient)
++public:
++	bool initWithTask(task_t, void *, UInt32, OSDictionary *) override;
++	bool start(IOService *provider) override;
++	IOReturn clientClose() override;
++	void free() override;
++	IOReturn externalMethod(uint32_t, IOExternalMethodArguments *, IOExternalMethodDispatch *, OSObject *, void *) override;
++private:
++	IOReturn method(uint32_t selector, IOExternalMethodArguments *a);
++	IOReturn swap(const uint8_t *in);
++	task_t               owner;
++	IOMobileFramebuffer *display;
++	IOLock              *gate;
++	Layer                layers[kLayers];
++	uint32_t             ticket, done, shown;
++	uint64_t             told[2];
++	bool                 shut;
++};
++
++OSDefineMetaClassAndStructors(IOMobileFramebuffer, IOService)
++OSDefineMetaClassAndStructors(IOMobileFramebufferUserClient, IOUserClient)
++
++bool
++IOMobileFramebuffer::start(IOService *provider)
++{
++	PE_Video v = {};
++	if (!IOService::start(provider) || getPlatform()->getConsoleInfo(&v) != kIOReturnSuccess || !v.v_baseAddr ||
++	    v.v_depth != 32 || !v.v_width || !v.v_height || v.v_rowBytes < v.v_width * 4) {
++		return false;
++	}
++	width = uint32_t(v.v_width);
++	height = uint32_t(v.v_height);
++	pitch = uint32_t(v.v_rowBytes);
++	id = uint32_t(getRegistryEntryID());
++	lock = IOLockAlloc();
++	line = static_cast<uint32_t *>(IOMallocData(width * 4));
++	memory = IOMemoryDescriptor::withPhysicalAddress(v.v_baseAddr & ~3ul, uint64_t(pitch) * height, kIODirectionInOut);
++	mapping = memory ? memory->map(kIOMapWriteCombineCache) : nullptr;
++	if (!lock || !line || !mapping) {
++		return false;
++	}
++	screen = reinterpret_cast<uint8_t *>(mapping->getVirtualAddress());
++	on = true;
++	// The framework first counts the display nodes of the device tree, and waits for that many of these services.
++	IORegistryEntry *io = IORegistryEntry::fromPath("/arm-io", gIODTPlane), *node = OSTypeAlloc(IORegistryEntry);
++	static const char type[] = "display-subsystem";
++	if (io && node && node->init()) {
++		node->setName("disp0");
++		node->setProperty("device_type", const_cast<char *>(type), sizeof(type));
++		node->attachToParent(io, gIODTPlane);
++	}
++	OSSafeReleaseNULL(node);
++	OSSafeReleaseNULL(io);
++	setName("IOMobileFramebuffer");
++	setProperty("external", kOSBooleanFalse);
++	setProperty("dfr", kOSBooleanFalse);
++	setProperty("AppleTV", kOSBooleanFalse);
++	setProperty("canvas-width", width, 32);
++	setProperty("canvas-height", height, 32);
++	setProperty("DisplayWidth", width, 32);
++	setProperty("DisplayHeight", height, 32);
++	registerService();
++	IOLog("PIEDisplay: %ux%u, %u bytes per row, at 0x%lx\n", width, height, pitch, (unsigned long)v.v_baseAddr);
++	return true;
++}
++
++// One pixel of a line of a layer as premultiplied BGRA.
++static inline uint32_t
++half8(uint16_t h)       // half float, 0.0 to 1.0, already in the display's encoding
++{
++	int e = h >> 10 & 31, m = h & 1023;
++	if (h >> 15 || e < 5) {
++		return 0;
++	}
++	if (e >= 15) {
++		return 255;
++	}
++	return uint32_t(((1024 + m) * 255 + (1 << (24 - e))) >> (25 - e));
++}
++
++static void
++blend(uint32_t *out, const Layer &l, uint32_t row)
++{
++	const uint8_t *in = l.surface.bytes + l.surface.offset + uint64_t(row) * l.surface.pitch;
++	for (int32_t x = 0; x < l.to.w; x++) {
++		uint32_t sx = l.from.x + (l.from.w == l.to.w ? x : int32_t(int64_t(x) * l.from.w / l.to.w)), c;
++		if (l.surface.format == kHalf) {
++			const uint16_t *h = reinterpret_cast<const uint16_t *>(in) + 4 * sx;
++			c = half8(h[3]) << 24 | half8(h[0]) << 16 | half8(h[1]) << 8 | half8(h[2]);
++		} else {
++			c = reinterpret_cast<const uint32_t *>(in)[sx];
++			if (l.surface.format != kBGRA) {
++				c = 0xff000000 | (c >> 22 & 255) << 16 | (c >> 12 & 255) << 8 | (c >> 2 & 255);
++			}
++		}
++		uint32_t a = c >> 24;
++		if (a == 255) {
++			out[x] = c;
++		} else if (a || c) {
++			uint32_t old = out[x], n = 255 - a, r = 0xff000000;
++			for (unsigned s = 0; s < 24; s += 8) {
++				uint32_t t = (c >> s & 255) + ((old >> s & 255) * n + 127) / 255;
++				r |= (t > 255 ? 255 : t) << s;
++			}
++			out[x] = r;
++		}
++	}
++}
++
++void
++IOMobileFramebuffer::show(const Layer *layers)
++{
++	IOLockLock(lock);
++	if (!taken) {
++		taken = true;
++		getPlatform()->setConsoleInfo(nullptr, kPEReleaseScreen);      // the text console stops drawing (serial goes on)
++	}
++	for (uint32_t y = 0; y < height; y++) {
++		for (uint32_t x = 0; x < width; x++) {
++			line[x] = 0xff000000;
++		}
++		for (unsigned i = 0; on && i < kLayers; i++) {
++			const Layer &l = layers[i];
++			int32_t r = int32_t(y) - l.to.y;
++			if (l.surface.object && r >= 0 && r < l.to.h) {
++				blend(line + l.to.x, l, l.from.y + uint32_t(int64_t(r) * l.from.h / l.to.h));
++			}
++		}
++		bcopy(line, screen + uint64_t(y) * pitch, width * 4);
++	}
++	OSSynchronizeIO();
++	IOLockUnlock(lock);
++}
++
++bool
++IOMobileFramebufferUserClient::initWithTask(task_t task, void *security, UInt32 type, OSDictionary *properties)
++{
++	if (!IOUserClient::initWithTask(task, security, type, properties)) {
++		return false;
++	}
++	owner = task;
++	task_reference(owner);
++	gate = IOLockAlloc();
++	return gate;
++}
++
++bool
++IOMobileFramebufferUserClient::start(IOService *provider)
++{
++	display = OSDynamicCast(IOMobileFramebuffer, provider);
++	return display && IOUserClient::start(provider);
++}
++
++IOReturn
++IOMobileFramebufferUserClient::clientClose()
++{
++	IOLockLock(gate);
++	shut = true;
++	for (auto &l : layers) {
++		PIESurfaceDrop(l.surface);
++	}
++	IOLockUnlock(gate);
++	terminate();
++	return kIOReturnSuccess;
++}
++
++void
++IOMobileFramebufferUserClient::free()
++{
++	for (auto &l : layers) {
++		PIESurfaceDrop(l.surface);
++	}
++	if (gate) {
++		IOLockFree(gate);
++	}
++	if (owner) {
++		task_deallocate(owner);
++	}
++	IOUserClient::free();
++}
++
++static bool
++inside(const Rect &r, uint32_t w, uint32_t h)
++{
++	return r.x >= 0 && r.y >= 0 && r.w > 0 && r.h > 0 && uint64_t(r.x) + r.w <= w && uint64_t(r.y) + r.h <= h;
++}
++
++IOReturn
++IOMobileFramebufferUserClient::swap(const uint8_t *in)
++{
++	auto word = [in](uint32_t o) { uint32_t v; bcopy(in + o, &v, 4); return v; };
++	uint32_t updated = word(oUpdated), disabled = word(oDisabled);
++	Layer next[kLayers] = {};
++	for (unsigned i = 0; i < kLayers; i++) {
++		if (!(updated >> i & 1) || disabled >> i & 1) {
++			continue;
++		}
++		Layer &l = next[i];
++		uint32_t sid = word(oSurface + 4 * i);
++		bcopy(in + oSource + 16 * i, &l.from, 16);
++		bcopy(in + oDest + 16 * i, &l.to, 16);
++		if (!sid || (!l.to.w && !l.to.h)) {
++			continue;                               // nothing of it is visible
++		}
++		PIESurfaceView &s = l.surface;
++		uint32_t bytes = 0;
++		if (PIESurfaceHold(owner, sid, s)) {
++			bytes = s.format == kHalf ? 8 : s.format == kBGRA || s.format == kX2R10 || s.format == kX2R10b ? 4 : 0;
++		}
++		if (!s.object || !bytes || s.planes || !inside(l.from, s.width, s.height) || !inside(l.to, display->width, display->height) ||
++		    s.pitch < uint64_t(s.width) * bytes || s.length < s.offset + uint64_t(s.pitch) * s.height) {
++			static uint32_t told;
++			if (__atomic_fetch_add(&told, 1, __ATOMIC_RELAXED) < 12) {
++				IOLog("PIEDisplay: layer %u not shown: surface %u%s %ux%u format 0x%x planes %u, %d,%d %dx%d to %d,%d %dx%d\n", i, sid,
++				    s.object ? "" : " (unknown)", s.width, s.height, s.format, s.planes, l.from.x, l.from.y, l.from.w, l.from.h,
++				    l.to.x, l.to.y, l.to.w, l.to.h);
++			}
++			PIESurfaceDrop(s);
++		}
++	}
++	for (unsigned i = 0; i < kLayers; i++) {
++		if ((updated | disabled) >> i & 1) {
++			PIESurfaceDrop(layers[i].surface);
++			layers[i] = next[i];
++		}
++	}
++	display->show(layers);
++	done = word(oTicket);
++	if (shown++ < 6) {
++		IOLog("PIEDisplay: frame %u: layers 0x%x off 0x%x, surfaces %u %u %u %u, transform %u\n", done, updated, disabled,
++		    layers[0].surface.id, layers[1].surface.id, layers[2].surface.id, layers[3].surface.id, word(oTransform));
++	}
++	return kIOReturnSuccess;
++}
++
++IOReturn
++IOMobileFramebufferUserClient::method(uint32_t selector, IOExternalMethodArguments *a)
++{
++	const uint64_t *in = a->scalarInput;
++	uint64_t *out = a->scalarOutput;
++	uint32_t ni = a->scalarInputCount, no = a->scalarOutputCount;
++	switch (selector) {
++	case 4:                                         // a frame begins
++		if (no < 1) {
++			return kIOReturnBadArgument;
++		}
++		out[0] = ++ticket;
++		return kIOReturnSuccess;
++	case 5:                                         // and is complete
++		return a->structureInput && a->structureInputSize == kSwapSize ? swap(static_cast<const uint8_t *>(a->structureInput)) :
++		       kIOReturnBadArgument;
++	case 6:                                         // every frame is on the screen when call 5 returns
++		return kIOReturnSuccess;
++	case 7:
++		if (no < 1) {
++			return kIOReturnBadArgument;
++		}
++		out[0] = display->id;
++		return kIOReturnSuccess;
++	case 8:
++		if (no < 2) {
++			return kIOReturnBadArgument;
++		}
++		out[0] = display->width;
++		out[1] = display->height;
++		return kIOReturnSuccess;
++	case 12:
++		if (ni < 1) {
++			return kIOReturnBadArgument;
++		}
++		display->on = in[0];
++		display->show(layers);
++		return kIOReturnSuccess;
++	case 18:                                        // the main display
++		if (no < 1) {
++			return kIOReturnBadArgument;
++		}
++		out[0] = 1;
++		return kIOReturnSuccess;
++	case 29: {                                      // size in mm, at 96 dpi
++		uint32_t mm[2] = {display->width * 254 / 960, display->height * 254 / 960};
++		if (a->structureOutputSize < sizeof(mm)) {
++			return kIOReturnBadArgument;
++		}
++		bcopy(mm, a->structureOutput, sizeof(mm));
++		return kIOReturnSuccess;
++	}
++	case 0x45:                                      // accessibility colour matrix: accepted, NOT applied
++	case 0x48:                                      // notifications of events that never happen here
++		return kIOReturnSuccess;
++	case 0x5b:
++		if (no < 1) {
++			return kIOReturnBadArgument;
++		}
++		out[0] = done;
++		return kIOReturnSuccess;
++	case 0x53: {
++		mach_port_name_t name = 0;
++		if (no < 1 || ni < 1 || in[0] >= kLayers) {
++			return kIOReturnBadArgument;
++		}
++		IOReturn ret = layers[in[0]].surface.object ? PIESurfacePort(owner, layers[in[0]].surface, &name) : kIOReturnNotFound;
++		out[0] = name;
++		return ret;
++	}
++	}
++	return kIOReturnUnsupported;
++}
++
++IOReturn
++IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments *a, IOExternalMethodDispatch *,
++    OSObject *, void *)
++{
++	if (current_task() != owner) {
++		return kIOReturnNotPermitted;
++	}
++	IOLockLock(gate);
++	IOReturn ret = shut ? kIOReturnNotOpen : method(selector, a);
++	if (selector < 128 && !(told[selector / 64] >> selector % 64 & 1)) {
++		told[selector / 64] |= 1ull << selector % 64;
++		IOLog("PIEDisplay: pid %d: call 0x%x (%u numbers: 0x%llx 0x%llx, %u bytes%s; room for %u, %u): 0x%x\n", proc_selfpid(), selector,
++		    a->scalarInputCount, a->scalarInputCount > 0 ? a->scalarInput[0] : 0, a->scalarInputCount > 1 ? a->scalarInput[1] : 0,
++		    a->structureInputSize, a->asyncWakePort ? ", async" : "", a->scalarOutputCount, a->structureOutputSize, ret);
++	}
++	IOLockUnlock(gate);
++	return ret;
++}
++
++IOReturn
++IOMobileFramebuffer::newUserClient(task_t task, void *security, UInt32 type, OSDictionary *properties, IOUserClient **handler)
++{
++	// The screen is for root and for programs that Apple lets at it, such as WindowServer.
++	if (!kauth_cred_issuser(kauth_cred_get()) && !IOTaskHasEntitlement(task, "com.apple.private.allow-explicit-graphics-priority") &&
++	    !IOTaskHasEntitlement(task, "com.apple.hid.system.server-access")) {
++		IOLog("PIEDisplay: pid %d may not open the display\n", proc_selfpid());
++		return kIOReturnNotPrivileged;
++	}
++	auto c = OSTypeAlloc(IOMobileFramebufferUserClient);
++	if (!c) {
++		return kIOReturnNoMemory;
++	}
++	if (!c->initWithTask(task, security, type, properties) || !c->attach(this)) {
++		c->release();
++		return kIOReturnNoMemory;
++	}
++	if (!c->start(this)) {
++		c->detach(this);
++		c->release();
++		return kIOReturnNotReady;
++	}
++	IOLog("PIEDisplay: opened by pid %d, type %u\n", proc_selfpid(), unsigned(type));
++	*handler = c;
++	return kIOReturnSuccess;
++}
++
++bool
++PIEDisplayStart(IOService *provider)
++{
++	auto d = OSTypeAlloc(IOMobileFramebuffer);
++	bool ok = d && d->init() && d->attach(provider);
++	if (ok && !d->start(provider)) {
++		d->detach(provider);
++		ok = false;
++	}
++	OSSafeReleaseNULL(d);
++	return ok;
++}
+--- a/xnu/iokit/Drivers/rpi/PIEMacInput.cpp	1970-01-01 01:00:00.000000000 +0100
++++ b/xnu/iokit/Drivers/rpi/PIEMacInput.cpp	1970-01-01 01:00:00.000000000 +0100
+@@ -0,0 +1,366 @@
++// SPDX-License-Identifier: MIT
++// IOHIDSystem as XNU 26.5's WindowServer needs it to start: the shared page with the cursor, and the calls that
++// tell it about displays (boot-arg macgfx=1). Our own code; the calls and the page's layout are those of Apple's
++// published IOHIDFamily-2238.120.5 (IOHIDUserClient.cpp, IOHIDShared.h). No events arrive yet.
++#include <IOKit/IOBSD.h>
++#include <IOKit/IOBufferMemoryDescriptor.h>
++#include <IOKit/IOKitKeysPrivate.h>
++#include <IOKit/IOLib.h>
++#include <IOKit/IOService.h>
++#include <IOKit/IOSharedDataQueue.h>
++#include <IOKit/IOUserClient.h>
++#include <libkern/c++/OSUnserialize.h>
++#include <sys/proc.h>
++#include "PIEMacSurface.h"
++
++struct EventSlot {
++	int32_t next, sema;
++	uint8_t event[88];
++};
++
++struct SharedPage {                                     // an EvOffsets, then an EvGlobals
++	int32_t   globals, drivers;
++	int32_t   cursorSema, eventNumber, buttons, eventFlags, clock;
++	int16_t   cursor[2];
++	int32_t   frame;
++	int16_t   work[4], mouse[4];
++	int32_t   version, size, lastFrame;
++	int32_t   screenFixed[2], desktopFixed[2];      // 24.8
++	uint32_t  reserved[27], bits;
++	int32_t   movedMask, waitSema, lastSent, lastConsumed, waitUp;
++	uint8_t   timedOut, waitEnabled, globalWaitEnabled, pad;
++	int32_t   waitThreshold, head, tail, last;
++	EventSlot queue[240];
++};
++static_assert(__builtin_offsetof(SharedPage, version) == 8 + 44);
++static_assert(__builtin_offsetof(SharedPage, queue) == 8 + 224);
++static_assert(sizeof(EventSlot) == 96);
++
++class IOHIDSystem final : public IOService {
++	OSDeclareDefaultStructors(IOHIDSystem)
++public:
++	bool start(IOService *provider) override;
++	IOReturn setProperties(OSObject *properties) override;
++	IOReturn newUserClient(task_t, void *, UInt32, OSDictionary *, IOUserClient **) override;
++	void clearPage();
++	void moveCursor(int32_t x, int32_t y);          // 24.8
++	IOBufferMemoryDescriptor *memory;
++	SharedPage               *page;
++	uint32_t                  displays;
++};
++
++class IOHIDUserClient final : public IOUserClient {
++	OSDeclareDefaultStructors(IOHIDUserClient)
++public:
++	bool initWithTask(task_t, void *, UInt32, OSDictionary *) override;
++	bool start(IOService *provider) override;
++	IOReturn clientClose() override;
++	void free() override;
++	IOReturn clientMemoryForType(UInt32 type, IOOptionBits *options, IOMemoryDescriptor **memory) override;
++	IOReturn registerNotificationPort(mach_port_t port, UInt32 type, UInt32 refCon) override;
++	IOReturn setProperties(OSObject *properties) override;
++	IOService *getService() override { return system; }
++	IOReturn externalMethod(uint32_t, IOExternalMethodArguments *, IOExternalMethodDispatch *, OSObject *, void *) override;
++private:
++	IOReturn method(uint32_t selector, IOExternalMethodArguments *a);
++	IOHIDSystem       *system;
++	IOSharedDataQueue *queue;
++	IOLock            *gate;
++	mach_port_t        port;
++	uint32_t           kind, told;                  // kind 0: the server, 1: parameters, 3: the event queue
++};
++
++OSDefineMetaClassAndStructors(IOHIDSystem, IOService)
++OSDefineMetaClassAndStructors(IOHIDUserClient, IOUserClient)
++
++static constexpr uint32_t kQueueToken = 100;
++
++bool
++IOHIDSystem::start(IOService *provider)
++{
++	static constexpr uint32_t bytes = (sizeof(SharedPage) + 16383) & ~16383u;
++	if (!IOService::start(provider)) {
++		return false;
++	}
++	memory = IOBufferMemoryDescriptor::withOptions(kIODirectionInOut | kIOMemoryKernelUserShared, bytes, 16384);
++	// WindowServer asks for these before it serves HID events itself: a missing one makes it wait for itself.
++	OSObject *defaults = OSUnserialize("{ HIDDefaultParameters = .true.; HIDClickTime = 500000000:64; HIDClickSpace = (3:32, 3:32);"
++	    " HIDKeyRepeat = 83333333:64; HIDInitialKeyRepeat = 500000000:64; HIDPointerAcceleration = 45056:32;"
++	    " HIDMouseAcceleration = 45056:32; HIDTrackpadAcceleration = 45056:32; HIDScrollAcceleration = 20480:32;"
++	    " HIDMouseScrollAcceleration = 20480:32; HIDTrackpadScrollAcceleration = 20480:32; HIDPointerButtonMode = 2:32;"
++	    " HIDF12EjectDelay = 250:32; HIDKeyboardEjectDelay = 0:32; HIDSlowKeysDelay = 0:32; HIDStickyKeysDisabled = 0:32;"
++	    " HIDStickyKeysOn = 0:32; HIDStickyKeysShiftToggles = 0:32; HIDMouseKeysOptionToggles = 0:32; HIDFKeyMode = 0:32; }", nullptr);
++	if (!memory || !defaults) {
++		OSSafeReleaseNULL(defaults);
++		return false;
++	}
++	page = static_cast<SharedPage *>(memory->getBytesNoCopy());
++	clearPage();
++	setProperty("HIDParameters", defaults);
++	defaults->release();
++	setName("IOHIDSystem");
++	registerService();
++	return true;
++}
++
++void
++IOHIDSystem::clearPage()
++{
++	bzero(page, memory->getLength());
++	page->globals = 8;
++	page->version = 4;
++	page->size = sizeof(SharedPage) - 8;
++	page->waitEnabled = page->globalWaitEnabled = 1;
++	page->lastFrame = 7;
++	page->waitThreshold = 72;
++	page->eventNumber = 13;
++	for (unsigned i = 0; i < 240; i++) {
++		page->queue[i].next = (i + 1) % 240;
++	}
++	page->head = page->tail = 1;
++}
++
++void
++IOHIDSystem::moveCursor(int32_t x, int32_t y)
++{
++	page->screenFixed[0] = page->desktopFixed[0] = x;
++	page->screenFixed[1] = page->desktopFixed[1] = y;
++	page->cursor[0] = int16_t(x >> 8);
++	page->cursor[1] = int16_t(y >> 8);
++}
++
++IOReturn
++IOHIDSystem::setProperties(OSObject *properties)        // key repeat, tracking speed ...: kept, not used
++{
++	OSDictionary *d = OSDynamicCast(OSDictionary, properties);
++	OSObject *o = copyProperty("HIDParameters");
++	OSDictionary *have = OSDynamicCast(OSDictionary, o), *all = have ? OSDictionary::withDictionary(have) : nullptr;
++	bool ok = d && all && all->merge(d) && all->getCount() < 256 && setProperty("HIDParameters", all);
++	OSSafeReleaseNULL(all);
++	OSSafeReleaseNULL(o);
++	return ok ? kIOReturnSuccess : kIOReturnBadArgument;
++}
++
++bool
++IOHIDUserClient::initWithTask(task_t task, void *security, UInt32 type, OSDictionary *properties)
++{
++	const char *right = type == 0 ? "com.apple.hid.system.server-access" : type == 3 ? "com.apple.hid.system.user-access-service" : nullptr;
++	if (!IOUserClient::initWithTask(task, security, type, properties) || (type != 0 && type != 1 && type != 3)) {
++		return false;
++	}
++	if (right && !IOTaskHasEntitlement(task, right)) {
++		IOLog("PIEInput: pid %d may not open type %u\n", proc_selfpid(), unsigned(type));
++		return false;
++	}
++	kind = type;
++	gate = IOLockAlloc();
++	return gate;
++}
++
++bool
++IOHIDUserClient::start(IOService *provider)
++{
++	system = OSDynamicCast(IOHIDSystem, provider);
++	if (!system || !IOUserClient::start(provider)) {
++		return false;
++	}
++	setProperty(kIOUserClientDefaultLockingKey, kOSBooleanTrue);
++	setProperty(kIOUserClientDefaultLockingSetPropertiesKey, kOSBooleanTrue);
++	setProperty(kIOUserClientDefaultLockingSingleThreadExternalMethodKey, kOSBooleanFalse);
++	return true;
++}
++
++IOReturn
++IOHIDUserClient::clientClose()
++{
++	terminate();
++	return kIOReturnSuccess;
++}
++
++void
++IOHIDUserClient::free()
++{
++	if (queue) {
++		queue->setNotificationPort(MACH_PORT_NULL);
++		queue->release();
++	}
++	if (port) {
++		releaseNotificationPort(port);
++	}
++	if (gate) {
++		IOLockFree(gate);
++	}
++	IOUserClient::free();
++}
++
++IOReturn
++IOHIDUserClient::clientMemoryForType(UInt32 type, IOOptionBits *options, IOMemoryDescriptor **out)
++{
++	IOLockLock(gate);
++	IOMemoryDescriptor *m = nullptr;
++	if (kind == 0 && type == 0) {
++		m = system->memory;
++		m->retain();
++	} else if (kind == 3 && type == kQueueToken && queue) {
++		m = queue->getMemoryDescriptor();       // retained for us
++	}
++	IOLockUnlock(gate);
++	*options = 0;
++	*out = m;
++	return m ? kIOReturnSuccess : kIOReturnBadArgument;
++}
++
++IOReturn
++IOHIDUserClient::registerNotificationPort(mach_port_t p, UInt32, UInt32)
++{
++	IOLockLock(gate);
++	mach_port_t old = port;
++	port = p;
++	if (queue) {
++		queue->setNotificationPort(port);
++	}
++	IOLockUnlock(gate);
++	if (old) {
++		releaseNotificationPort(old);
++	}
++	return kIOReturnSuccess;
++}
++
++IOReturn
++IOHIDUserClient::setProperties(OSObject *properties)
++{
++	return system->setProperties(properties);
++}
++
++IOReturn
++IOHIDUserClient::method(uint32_t selector, IOExternalMethodArguments *a)
++{
++	const uint64_t *in = a->scalarInput;
++	uint32_t ni = a->scalarInputCount, no = a->scalarOutputCount;
++	SharedPage *p = system->page;
++	if (kind == 3) {
++		switch (selector) {
++		case 0:
++			if (ni < 2 || no < 1 || in[0] || !in[1] || in[1] > (1u << 20)) {
++				return kIOReturnBadArgument;
++			}
++			if (!queue && !(queue = IOSharedDataQueue::withCapacity(uint32_t(in[1])))) {
++				return kIOReturnNoMemory;
++			}
++			if (port) {
++				queue->setNotificationPort(port);
++			}
++			a->scalarOutput[0] = kQueueToken;
++			return kIOReturnSuccess;
++		case 1:                                 // it goes with the connection
++		case 2:
++			return kIOReturnSuccess;
++		}
++		return kIOReturnUnsupported;
++	}
++	if (kind == 1 && selector < 3) {
++		return kIOReturnUnsupported;
++	}
++	switch (selector) {
++	case 0:
++		system->clearPage();
++		return kIOReturnSuccess;
++	case 1: case 2: case 11:
++		return kIOReturnSuccess;
++	case 3:                                         // an event to pass on: only the position is used
++		return kIOReturnSuccess;
++	case 4: {                                       // x, y in 24.8
++		int32_t at[2];
++		if (a->structureInputSize < sizeof(at)) {
++			return kIOReturnBadArgument;
++		}
++		bcopy(a->structureInput, at, sizeof(at));
++		system->moveCursor(at[0], at[1]);
++		return kIOReturnSuccess;
++	}
++	case 5:
++		if (no < 1) {
++			return kIOReturnBadArgument;
++		}
++		a->scalarOutput[0] = 0;
++		return kind == 1 ? kIOReturnSuccess : kIOReturnUnsupported;
++	case 6:
++		if (kind == 0) {                        // the desktop's edges
++			if (a->structureInputSize < sizeof(p->work)) {
++				return kIOReturnBadArgument;
++			}
++			bcopy(a->structureInput, p->work, sizeof(p->work));
++			return kIOReturnSuccess;
++		}
++		return kIOReturnBadArgument;
++	case 7:
++		if (no < 1) {
++			return kIOReturnBadArgument;
++		}
++		a->scalarOutput[0] = 256 + __atomic_fetch_add(&system->displays, 1, __ATOMIC_RELAXED) % 32;
++		return kIOReturnSuccess;
++	case 8: case 9: case 12:
++		return kIOReturnSuccess;
++	case 10:
++		if (no < 1) {
++			return kIOReturnBadArgument;
++		}
++		a->scalarOutput[0] = 1;                 // the user is active
++		return kIOReturnSuccess;
++	}
++	return kIOReturnUnsupported;
++}
++
++IOReturn
++IOHIDUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments *a, IOExternalMethodDispatch *, OSObject *, void *)
++{
++	IOLockLock(gate);
++	IOReturn ret = method(selector, a);
++	bool first = selector < 32 && !(told >> selector & 1);
++	if (first) {
++		told |= 1u << selector;
++	}
++	IOLockUnlock(gate);
++	if (first && kind != 1) {
++		IOLog("PIEInput: pid %d, type %u: call %u (%u numbers, %u bytes): 0x%x\n", proc_selfpid(), kind, selector,
++		    a->scalarInputCount, a->structureInputSize, ret);
++	}
++	return ret;
++}
++
++IOReturn
++IOHIDSystem::newUserClient(task_t task, void *security, UInt32 type, OSDictionary *properties, IOUserClient **handler)
++{
++	auto c = OSTypeAlloc(IOHIDUserClient);
++	if (!c) {
++		return kIOReturnNoMemory;
++	}
++	if (!c->initWithTask(task, security, type, properties)) {
++		c->release();
++		return kIOReturnNotPermitted;
++	}
++	if (!c->attach(this)) {
++		c->release();
++		return kIOReturnNoMemory;
++	}
++	if (!c->start(this)) {
++		c->detach(this);
++		c->release();
++		return kIOReturnNotReady;
++	}
++	*handler = c;
++	return kIOReturnSuccess;
++}
++
++bool
++PIEInputStart(IOService *provider)
++{
++	auto s = OSTypeAlloc(IOHIDSystem);
++	bool ok = s && s->init() && s->attach(provider);
++	if (ok && !s->start(provider)) {
++		s->detach(provider);
++		ok = false;
++	}
++	OSSafeReleaseNULL(s);
++	return ok;
++}

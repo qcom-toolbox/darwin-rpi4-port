@@ -128,16 +128,35 @@ def symbol_at(c, a):
 
 
 def stub(c, a):
-    """Name of the function at a, or, for an adrp/add/br stub, of its target."""
-    try:
-        w = struct.unpack("<III", c.read(a, 12))
-    except (SystemExit, struct.error):
-        return ""
-    if w[0] & 0x9F000000 == 0x90000000 and w[1] & 0xFF800000 == 0x91000000:
+    """Name of the function at a, or, for stubs (adrp/add/br, adrp/ldr/br, also chained), of the target."""
+    first = a
+    for _ in range(4):
+        try:
+            w = struct.unpack("<IIII", c.read(a, 16))
+        except (SystemExit, struct.error):
+            break
+        if w[0] & 0x9F000000 != 0x90000000:
+            break
         imm = ((w[0] >> 5 & 0x7FFFF) << 2 | w[0] >> 29 & 3)
         imm -= (imm & 0x100000) << 1
-        return symbol_at(c, (a & ~0xFFF) + (imm << 12) + (w[1] >> 10 & 0xFFF)) + " [stub]"
-    return symbol_at(c, a)
+        page = (a & ~0xFFF) + (imm << 12)
+        if w[1] & 0xFF800000 == 0x91000000:
+            t = page + (w[1] >> 10 & 0xFFF)
+            # arm64e stub: x17 = address of the pointer, ldr x16, [x17], braa
+            if w[2] & 0xFFC00000 == 0xF9400000 and w[2] >> 5 & 31 == w[1] & 31:
+                t = pointer(c, t + (w[2] >> 10 & 0xFFF) * 8)
+        elif w[1] & 0xFFC00000 == 0xF9400000:
+            t = pointer(c, page + (w[1] >> 10 & 0xFFF) * 8)
+        else:
+            break
+        a = t
+    return symbol_at(c, a) + (" [stub]" if a != first else "")
+
+
+def pointer(c, a):
+    """A pointer in the cache's data: its low 34 bits are the offset from the cache's base (slide info v5)."""
+    v = struct.unpack("<Q", c.read(a, 8))[0]
+    return 0x180000000 + (v & 0x3FFFFFFFF)
 
 
 def main(v):
@@ -166,4 +185,5 @@ def main(v):
         dis(c, a - 4 * (n - 2), n, [])
 
 
-main(sys.argv)
+if __name__ == "__main__":
+    main(sys.argv)
