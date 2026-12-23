@@ -1090,3 +1090,4 @@ Open:
 Regressions with this kernel, bootloader 52c3a952... and qemu-system-aarch64-pi4: M8 4/4, U1b (total f9ada58b278295bb), U2 5/5, U3 shell 8/8, U3 launchd -s 9/9, the same from the drive's four-partition layout 9/9. (The U3 shell run first failed because of a wrong INPUT_WAIT pattern; use 'rpi4#'.)
 
 - Image rebuilt from scratch with `FULL=1 mk-u3-sd.sh` (about 20 minutes): U3-login 12/12 on the -fast QEMU (raspi4b-20261223T110611Z-14954.log).
+- On the -pi4 QEMU (the acceptance one) the same boot gets to getty's banner after about 10 minutes, but no shell in 20: U3-login 1/12 in two runs (raspi4b-20261223T110452Z-14288.log, -T110613Z-15009.log). In the second, "Login timed out after 300 seconds", which is login's own limit. Longer runs follow.
