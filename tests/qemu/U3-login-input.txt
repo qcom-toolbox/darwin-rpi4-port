@@ -1,0 +1,5 @@
+echo LOGIN-$((40+2)); id; sw_vers | grep Build
+defaults write /var/root/pie-test answer -int 4242; echo prefs-$(defaults read /var/root/pie-test answer)
+echo dir-$(dscl . -read /Users/root UniqueID | tr -d ' ')
+for s in opendirectoryd cfprefsd.xpc.daemon configd logd securityd; do launchctl print system/com.apple.$s | grep -c 'state = running' | sed "s/^1/up-$s/"; done
+echo tty-$(tty | tr / _); echo ppid-$(ps -o comm= -p $PPID | tr / _)

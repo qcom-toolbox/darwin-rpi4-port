@@ -1077,3 +1077,16 @@ Open:
 - logind crashes once (XPC API misuse), then restarts and stays. init_featureflags aborts. libLaunchServicesSupport.dylib is LZBITMAP-compressed.
 
 **NOT tested:** the regressions (U1b, U2, U3 single-user, M8) with this kernel (cc4f91e6...), this bootloader (52c3a952...) and the -pi4 QEMU; mk-u3-sd.sh after its last changes (the test image was changed step by step instead); nothing of this on the Pi. The drive is unchanged.
+
+### 2026-12-23, later: the login works: root's shell in Apple's normal boot (QEMU)
+
+- **Cause of "Login incorrect":** cfprefsd's libxpc dropped every connection ("Bogus check-in attempt. Ignoring.", sent to syslog only), and login repeated its preferences request about 520 times in 230 s. libxpc asks `mach_port_is_connection_for_service()` about each new connection and accepts only KERN_SUCCESS or KERN_INVALID_CAPABILITY. The kernel answers KERN_NOT_SUPPORTED as long as no message filter is registered, which Apple's Sandbox kext does.
+- **Fix** (patch 0007): without a filter no port has a filter label, so the answer is the function's own "nothing to check": policy 0, KERN_SUCCESS. Only for the BCM2711 board.
+- Result, kernel e6fe197a...: `login` gives `Unknown:~ root#` on the console; 65 processes; launchctl shows configd, opendirectoryd, securityd, logd, cfprefsd and others running.
+- New test: tests/qemu/U3-login-expected.txt and -input.txt (run-u2.sh with SD=u3-full.img EXTRA=panic_on_crash_disabled=1 INPUT_WAIT='root#').
+- InstallerProgress is off too (graphical, restarted for ever).
+- Crashes left in each boot: applekeystored; init_featureflags (abort in CarbonCore _FSNode_VolumeMounted, cause unknown); logind once (libxpc's API check, on the clean-up path of SOStartSessionWithOptions), then it runs.
+
+Regressions with this kernel, bootloader 52c3a952... and qemu-system-aarch64-pi4: M8 4/4, U1b (total f9ada58b278295bb), U2 5/5, U3 shell 8/8, U3 launchd -s 9/9, the same from the drive's four-partition layout 9/9. (The U3 shell run first failed because of a wrong INPUT_WAIT pattern; use 'rpi4#'.)
+
+- Image rebuilt from scratch with `FULL=1 mk-u3-sd.sh` (about 20 minutes): U3-login 12/12 on the -fast QEMU (raspi4b-20261223T110611Z-14954.log).

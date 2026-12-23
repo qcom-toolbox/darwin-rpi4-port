@@ -1,0 +1,13 @@
+# M12 U3: the normal (multi-user) boot of Apple's launchd: getty, login and root's shell on the console
+Darwin/BSD (localhost) (console)
+LOGIN-42
+uid=0(root)
+25F71
+prefs-4242
+dir-UniqueID:0
+up-opendirectoryd
+up-cfprefsd.xpc.daemon
+up-configd
+up-logd
+up-securityd
+tty-_dev_console

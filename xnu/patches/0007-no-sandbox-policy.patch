@@ -1,9 +1,10 @@
 darwin-rpi4 M12 U3: a "Sandbox" MAC policy that says yes to everything and enforces nothing.
 XNU's Sandbox kernel extension is closed source; without any policy of that name libsystem_sandbox
 reports every check as denied. Source: xnu/sandbox/kern_nosandbox.c (ours, BSD-2-Clause).
+Also: mach_port_is_connection_for_service() answers "nothing to check" when no message filter is registered.
 
---- a/xnu/bsd/conf/files	2026-12-23 01:57:11.546204424 +0100
-+++ b/xnu/bsd/conf/files	2026-12-23 01:57:11.548846340 +0100
+--- a/xnu/bsd/conf/files	2026-12-23 11:41:48.235466973 +0100
++++ b/xnu/bsd/conf/files	2026-12-23 11:41:48.238104259 +0100
 @@ -414,6 +414,7 @@
  bsd/kern/kern_devmmap.c			standard
  bsd/kern/kern_previous_panic.c		standard
@@ -239,3 +240,22 @@ reports every check as denied. Source: xnu/sandbox/kern_nosandbox.c (ours, BSD-2
 +	printf("nosandbox: there is NO sandbox on this system; profiles are accepted and ignored\n");
 +}
 +STARTUP(SYSCTL, STARTUP_RANK_LAST, sb_init);
+--- a/xnu/osfmk/ipc/mach_port.c	2026-12-23 11:41:48.235351519 +0100
++++ b/xnu/osfmk/ipc/mach_port.c	2026-12-23 11:41:48.244620400 +0100
+@@ -2971,7 +2971,16 @@
+ 	}
+ 
+ 	if (!mach_msg_filter_at_least(MACH_MSG_FILTER_CALLBACKS_VERSION_1)) {
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++		/*
++		 * No Sandbox kext, so no port has a filter label: nothing to check, as below.
++		 * libxpc drops every connection to the service on any error but KERN_INVALID_CAPABILITY.
++		 */
++		*filter_policy_id = 0;
++		return KERN_SUCCESS;
++#else
+ 		return KERN_NOT_SUPPORTED;
++#endif
+ 	}
+ 
+ 	ret = ipc_port_translate_receive(space, service_port_name, &service_port);

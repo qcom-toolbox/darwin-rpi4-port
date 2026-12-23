@@ -4,6 +4,7 @@
 # Need a kext or hardware that is not there; they crash or restart for ever
 loginwindow                               graphical; its libLaunchServicesSupport.dylib is missing too
 WindowServer                              needs a GPU driver
+InstallerProgress                         graphical; aborts and restarts for ever
 watchdogd                                 needs Apple's watchdog kext
 kernelmanagerd                            kmutil panics in libimage4: no Image4 chip data
 endpointsecurity.endpointsecurityd        needs the EndpointSecurity kext
