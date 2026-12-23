@@ -3,8 +3,8 @@ XNU's Sandbox kernel extension is closed source; without any policy of that name
 reports every check as denied. Source: xnu/sandbox/kern_nosandbox.c (ours, BSD-2-Clause).
 Also: mach_port_is_connection_for_service() answers "nothing to check" when no message filter is registered.
 
---- a/xnu/bsd/conf/files	2026-12-23 11:41:48.235466973 +0100
-+++ b/xnu/bsd/conf/files	2026-12-23 11:41:48.238104259 +0100
+--- a/xnu/bsd/conf/files	2026-12-23 14:17:44.777365018 +0100
++++ b/xnu/bsd/conf/files	2026-12-23 14:17:44.781732496 +0100
 @@ -414,6 +414,7 @@
  bsd/kern/kern_devmmap.c			standard
  bsd/kern/kern_previous_panic.c		standard
@@ -15,7 +15,7 @@ Also: mach_port_is_connection_for_service() answers "nothing to check" when no m
  bsd/dev/evdev/evdev_utils.c		optional config_rpi
 --- a/xnu/bsd/kern/kern_nosandbox.c	1970-01-01 01:00:00.000000000 +0100
 +++ b/xnu/bsd/kern/kern_nosandbox.c	1970-01-01 01:00:00.000000000 +0100
-@@ -0,0 +1,224 @@
+@@ -0,0 +1,228 @@
 +/*
 + * SPDX-License-Identifier: BSD-2-Clause
 + *
@@ -196,8 +196,9 @@ Also: mach_port_is_connection_for_service() answers "nothing to check" when no m
 +/*
 + * The "Quarantine" policy's calls about processes. On XNU Quarantine.kext marks the files that a
 + * quarantined process writes. Daemons ask for that at their start, and cfprefsd exits when the call fails,
-+ * which stops powerd, opendirectoryd and login. Accepted here, and no file is ever marked. All other calls
-+ * (labels of files, responsible processes) still fail with ENOPOLICY: "Quarantine is unavailable".
++ * which stops powerd, opendirectoryd and login. Accepted here, and no file is ever marked. The same for
++ * "process A is responsible for process B" (privacy prompts): xpcproxy aborts when that fails; nothing
++ * keeps it. All other calls (labels of files, asking who is responsible) still fail with ENOPOLICY: "Quarantine is unavailable".
 + * Numbers: XNU 26.5's libquarantine (docs/DEVLOG.md 2026-12-23).
 + */
 +static int
@@ -209,6 +210,9 @@ Also: mach_port_is_connection_for_service() answers "nothing to check" when no m
 +		return ENOATTR;         /* not quarantined */
 +	case 0x57:      /* set it */
 +		sb_log(p, call, "quarantine state accepted, NO file will be marked");
++		return 0;
++	case 0xb5: case 0xb7: case 0xb8: case 0xba: case 0xbb:  /* set who is responsible */
++		sb_log(p, call, "responsible process accepted, NOT recorded");
 +		return 0;
 +	default:
 +		return ENOPOLICY;
@@ -240,8 +244,8 @@ Also: mach_port_is_connection_for_service() answers "nothing to check" when no m
 +	printf("nosandbox: there is NO sandbox on this system; profiles are accepted and ignored\n");
 +}
 +STARTUP(SYSCTL, STARTUP_RANK_LAST, sb_init);
---- a/xnu/osfmk/ipc/mach_port.c	2026-12-23 11:41:48.235351519 +0100
-+++ b/xnu/osfmk/ipc/mach_port.c	2026-12-23 11:41:48.244620400 +0100
+--- a/xnu/osfmk/ipc/mach_port.c	2026-12-23 14:17:44.777046994 +0100
++++ b/xnu/osfmk/ipc/mach_port.c	2026-12-23 14:17:44.806955179 +0100
 @@ -2971,7 +2971,16 @@
  	}
  

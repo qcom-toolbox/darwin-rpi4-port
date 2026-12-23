@@ -1,0 +1,4 @@
+# tests/qemu/mk-u3-firstboot.sh: wait until lsd has built its database (its CPU time stands still for a minute)
+p=none; while c=$(ps -axo time=,comm= | grep '/lsd$'); [ "$c" != "$p" ]; do p=$c; echo "lsd: $c"; sleep 60; done; echo FIRST-$((40+2)); ls -la /private/var/folders/zz/*/0/com.apple.LaunchServices.dv
+ps -Aro pcpu,time,pid,comm | head -8
+sync; sleep 5; sync; halt

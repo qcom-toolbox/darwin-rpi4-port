@@ -8,6 +8,7 @@
 # FULL=1: a root for the normal (multi-user) boot, u3-full.img: also CoreServices, Frameworks and
 # PrivateFrameworks without pictures, translations and models (FW, see docs/DEVLOG.md), and Apple's own
 # com.apple.getty switched on, with root logged in automatically. A development setting: no password.
+# Afterwards tests/qemu/mk-u3-firstboot.sh lets the services build their databases once, in QEMU.
 # Apple's files and the image stay outside the repository (OUT, in WSL).
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
@@ -41,7 +42,7 @@ mkdir -p "$R/private/var/run" "$R/private/var/tmp" "$R/private/var/root"; chmod 
 install -D -m 755 "$REPO/userland/m8-init/launchd-u3" "$R/usr/appleinternal/sbin/launchd.pie"
 C=$R/System/Cryptexes/OS/System/Library/dyld; mkdir -p "$C"
 for f in "$DSC"/dyld_shared_cache_arm64e*; do
-	case "$f" in *:*|*.map|*.atlas) continue ;; esac
+	case "$f" in *:*|*.map) continue ;; esac        # .atlas: without it logd_helper reads the whole cache at each boot
 	ln "$f" "$C/" 2>/dev/null || cp "$f" "$C/"
 done
 # dyld's boot stage (libignition) needs an APFS Preboot volume and fails without it (error 25). dyld then

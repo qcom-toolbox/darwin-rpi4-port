@@ -1,0 +1,3 @@
+# M12 U3: the first normal boot, which writes into the image (tests/qemu/mk-u3-firstboot.sh)
+FIRST-42
+com.apple.LaunchServices-

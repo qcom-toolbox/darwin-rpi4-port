@@ -1120,3 +1120,17 @@ Regressions with this kernel, bootloader 52c3a952... and qemu-system-aarch64-pi4
   - xpcproxy died once: assertion with errno 103 (ENOPOLICY): a MAC policy call that we do not answer.
   - The clock starts in 1970 (the Pi has no battery-backed clock).
   - Soon after the login `id` gave root only the group wheel; minutes later all of them, as in QEMU.
+
+### 2026-12-23: the busy services: causes and fixes
+
+On the Pi, first boot of the image: lsd used a whole core for more than 32 minutes (18:58 of CPU time, more than half of it in the kernel, which emulates PAC, LSE ... there), logd_helper and nehelper about 4 minutes each. After 21 minutes only lsd was still busy. Apple's `sample` works on the Pi and named the code.
+
+- **lsd: first-start work, not a loop.** LSDatabaseBuilder registers every app and plug-in and checks each signature. New: tests/qemu/mk-u3-firstboot.sh does the first boot in QEMU (-fast), written into the image: 9:07 of CPU time, then `halt`; the database is /private/var/folders/zz/*/0/com.apple.LaunchServices.dv.
+- **logd_helper:** scanned the whole shared cache (dyld_for_each_installed_shared_cache, scavengeCache) because mk-u3-sd.sh had left out dyld_shared_cache_arm64e.atlas. Now included.
+- cryptexd: left out (libimage4, as kmutil).
+- xpcproxy's abort: responsibility_init(), Quarantine call 0xb5. The set calls (0xb5, 0xb7, 0xb8, 0xba, 0xbb) are now accepted and not recorded; asking still gives ENOPOLICY.
+- **Result, next boot in the -fast QEMU:** lsd 0:06.7 instead of 9:07, nehelper 0:27, logd_helper not in the list; within about 2 minutes of the login no service uses more than about 5 % of a core. logind did not crash in this boot.
+- Regressions with kernel e5df2fec...: M8 4/4, U1b f9ada58b278295bb, U2 5/5, U3 shell 8/8, U3 launchd -s 9/9.
+- `halt` works (QEMU resets instead of stopping: -no-reboot in the script, that change has not been run).
+- mk-u3-pi.sh with checked copies: ran, root 63e3c28d...
+- Not done: /System/Library/Perl is still missing (one Apple service runs a perl script).

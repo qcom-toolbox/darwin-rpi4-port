@@ -178,8 +178,9 @@ SECURITY_READ_ONLY_LATE(static mac_policy_handle_t) sb_handle;
 /*
  * The "Quarantine" policy's calls about processes. On XNU Quarantine.kext marks the files that a
  * quarantined process writes. Daemons ask for that at their start, and cfprefsd exits when the call fails,
- * which stops powerd, opendirectoryd and login. Accepted here, and no file is ever marked. All other calls
- * (labels of files, responsible processes) still fail with ENOPOLICY: "Quarantine is unavailable".
+ * which stops powerd, opendirectoryd and login. Accepted here, and no file is ever marked. The same for
+ * "process A is responsible for process B" (privacy prompts): xpcproxy aborts when that fails; nothing
+ * keeps it. All other calls (labels of files, asking who is responsible) still fail with ENOPOLICY: "Quarantine is unavailable".
  * Numbers: XNU 26.5's libquarantine (docs/DEVLOG.md 2026-12-23).
  */
 static int
@@ -191,6 +192,9 @@ qtn_syscall(proc_t p, int call, user_addr_t arg __unused)
 		return ENOATTR;         /* not quarantined */
 	case 0x57:      /* set it */
 		sb_log(p, call, "quarantine state accepted, NO file will be marked");
+		return 0;
+	case 0xb5: case 0xb7: case 0xb8: case 0xba: case 0xbb:  /* set who is responsible */
+		sb_log(p, call, "responsible process accepted, NOT recorded");
 		return 0;
 	default:
 		return ENOPOLICY;

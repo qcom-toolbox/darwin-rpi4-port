@@ -3,7 +3,7 @@
 #   wsl -d Ubuntu-26.04 -u root -- bash tests/qemu/u2-share.sh 120 &     (shares the image)
 #   wsl -d Ubuntu -- bash tests/qemu/run-u2.sh [seconds]
 # SD=pi-sd.img BUNDLE=u2-hw.bundle: the real drive's three-partition layout (mk-u2-sd.sh PI=1).
-# snapshot=on: guest writes go to a temporary file, so the image stays as built.
+# snapshot=on: guest writes go to a temporary file, so the image stays as built. SNAPSHOT=off: into the image.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 U=${U2_DIR:-/mnt/wsl/u2}
@@ -14,4 +14,4 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do [ -r "$U/$SD" ] && break; sleep 1; done
 # with the lock already free. For the -fast QEMU only (not for acceptance), wait 20 times as long.
 case "${QEMU:-}" in *-fast) EXTRA="ml-timeout-global-scale=20 ${EXTRA:-}" ;; esac
 exec bash tests/qemu/run-raspi4b.sh "${EXPECT:-tests/qemu/U2-expected.txt}" "${1:-90}" -- -initrd "$U/${BUNDLE:-u2.bundle}" \
-	-drive if=sd,format=raw,snapshot=on,file="$U/$SD" -append "pie_sdio=0 ${EXTRA:-}" ${QEMU_ARGS:-}
+	-drive if=sd,format=raw,snapshot=${SNAPSHOT:-on},file="$U/$SD" -append "pie_sdio=0 ${EXTRA:-}" ${QEMU_ARGS:-}
