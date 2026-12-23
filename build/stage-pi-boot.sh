@@ -100,6 +100,12 @@ if [ -n "${U3_BUNDLE:-}" ]; then
 	[ "$(grep -c '^initramfs xnu-u3.bundle followkernel$' "$OUT/config.txt")" = 1 ] || { echo "config.txt: no initramfs line" >&2; exit 1; }
 fi
 
+# U3S_BUNDLE (M12): one more bundle that config.txt only names, xnu-u3s.bundle (single-user mode, for repairs).
+if [ -n "${U3S_BUNDLE:-}" ]; then
+	cp "$U3S_BUNDLE" "$OUT/xnu-u3s.bundle"
+	sed -i 's/^initramfs xnu-u3.bundle followkernel$/# single-user mode: initramfs xnu-u3s.bundle followkernel\n&/' "$OUT/config.txt"
+fi
+
 (cd "$OUT" && find . -type f | sort | xargs sha256sum) >"$REPO/out/pi-boot.manifest"
 du -sh "$OUT"
 cat "$REPO/out/pi-boot.manifest"

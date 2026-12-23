@@ -5,6 +5,8 @@
 #   (elevated) ... -Image <root.hfs>            create partition 3 and write it
 #   (elevated) ... -Image <root.hfs> -Number 4  the same for partition 4 (needs partition 3)
 #   (elevated) ... -Image <root.hfs> -Rewrite   overwrite an existing partition of the same size
+#   (elevated) ... -Image <root.hfs> -Number 4 -Replace   delete partition 4 (the last one; its contents are
+#                                               lost) and create it again at the same place, as large as the image
 #
 # -Plan only runs the checks and prints what would happen: it needs no elevation and writes nothing.
 # A real run hashes partition 2 before and after (for partition 4 also the first and last 256 MiB of
@@ -17,6 +19,7 @@ param(
 	[double] $ExpectSizeGB = 111.8,
 	[switch] $Plan,
 	[switch] $Rewrite,
+	[switch] $Replace,
 	[string] $Log = "$env:TEMP\add-u2-partition.log"
 )
 $ErrorActionPreference = 'Stop'
@@ -71,7 +74,10 @@ try {
 	$parts = @(Get-Partition -DiskNumber $DiskNumber | Sort-Object Offset)
 	Assert-Existing $parts
 	$new = $parts | Where-Object PartitionNumber -eq $Number
-	if ($Rewrite) {
+	if ($Replace) {
+		if ($Rewrite -or $Number -ne 4 -or $parts.Count -ne 4 -or $new.Offset -ne $NewOffset -or $new.MbrType -ne 0xAF) { throw 'Refusing replace: only for partition 4 of four, at the expected place, type 0xAF' }
+		if ($d.Size - $NewOffset - 1MB -lt $img.Length) { throw 'Refusing: not enough space' }
+	} elseif ($Rewrite) {
 		if ($parts.Count -ne $Number -or $new.Offset -ne $NewOffset -or $new.Size -ne $img.Length -or $new.MbrType -ne 0xAF) { throw "Refusing rewrite: no partition $Number of exactly the image size" }
 	} else {
 		if ($parts.Count -ne $Number - 1) { throw "Refusing: expected exactly $($Number - 1) partitions, found $($parts.Count)" }
@@ -81,13 +87,14 @@ try {
 	"  partition 1  PIBOOT        1 GiB   kept"
 	"  partition 2  Darwin root   2 GiB   kept (hashed before and after)"
 	if ($Number -eq 4) { '  partition 3  U2 root       6000 MiB kept (first and last 256 MiB hashed before and after)' }
-	"  partition $Number  XNU 26.5 test root, type 0xAF, offset $NewOffset, $sizeMB MiB   $(if ($Rewrite) { 'OVERWRITTEN' } else { 'NEW, in unused space' })"
+	"  partition $Number  XNU 26.5 test root, type 0xAF, offset $NewOffset, $sizeMB MiB   $(if ($Replace) { "DELETED ($([int]($new.Size / 1MB)) MiB now) and made again" } elseif ($Rewrite) { 'OVERWRITTEN' } else { 'NEW, in unused space' })"
 	if ($Plan) { 'Plan only: nothing was written.'; exit 0 }
 
 	$before = @(Get-KeptHashes)
 	if (-not $Rewrite) {
 		$dp = "$env:TEMP\u2-diskpart.txt"
-		"select disk $DiskNumber`ncreate partition primary size=$sizeMB offset=$($NewOffset / 1KB) id=af`nexit" | Set-Content -Encoding ascii $dp
+		$del = if ($Replace) { "select partition 4`ndelete partition override`n" } else { '' }
+		"select disk $DiskNumber`n${del}create partition primary size=$sizeMB offset=$($NewOffset / 1KB) id=af`nexit" | Set-Content -Encoding ascii $dp
 		diskpart /s $dp | Out-String | Write-Output
 		$parts = @(Get-Partition -DiskNumber $DiskNumber)
 		Assert-Existing $parts

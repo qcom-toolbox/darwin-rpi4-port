@@ -1091,3 +1091,11 @@ Regressions with this kernel, bootloader 52c3a952... and qemu-system-aarch64-pi4
 
 - Image rebuilt from scratch with `FULL=1 mk-u3-sd.sh` (about 20 minutes): U3-login 12/12 on the -fast QEMU (raspi4b-20261223T110611Z-14954.log).
 - On the -pi4 QEMU (the acceptance one) the same boot gets to getty's banner after about 10 minutes, but no shell in 20: U3-login 1/12 in two runs (raspi4b-20261223T110452Z-14288.log, -T110613Z-15009.log). In the second, "Login timed out after 300 seconds", which is login's own limit. Longer runs follow.
+
+### 2026-12-23: normal boot prepared for the real Pi (drive not written yet)
+
+- FULL=1 tests/qemu/mk-u3-pi.sh: root of 12000 MiB, SHA-256 a4e56fe6...; the copy on D: was made by a pipe, because dd to /mnt/d failed ("Cannot allocate memory") and the script hid it. The script now checks each copy; that version has NOT been run.
+- build/add-u2-partition.ps1 -Replace: deletes partition 4 (8000 MiB) and makes it again at the same offset with 12000 MiB. Only the -Plan run is tested.
+- build/stage-pi-boot.sh U3S_BUNDLE: xnu-u3s.bundle, single-user mode, named in config.txt.
+- QEMU on the four-partition layout, root disk0s4: U3-login 12/12 (-fast), U3 single-user 9/9 (-pi4).
+- Still no login on -pi4: a third run also ended its first attempt with login's 300 s limit.
