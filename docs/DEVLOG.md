@@ -1112,5 +1112,11 @@ Regressions with this kernel, bootloader 52c3a952... and qemu-system-aarch64-pi4
 - Logs: tests/hw/logs/live-20261223T124454.log, -T124529.log, -T124715.log (one boot; the serial window was reopened twice, a few lines are missing between them). Kernel e6fe197a..., bundle 824fd07b..., root disk0s4.
 - "Early boot complete" at 85 s of the kernel's clock, then getty's banner, then `Unknown:~ root#` about 4 minutes after the start, on login's first attempt (no 300 s timeout). `uname -a`, typed by the owner: Darwin 25.5.0 DEVELOPMENT_ARM64_BCM2711.
 - logind died once, as in QEMU.
-- The full U3-login check has NOT been typed on the Pi yet.
 - Problem: the Pi received Page Up about 30 times a second from early boot until its USB keyboard was unplugged (the stream went on while the PC sent nothing). A stuck key or our evdev_console's key repeat: not known. The Pi answered with a bell per key once the tty queue was full; serial-live.ps1 no longer shows bells.
+- **U3-login on the real Pi: 12/12** (11 in run-20261223T125603.log, typed by the new tests/hw/serial-run.ps1; the banner in live-20261223T124529.log).
+- Open, seen on the Pi:
+  - lsd uses a whole core (5:49 of CPU time 12 minutes after the start); nehelper and logd_helper about 4 minutes each. Cause unknown.
+  - cryptexd (same crash address as kmutil: libimage4, no chip data) is restarted for ever: candidate for u3-services-off.txt. perl lacks /System/Library/Perl.
+  - xpcproxy died once: assertion with errno 103 (ENOPOLICY): a MAC policy call that we do not answer.
+  - The clock starts in 1970 (the Pi has no battery-backed clock).
+  - Soon after the login `id` gave root only the group wheel; minutes later all of them, as in QEMU.
