@@ -26,7 +26,9 @@ try {
 	while ($true) {
 		$data = $sp.ReadExisting()
 		if ($data) {
-			Write-Host -NoNewline $data
+			# Bell characters go to the log only: Windows Terminal plays a sound for each, and the Pi sends
+			# one for every key while its input queue is full.
+			Write-Host -NoNewline $data.Replace([string][char]7, '')
 			$w.Write($data)
 		}
 		while ([Console]::KeyAvailable) {

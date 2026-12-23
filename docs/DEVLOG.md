@@ -1106,3 +1106,11 @@ Regressions with this kernel, bootloader 52c3a952... and qemu-system-aarch64-pi4
 - Partition 4 deleted and made again (offset 9513730048, 12000 MiB); written and read back: a4e56fe6...; partition 2 and both ends of partition 3 unchanged. (-Replace now tested for real.)
 - PIBOOT: american-pie.bin 52c3a952... (new), xnu-u3.bundle 824fd07b... (normal boot, what config.txt starts), xnu-u3s.bundle 11248e38... (single-user). The versions before: american-pie-old.bin, xnu-u3-old.bundle, config-old.txt.
 - Not booted on the Pi yet.
+
+### 2026-12-23: the normal boot logs in on the real Pi 4
+
+- Logs: tests/hw/logs/live-20261223T124454.log, -T124529.log, -T124715.log (one boot; the serial window was reopened twice, a few lines are missing between them). Kernel e6fe197a..., bundle 824fd07b..., root disk0s4.
+- "Early boot complete" at 85 s of the kernel's clock, then getty's banner, then `Unknown:~ root#` about 4 minutes after the start, on login's first attempt (no 300 s timeout). `uname -a`, typed by the owner: Darwin 25.5.0 DEVELOPMENT_ARM64_BCM2711.
+- logind died once, as in QEMU.
+- The full U3-login check has NOT been typed on the Pi yet.
+- Problem: the Pi received Page Up about 30 times a second from early boot until its USB keyboard was unplugged (the stream went on while the PC sent nothing). A stuck key or our evdev_console's key repeat: not known. The Pi answered with a bell per key once the tty queue was full; serial-live.ps1 no longer shows bells.
