@@ -1099,3 +1099,4 @@ Regressions with this kernel, bootloader 52c3a952... and qemu-system-aarch64-pi4
 - build/stage-pi-boot.sh U3S_BUNDLE: xnu-u3s.bundle, single-user mode, named in config.txt.
 - QEMU on the four-partition layout, root disk0s4: U3-login 12/12 (-fast), U3 single-user 9/9 (-pi4).
 - Still no login on -pi4: a third run also ended its first attempt with login's 300 s limit.
+- **Later: U3-login 12/12 on the -pi4 QEMU** in a run of up to 55 minutes (raspi4b-20261223T112641Z-278539.log). login timed out twice (300 s each); getty restarted it and the third attempt gave the shell. So it is slow there, not stuck: in a sampled run login waited for root's record while opendirectoryd was computing.
