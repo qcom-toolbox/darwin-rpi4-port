@@ -32,7 +32,7 @@ bool a72_patch(arm_saved_state_t *ss, uint32_t w);
 int a72_report(char *buf, size_t size);
 
 static TUNABLE(uint32_t, a72_patch_mode, "a72_patch", 1);
-static uint64_t a72_patched[3];         /* replaced; another CPU was faster; the page had gone */
+static uint64_t a72_patched[4];         /* replaced; another CPU was faster; the page had gone; objc_msgSend's lookups */
 
 bool a72_crypto_checked;                /* cc_fips_test has ended */
 extern uint64_t a72_shared_region_slide(task_t);
@@ -101,6 +101,13 @@ a72_patch(arm_saved_state_t *ss, uint32_t w)
 	if (mmu_uvtop(pc) == pa) {
 		volatile uint32_t *p = (volatile uint32_t *)phystokv(pa);
 		if (*p == w) {
+			uint32_t again = a72_msgsend_retry(p, (uint32_t)(((uintptr_t)p & PAGE_MASK) / sizeof(*p)));
+			if (again != 0) {
+				p[-2] = again;
+				CleanPoU_DcacheRegion((vm_offset_t)&p[-2], sizeof(*p));
+				InvalidatePoU_IcacheRegion((vm_offset_t)&p[-2], sizeof(*p));
+				os_atomic_inc(&a72_patched[3], relaxed);
+			}
 			*p = n;
 			CleanPoU_DcacheRegion((vm_offset_t)p, sizeof(*p));
 			InvalidatePoU_IcacheRegion((vm_offset_t)p, sizeof(*p));
@@ -128,10 +135,10 @@ a72_report(char *buf, size_t size)
 {
 	uint64_t *c = sweet_a64e_counts, *l = sweet_lse_counts, *x = a72_ext_counts, last = ~0ULL;
 	uint64_t slide = a72_shared_region_slide(current_task());
-	int n = scnprintf(buf, size, "replaced %llu late %llu gone %llu\n"
+	int n = scnprintf(buf, size, "replaced %llu late %llu gone %llu msgsend %llu\n"
 	    "ret %llu call %llu ldra %llu pac %llu pacga %llu fjcvtzs %llu fcadd %llu other %llu\n"
 	    "cas %llu casp %llu ldop %llu ldapr %llu\ncrypto %llu fp16 %llu fcmla %llu unknown %llu\n",
-	    a72_patched[0], a72_patched[1], a72_patched[2], c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7],
+	    a72_patched[0], a72_patched[1], a72_patched[2], a72_patched[3], c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7],
 	    l[0], l[1], l[2], l[3], x[0], x[1], x[2], x[3]);
 
 	for (int k = 0; k < 24; k++) {

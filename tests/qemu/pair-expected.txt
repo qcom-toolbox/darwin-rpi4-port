@@ -1,0 +1,2 @@
+# M13: objc_msgSend's lookup survives torn pairs (userland/pairtest); kernel started with a72_patch=2
+ misses, alive

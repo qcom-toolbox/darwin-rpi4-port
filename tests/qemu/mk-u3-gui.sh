@@ -20,9 +20,10 @@ APPCX=${APPCX:-$M12/os265app}             # the app cryptex (Safari), after tool
 LIST=${LIST:-$M12/b.list}                 # 7z l of the system volume
 USERFILE=${USERFILE:-$REPO/tests/qemu/test-user.txt}
 HFSPLUS=${HFSPLUS:-/root/opt/libdmg-hfsplus/bin/hfsplus}
+PICTURE=${PICTURE:-$M12/desktop.jpg}      # the desktop's picture; without the file XNU shows a plain colour
 MB=${MB:-28000}
 T=$M12/os265u3/System/Library/Templates/Data
-make -s -C "$REPO/userland/wsnogpu"
+make -s -C "$REPO/userland/wsnogpu"; make -s -C "$REPO/userland/pairtest"
 [ -d "$BASE" ] || { echo "run FULL=1 tests/qemu/mk-u3-sd.sh first ($BASE is missing)" >&2; exit 1; }
 
 # Hard links again: no data is copied twice. Later folders win over earlier ones.
@@ -59,7 +60,20 @@ for f in "$W"/plists/*; do install -m 644 "$f" "$D/"; done
 sed 's/#.*//' "$REPO/tests/qemu/u3-agents-off.txt" | awk 'NF { print $1 }' | while read -r a; do
 	rm -f "$R/System/Library/LaunchAgents/com.apple.$a.plist"
 done
-install -D -m 755 "$REPO/userland/wsnogpu/wsnogpu.dylib" "$R/usr/local/lib/wsnogpu.dylib"
+install -D -m 755 -t "$R/usr/local/lib" "$REPO"/userland/wsnogpu/{wsnogpu,cisw}.dylib
+install -D -m 755 -t "$R/usr/local/bin" "$REPO/userland/pairtest/pairtest"      # to be run on the Pi, see docs/M13
+python3 - "$R/System/Library/LaunchAgents/com.apple.iconservices.iconservicesagent.plist" <<'P'
+import os, plistlib, sys
+p = sys.argv[1]; d = plistlib.load(open(p, "rb")); os.remove(p)          # a new file: the old one is a hard link
+d["EnvironmentVariables"] = {"DYLD_INSERT_LIBRARIES": "/usr/local/lib/cisw.dylib"}
+plistlib.dump(d, open(p, "wb"))
+P
+# The desktop picture comes from an "extension", a program of its own. WallpaperAgent asks all that are there and gives
+# up after some seconds; on a busy computer that leaves the desktop white. Only the one for a picture stays.
+for e in Aerials Dynamic Gradient Legacy Macintosh Monterey Sequoia Sonoma Ventura; do
+	rm -rf "$R/System/Library/ExtensionKit/Extensions/Wallpaper${e}Extension.appex"
+done
+rm -rf "$R/System/Library/ExtensionKit/Extensions/NeptuneOneWallpaper.appex"
 
 # Settings: no Setup Assistant (it needs Metal), no transparency and motion (all drawing is done by the CPU)
 mkdir -p "$R/private/var/db" "$R/Library/Preferences/SystemConfiguration"; : >"$R/private/var/db/.AppleSetupDone"
@@ -75,11 +89,16 @@ put("com.apple.universalaccess.plist", {"reduceTransparency": True, "reduceMotio
 # system draws its older look, for which the software compositor is enough.
 os.makedirs(os.path.join(sys.argv[1], "FeatureFlags/Domain"), exist_ok=True)
 put("FeatureFlags/Domain/SwiftUI.plist", {"Solarium": {"Enabled": False}})
+# "Recents", what Finder shows first, waits for Spotlight for ever: the home folder instead. No screen saver.
+put("com.apple.finder.plist", {"NewWindowTarget": "PfHm"})
+put("com.apple.screensaver.plist", {"idleTime": 0, "loginWindowIdleTime": 0})
+# The text cursor fades in and out all the time, which takes a whole core. This is a setting of Accessibility.
+put("com.apple.Accessibility.plist", {"PrefersNonBlinkingCursorIndicator": True})
 # no "The disk you attached was not readable ... Initialize" for the firmware's partition: our kernel has no FAT
 put("SystemConfiguration/com.apple.DiskArbitration.diskarbitrationd.plist", {"DADisableUnreadableNotification": True})
 P
 tr -d '\r' <"$REPO/userland/rc.server" >"$W/rc.server"; install -m 755 "$W/rc.server" "$R/private/etc/rc.server"
-python3 "$REPO/tools/mac_user.py" "$T" "$USERFILE" "$W/user"; cp -a --remove-destination "$W/user/." "$R/"
+python3 "$REPO/tools/mac_user.py" "$T" "$USERFILE" "$W/user" $([ ! -f "$PICTURE" ] || echo "$PICTURE"); cp -a --remove-destination "$W/user/." "$R/"
 find "$R" | wc -l
 
 SD=$OUT/u3-gui.img; NEW=$SD.new; rm -f "$NEW"; truncate -s $(((MB + 1) * 1048576)) "$NEW"

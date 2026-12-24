@@ -1242,3 +1242,58 @@ All of them are now in xnu/a72/a72_ext.c (patch 0003). Left out: I8MM, BF16 and 
 Known and open:
 - `analyticsd` dies now and then in `_xpc_api_misuse`, called from its own message handler, on -fast and on -pi4f; launchd starts it again. Not caused by the replaced instructions (-fast has the real ones).
 - Surfaces over a program's own memory (`IOSurfaceAddress`) are refused by xnu/graphics/PIEMacSurface.cpp; CoreImage asks for a few and goes on without.
+
+## 2026-12-24, evening: clean power-off, surfaces in a program's own memory, idle desktop, icons
+
+**Power-off.** `shutdown -h now` ended 30 s after "CPU halted" in `panic: Halt/Restart Timed Out`. XNU was right: PSCI SYSTEM_OFF in American Pi(e) only parked the calling CPU. It now writes partition 63 (0x555) into PM_RSTS and lets the watchdog reset the chip, which the Pi's firmware takes as "stay off" (the same as Linux's bcm2835 power-off). QEMU: file system unmounted, "CPU halted", QEMU ends by itself (raspi4b-20261224T125754Z-2953635.log, and in each GUI session since). Not yet seen on the real Pi.
+
+**Surfaces (corrects the last point of the section above).** `IOSurfaceAddress` (a surface over memory that the program already has) is accepted now, and new surfaces are pageable, without a kernel mapping, until the display needs one. Reason: `sips` made a black picture from Apple's 6016x6016 wallpaper. With the change it is right.
+
+**Smaller framebuffer.** Boot-arg `pieboot.fbsize=WIDTH,HEIGHT`: the CPU draws every pixel, so the Pi's GUI bundle asks for 1280x720 and the firmware scales it to the 1080p mode. QEMU: "framebuffer ..., 1280x720", and WindowServer's screen has that size. The scaling itself can only be seen on the Pi.
+
+**What kept the desktop busy.** WindowServer used about 110 % of a core for as long as Finder's window "Recents" said "Loading...": it waits for Spotlight's index, which does not exist, and its spinner is redrawn all the time. After closing it: WindowServer 1.3 %, the whole system nearly idle. New Finder windows show the home folder now. The screen saver is off (it is drawn by the CPU as well).
+
+**Icons.**
+- iconservicesd could not create `/Library/Caches/com.apple.iconservices.store` (it runs as its own user; 402 errors in one session), so every icon was drawn again each time: 13 minutes of CPU time. userland/rc.server makes the folder; it fills.
+- The 7 folders with a symbol on them (Desktop, Documents, ...) had no icon, plain folders did. CoreUI draws the symbol with CoreImage, and `-[CIContext initWithOptions:]` returns nothing without Metal unless the caller asks for the CPU renderer. `userland/wsnogpu/cisw.dylib`, loaded into iconservicesagent only, makes CoreImage choose it. The kernel's answer about DYLD_INSERT_LIBRARIES now covers this second program, by name and entitlement. All seven folders show their symbols (g20).
+
+**Mouse and keyboard in the desktop** (test input): Finder's menu opens, windows open and close with the red button, Cmd-Option-W closes all windows.
+
+**Black screen after the login at 1280x720.** First session with that size (raspi4b-20261224T135148Z-3104757.log): login window right, password accepted, then WindowServer died with a write fault and again about 50 s after each of its restarts (13 times in all).
+- `user fault ... pc = _platform_memset_pattern16`, called from `CA::OGL::SW::scanline`: the software compositor fills a line directly in the target buffer, at addresses with nothing behind them.
+- `/Library/Preferences/com.apple.windowserver.displays.plist` still said 1024x768, from the sessions before. Deleted (with WindowServer and cfprefsd stopped, otherwise it comes back): login window, login, complete desktop, no further crash; XNU then stored 1280x720 itself.
+- userland/rc.server deletes the file at each boot. On the Pi the size can change with the monitor or `pieboot.fbsize`.
+- Assumed, not checked: that the drawing area is computed from the stored size and the buffer from the real one. A Mac's own screen never changes its size, so Apple's code may never meet this.
+
+**White desktop.** The picture is drawn by an "extension" (a program of its own). WallpaperAgent's log: all eleven installed ones are asked, then the request is given up ("timedout"; first explained with a limit of 5 s, but see the next point). Ten were removed from the image. LaunchServices went on listing them until its database was deleted (`lsregister -delete` and a restart); it is built anew at the next login.
+
+**The wrong clock (the most important find of the day).** Swift programs' timeouts struck after milliseconds instead of seconds.
+- Found through WallpaperAgent: `WallpaperExtensionError.timedout` 2 to 900 ms after the request, although the code asks for 5 s (5e18 attoseconds).
+- `_swift_dispatchEnqueueWithDeadline` in libswift_Concurrency.dylib: ticks = nanoseconds * 3 / 125, a fixed factor for 24 MHz. The Pi's counter runs at 54 MHz, plain QEMU's at 62.5 MHz (`hw.tbfrequency: 62500000`). A deadline is counted from the start of the system, so it is always in the past.
+- Test, same image and kernel, -fast QEMU, only the counter at 24 MHz (`-global cortex-a72-arm-cpu.cntfrq=24000000`; raspi4b-20261224T144459Z-3127469.log):
+
+| | 62.5 MHz | 24 MHz |
+|---|---|---|
+| login window | 707 s | **342 s** |
+
+  (One run each; other work ran on the PC in both.) WallpaperAgent's limit now strikes after 32 s on the overloaded guest, not after milliseconds.
+- The desktop picture came in that session after one restart of WallpaperAgent by hand, once the guest was less busy. It had also come at 62.5 MHz in the morning, so the clock is not the only thing that decides; it is a race between the extension's start and the limit.
+- For the Pi: `bootloader/american-pie/timer.c` sets ARM_LOCAL's prescaler (0xff800008) to 2^31 * 24/54 = 0x38e38e39 and measures the result with the 1 MHz system timer; if it is wrong, the old value comes back. Sources: raspberrypi/tools armstubs/armstub8.S (writes 0x80000000 there, "divide-by (0x80000000 / register_val)"), rsta2/circle lib/sysinit.cpp ("generate 1 MHz clock for timer from 54 MHz oscillator", 39768216, on the Pi 4). **Not yet seen on the real Pi.**
+- Assumed, not checked: that Spotlight's endless loop of the afternoon and other busy programs had the same cause.
+
+**Half-written pairs.** TextEdit's helper `com.apple.appkit.xpc.openAndSave` died with pc = 0, called from `[invocation selector]`, an ordinary message.
+- `_objc_msgSend`: `ldp x17, x9, [x13], #-0x10`, compares x9 (selector), then `brab x17`. `cache_t::insert`: `stp x16, x19, [x9]`, nothing else. Both halves at once is FEAT_LSE2 (ARMv8.4); the Cortex-A72 is ARMv8.0.
+- New: `userland/pairtest`. QEMU (-pi4, 4 processors): of 344 to 453 million reads of an aligned pair 0.7 to 2.5 million were half old, half new. The same instructions as objc_msgSend against a writer like cache_t::insert: dead after 24, 529, 1265 lookups (three runs), with the same fault as TextEdit's helper.
+- Fix in xnu/a72/a72_patch.c and a72_equivalent.h (patch 0013): together with the BRAB, the first of the two EORs before it (only the key's modifier) becomes `CBZ x17` back to the start of the lookup. Same test: 46674964 hits, alive. tests/a72patch checks the encoding and that nothing else is taken for it. `sysctl kern.a72` counts the places ("msgsend").
+- Only with replacement in the shared cache; the -fast QEMU has the PAC instructions itself, so nothing is replaced there and the fault stays possible.
+- Not known: whether the real A72 does it. pairtest is in the M8 bundle and goes into the GUI image, to be run on the Pi.
+
+**The text cursor** fades in and out in XNU 26: WindowServer 12.12 s of CPU time in 10 s with a TextEdit window in front, 0.18 s after quitting it. With `PrefersNonBlinkingCursorIndicator` in /Library/Preferences/com.apple.Accessibility.plist: 0.54 s, cursor visible. The login window's password field has the same cursor.
+
+**What works in the desktop** (g20): Finder with all folder icons and the desktop picture at 1280x720, Calculator, TextEdit: typing, automatic capitals, spell check, the accent menu of a key held down, the Window menu, and after a killall TextEdit brings the unsaved text back.
+
+**iconservicesagent** used 100 to 200 % for more than an hour after the login, still busy with 22 requests. `sample` of the process that asks (secinitd): `synthesizeDataContainerPersonality` -> `icnsWithIcon:`. For each app's container (572 of them in this home folder) XNU draws the app's icon in ten sizes, once, only for Finder's view of ~/Library/Containers. AppSandbox asks `hasLSDataContainerPersonalityInfo` first: 20 containers had that entry (`true`) in `.com.apple.containermanagerd.metadata.plist`. Set for the others with plutil; userland/rc.server does it at each boot for up to 40 new ones.
+
+**build/qemu.sh** gives the three variants the BCM2711's counter: 54 MHz with ARM_LOCAL's prescaler. American Pi(e) there: "CPU counter: 555179 ticks in 10 ms, with prescaler 0x38e38e39 (was 0x80000000) 243730: 24 MHz". Plain QEMU with 54 MHz and no prescaler: "not 24 MHz, set back", timebase 54000000, M8 passes. Plain QEMU as it is (62.5 MHz): not touched.
+
+**Regression** with kernel 79a61552... and this bootloader: M8a 9, M8b 6, M8rw 6, M8c 7, U1b 288 tests acf7b43e7f504cfe, pairtest alive with a72_patch=2 (42409953 hits) and dead with 0, U2 5/5, U3 shell 8/8, launchd 9/9, single-user 9/9, login 12/12 on -fast and on -pi4.

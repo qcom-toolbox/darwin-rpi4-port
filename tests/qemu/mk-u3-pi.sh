@@ -6,6 +6,7 @@
 #   u3-hw.bundle (single-user mode) works on that root too.
 #   GUI=1: the same with XNU's GUI (M13), from u3-gui.img: u3-gui-hw.bundle and the root image. With SDIMG=1
 #   also pi4-gui-sd.img; it takes 28 GB more, and the drive's layout is tested with the text system anyway.
+#   FBSIZE=1920,1080: another screen size for the GUI (default 1280,720; the CPU draws every pixel).
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 OUT=${OUT:-/root/build/u2}
@@ -21,7 +22,7 @@ python3 "$REPO/bootloader/american-pie/mkbundle.py" -o "$OUT/u3-full-hw.bundle" 
 	-k "$REPO/out/xnu/kernel.development.bcm2711" -a "debug=0x8 serial=3 -v panic_on_crash_disabled=1 rd=disk0s4" >/dev/null
 cp "$OUT/u3-full-hw.bundle" "$REPO/out/u3-full-hw.bundle"
 python3 "$REPO/bootloader/american-pie/mkbundle.py" -o "$OUT/u3-gui-hw.bundle" \
-	-k "$REPO/out/xnu/kernel.development.bcm2711" -a "debug=0x8 serial=3 -v panic_on_crash_disabled=1 macgfx=1 rd=disk0s4" >/dev/null
+	-k "$REPO/out/xnu/kernel.development.bcm2711" -a "debug=0x8 serial=3 -v panic_on_crash_disabled=1 macgfx=1 pieboot.fbsize=${FBSIZE:-1280,720} rd=disk0s4" >/dev/null
 cp "$OUT/u3-gui-hw.bundle" "$REPO/out/u3-gui-hw.bundle"
 if [ -n "$S" ]; then
 	rm -f "$S"; cp --sparse=always "$OUT/pi-sd.img" "$S"; truncate -s $CARD "$S"

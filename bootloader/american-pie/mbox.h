@@ -10,10 +10,11 @@
 bool mbox_init(const struct fdt *fdt);
 
 /*
- * Ask the firmware for a 32 bpp framebuffer at the current display size
- * and describe it in *video. False if there is no mailbox or it fails.
+ * Ask the firmware for a 32 bpp framebuffer of width x height pixels, which
+ * it scales to the display, or (0, 0) at the current display size, and
+ * describe it in *video. False if there is no mailbox or it fails.
  */
-bool mbox_framebuffer(struct Boot_Video *video);
+bool mbox_framebuffer(struct Boot_Video *video, uint32_t width, uint32_t height);
 
 /* Firmware clock IDs (raspberrypi,firmware-clocks). */
 #define MBOX_CLOCK_EMMC         1

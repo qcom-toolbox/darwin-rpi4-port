@@ -6,6 +6,7 @@
 1. Pairs "instruction / its replacement", with random registers and offsets: both are assembled, and the
    header must turn the first word into the second.
 2. Random words that the header does replace must disassemble to an instruction that may be replaced.
+3. objc_msgSend's lookup gets its "look again" at the right place, with the right target, and nothing else does.
 """
 import glob, os, random, re, subprocess, sys, tempfile
 
@@ -19,7 +20,10 @@ open(tmp + "/h.c", "w").write("""#include <stdint.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include "%s/../../xnu/a72/a72_equivalent.h"
-int main(void) { unsigned w; while (scanf("%%x", &w) == 1) { uint32_t n = a72_equivalent(w);
+int main(int argc, char **argv) { unsigned w; (void)argv;
+ if (argc > 1) { uint32_t c[64]; int n = 0; while (n < 64 && scanf("%%x", &c[n]) == 1) n++;
+  for (int i = 0; i < n; i++) printf("%%08x\\n", a72_msgsend_retry(&c[i], (uint32_t)i)); return 0; }
+ while (scanf("%%x", &w) == 1) { uint32_t n = a72_equivalent(w);
  printf("%%08x %%d %%d\\n", n, a72_is_replacement(n), a72_is_replacement(w) && n); } }
 """ % here)
 subprocess.run([llvm + "clang", "-Wall", "-Wextra", "-Werror", "-O1", "-o", tmp + "/h", tmp + "/h.c"], check=True)
@@ -94,4 +98,22 @@ undefined = r.stderr.count("invalid instruction encoding")
 ok = not odd and len(names) + undefined == len(hit)
 print(f"{'PASS' if ok else 'FAIL'}: {len(hit)} random words replaced, {len(names)} are the intended instructions, "
       f"{undefined} no instruction at all, others: {odd}")
+
+# 3. The instructions of objc_msgSend from "ldr x10, [x16, #0x10]" on, after four others
+look = ["cmp x0, #0", "ldr x14, [x0]", "mov x16, x14", "mov x15, x16", "ldr x10, [x16, #0x10]", "lsr x11, x10, #48",
+        "and x10, x10, #0xffffffffffff", "eor x12, x1, x1, lsr #7", "and w12, w12, w11", "add x13, x10, x12, lsl #4",
+        "ldp x17, x9, [x13], #-0x10", "cmp x9, x1", "b.ne #12", "eor x10, x10, x1", "eor x10, x10, x16", "brab x17, x10"]
+
+
+def retry(words):
+    out = subprocess.run([tmp + "/h", "3"], input="\n".join("%x" % w for w in words), capture_output=True, text=True, check=True)
+    return [int(l, 16) for l in out.stdout.split()]
+
+
+code = assemble(look)
+assert retry(code) == [0] * 15 + assemble(["cbz x17, #-36"]), "the lookup"      # brab[-2] to brab[-11]: -9 instructions
+assert retry(code[5:]) == [0] * 11, "the page begins behind the lookup's first instruction"
+for i in (4, 10, 13, 14, 15):
+    assert not any(retry(code[:i] + [0xD503201F] + code[i + 1:])), "one instruction is another one: %d" % i
+print("PASS: objc_msgSend's lookup")
 sys.exit(bool(bad) or not ok)

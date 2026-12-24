@@ -9,7 +9,9 @@
  *                      pieboot_spin_entry, which jumps to the requested
  *                      entry point with x0 = context ID
  *   SYSTEM_RESET       BCM2835 PM watchdog, when the FDT has one
- *   SYSTEM_OFF         parks the calling CPU
+ *   SYSTEM_OFF         the same reset with the boot partition set to 63,
+ *                      which the Pi's firmware takes as "halt" (Linux
+ *                      bcm2835_wdt.c); without a PM block, parks the CPU
  *
  * Everything else returns NOT_SUPPORTED.
  */
@@ -32,10 +34,12 @@
 
 /* BCM2835 power management / watchdog (Linux bcm2835_wdt.c) */
 #define PM_RSTC                 0x1c
+#define PM_RSTS                 0x20
 #define PM_WDOG                 0x24
 #define PM_PASSWORD             0x5a000000u
 #define PM_RSTC_WRCFG_MASK      0x00000030u
 #define PM_RSTC_WRCFG_FULL_RESET 0x00000020u
+#define PM_RSTS_PARTITION_HALT  0x00000555u     /* partition 63: bits 0, 2, 4, 6, 8, 10 */
 
 void pieboot_spin_entry(void);
 
@@ -91,9 +95,13 @@ psci_cpu_on(uint64_t mpidr, uint64_t entry, uint64_t context)
 }
 
 __attribute__((noreturn)) static void
-psci_system_reset(void)
+psci_system_reset(int halt)
 {
 	if (pm_base) {
+		if (halt) {
+			write32(pm_base + PM_RSTS, PM_PASSWORD |
+			    (read32(pm_base + PM_RSTS) & ~0xff000000u) | PM_RSTS_PARTITION_HALT);
+		}
 		write32(pm_base + PM_WDOG, PM_PASSWORD | 10);
 		uint32_t rstc = read32(pm_base + PM_RSTC) & ~PM_RSTC_WRCFG_MASK;
 		write32(pm_base + PM_RSTC, PM_PASSWORD | rstc | PM_RSTC_WRCFG_FULL_RESET);
@@ -128,12 +136,9 @@ pieboot_el2_sync(struct el2_frame *f)
 		ret = psci_cpu_on(f->x[1], f->x[2], f->x[3]);
 		break;
 	case PSCI_SYSTEM_RESET:
-		psci_system_reset();
-		break;
+		psci_system_reset(0);
 	case PSCI_SYSTEM_OFF:
-		for (;;) {
-			__asm__ volatile ("wfi");
-		}
+		psci_system_reset(1);
 	default:
 		ret = PSCI_NOT_SUPPORTED;
 		break;

@@ -1,0 +1,1 @@
+/bin/pairtest; echo PAIR-END

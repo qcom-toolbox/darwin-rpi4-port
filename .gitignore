@@ -25,6 +25,7 @@
 /userland/dhcpc/obj/
 /userland/a64etest/a64etest
 /userland/u1btest/u1btest
+/userland/pairtest/pairtest
 /userland/u1btest/u1btest-linux
 /userland/u1btest/u1btest-dump
 /userland/u1btest/u1btest-dump-linux
@@ -38,7 +39,7 @@
 /userland/gfxtest/gfxtest
 /userland/gfxtest/wlist
 /userland/gfxtest/tbd/
-/userland/wsnogpu/wsnogpu.dylib
+/userland/wsnogpu/*.dylib
 __pycache__/
 # the test account of the GUI image (tools/mac_user.py writes it when it is missing)
 tests/qemu/test-user.txt

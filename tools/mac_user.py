@@ -2,14 +2,15 @@
 # SPDX-License-Identifier: BSD-2-Clause
 """Make a local administrator account for a XNU root that is still a folder (as Setup Assistant would).
 
-  mac_user.py DATA_TEMPLATE LOGIN_FILE OUT
+  mac_user.py DATA_TEMPLATE LOGIN_FILE OUT [PICTURE.jpg]
 DATA_TEMPLATE: System/Library/Templates/Data of the owner's own XNU; LOGIN_FILE: one line "name:password",
-written with a random password if it is not there; OUT: folder that is then copied over the root.
+written with a random password if it is not there; OUT: folder that is then copied over the root; PICTURE: for the desktop.
 The home folder has a file .new-home ("uid:gid"); /etc/rc.server gives the folder to its user at the first boot.
 """
-import hashlib, os, plistlib, secrets, shutil, sys, uuid
+import datetime, hashlib, os, plistlib, secrets, shutil, sys, uuid
 
-template, login, out = sys.argv[1:]
+template, login, out = sys.argv[1:4]
+picture = sys.argv[4] if len(sys.argv) > 4 else ""
 system_version = template + "/../../CoreServices/SystemVersion.plist"
 if not os.path.exists(login):
     with open(login, "w", newline="\n") as f:
@@ -57,6 +58,17 @@ save(home + "/Library/Preferences/com.apple.SetupAssistant.plist",
 open(out + home + "/.skipbuddy", "w").close()
 # All drawing is done by the processor
 save(home + "/Library/Preferences/com.apple.universalaccess.plist", {"reduceTransparency": True, "reduceMotion": True})
+if picture:     # the choice that System Settings stores for "one picture on every screen and every space"
+    shown = "/Users/Shared/Wallpaper/desktop.jpg"
+    os.makedirs(os.path.dirname(out + shown), exist_ok=True)
+    shutil.copyfile(picture, out + shown)
+    choice = plistlib.dumps({"type": "imageFile", "url": {"relative": "file://" + shown}}, fmt=plistlib.FMT_BINARY)
+    now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None, microsecond=0)
+    linked = {"Type": "linked", "Linked": {"LastSet": now, "LastUse": now, "Content": {
+        "Choices": [{"Provider": "com.apple.wallpaper.choice.image", "Configuration": choice, "Files": []}],
+        "EncodedOptionValues": "$null", "Shuffle": "$null"}}}
+    save(home + "/Library/Application Support/com.apple.wallpaper/Store/Index.plist",
+         {"AllSpacesAndDisplays": linked, "SystemDefault": linked, "Displays": {}, "Spaces": {}})
 for path, dirs, files in os.walk(out + home):
     os.chmod(path, 0o755 if path in (out + home, out + home + "/Public") else 0o700)
 with open(out + home + "/.new-home", "w") as f:

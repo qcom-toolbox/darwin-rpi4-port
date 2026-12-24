@@ -28,6 +28,7 @@
 #include "macho.h"
 #include "uart.h"
 #include "psci.h"
+#include "timer.h"
 #include "mbox.h"
 #include "fallback.h"
 #include "fbcon.h"
@@ -1883,7 +1884,24 @@ pieboot_main(void *fdt_blob)
 	m.initrd_end = chosen_addr(chosen, "linux,initrd-end");
 	drop_display_props(chosen);
 	rk_display(&m, fdt_bootargs, fdt_bootargs_size, verbose, &rk_fb, &rk_fb_size);
-	bool have_video = dt_framebuffer(&m.fdt, &video) || (mbox_init(&m.fdt) && mbox_framebuffer(&video));
+	/*
+	 * "pieboot.fbsize=WIDTH,HEIGHT": a framebuffer of this size, which the
+	 * Pi's firmware scales to the display; the HDMI mode stays.
+	 */
+	char fbsize_arg[24];
+	uint64_t fbsize[2] = { 0, 0 };
+	size_t bundle_args_size;
+	const char *bundle_args = peek_bootargs(m.initrd_start, m.initrd_end, &bundle_args_size);
+	if (bootarg(bundle_args, bundle_args_size, "pieboot.fbsize=", fbsize_arg, sizeof(fbsize_arg)) ||
+	    bootarg(fdt_bootargs, fdt_bootargs_size, "pieboot.fbsize=", fbsize_arg, sizeof(fbsize_arg))) {
+		const char *p = fbsize_arg;
+		if (!(parse_u64(&p, &fbsize[0]) && *p++ == ',' && parse_u64(&p, &fbsize[1]) &&
+		    fbsize[0] >= 320 && fbsize[0] <= 4096 && fbsize[1] >= 200 && fbsize[1] <= 4096)) {
+			fbsize[0] = fbsize[1] = 0;
+		}
+	}
+	bool have_video = dt_framebuffer(&m.fdt, &video) ||
+	    (mbox_init(&m.fdt) && mbox_framebuffer(&video, (uint32_t)fbsize[0], (uint32_t)fbsize[1]));
 	if (have_video) {
 		fbcon_init(video.v_baseAddr, (uint32_t)video.v_width, (uint32_t)video.v_height,
 		    (uint32_t)video.v_rowBytes, (uint32_t)(video.v_depth & 0xff), verbose && !rk_fb_size);
@@ -1994,6 +2012,9 @@ pieboot_main(void *fdt_blob)
 	uint32_t tf;
 	struct fdt_node *timer = fdt_find_compatible(m.fdt.root, "arm,armv8-timer");
 	if (timer && fdt_prop_u32(timer, "clock-frequency", &tf)) {
+		m.timebase = tf;
+	}
+	if ((tf = timer_set_24mhz(&m.fdt)) != 0) {
 		m.timebase = tf;
 	}
 	m.boot_mpidr = read_sysreg_mpidr();

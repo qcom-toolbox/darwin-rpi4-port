@@ -13,7 +13,10 @@ their error messages and calls, or is in the cited Apple source; what is only as
   question as answered with "no", in the memory of the process. Apple's files are not changed. It checks SkyLight's UUID
   first and does nothing with another version.
 - dyld ignores DYLD_INSERT_LIBRARIES unless the "AMFI" policy allows it (call 0x5A). `xnu/sandbox/kern_nosandbox.c` answers
-  that call for WindowServer only, and only with the boot argument `macgfx=1`.
+  that call for WindowServer and iconservicesagent only (by name and entitlement), and only with the boot argument `macgfx=1`.
+- The same trick for CoreImage in the icon service: `cisw.dylib`. CoreImage has a CPU renderer, but without a Metal device
+  `-[CIContext initWithOptions:]` gives a context only to callers that ask for that renderer ("No supported back-end
+  renderer is usable"). Folders with a symbol on them (Desktop, Documents, ...) then have no icon; plain folders do.
 - A Metal driver (for example with Mesa's v3d) can replace this later.
 
 ## Kernel side (`xnu/graphics`, boot argument `macgfx=1`)
@@ -38,6 +41,8 @@ their error messages and calls, or is in the cited Apple source; what is only as
   the other layer 1 (a 128x128 surface with the pointer). So the layers belong to the display, not to the connection.
   Lines that did not change are found by comparing them and skipped before the colour conversion.
 - Calls 17, 40/41, 43 and 57 of IOSurface are not supported; nothing seen so far depends on them.
+- A surface can lie over memory that the program already has (`IOSurfaceAddress`), and is pageable; the kernel maps it only
+  when the display shows it. Sizes are rounded up to 16 KB, the page size that Apple's programs count with.
 - The display's size in millimetres (call 29) is two **floats**. With whole numbers there the dots per inch become
   infinite, and ControlCenter sorts display modes for ever (a whole core, gigabytes of memory).
 - **Input.** WindowServer hosts the HID event system (hidd only serves preferences). It matches services with
@@ -47,6 +52,27 @@ their error messages and calls, or is in the cited Apple source; what is only as
 - Accepted but without effect: the accessibility colour matrix (call 0x45), display notifications (0x48).
 - WindowServer (user 88) needs PRIV_WORK_INTERVAL, which XNU grants by entitlement: kern_nosandbox.c does the same.
 - Parts of these drivers are derived from ProjectMalum (MIT, (c) 2026 cam396); noted in the files.
+
+## The clock must tick at 24 MHz
+
+- The counter of every Apple chip that XNU 26.5 was made for appears to programs as 24 MHz; the Pi's runs at 54 MHz (plain
+  QEMU: 62.5). `mach_timebase_info` tells programs the real rate, and C code uses it. **Swift's runtime does not**: its
+  `_swift_dispatchEnqueueWithDeadline` (libswift_Concurrency.dylib, read in the disassembly) computes ticks = nanoseconds * 3 / 125.
+- Deadlines are points in time since the start, so with a faster counter they are always in the past: `Task.sleep`,
+  timeouts and watchdogs of Swift programs end at once. Seen in WallpaperAgent: its 5 s limit struck after 2 to 900 ms.
+- American Pi(e) sets the chip's prescaler so that the counter really ticks at 24 MHz (`bootloader/american-pie/timer.c`).
+  Nothing in XNU or the kernel changes. build/qemu.sh gives our QEMU variants the chip's 54 MHz and the prescaler.
+
+## Pairs that are not written at once
+
+- An LDP or STP of two registers is one access on Apple's CPUs (FEAT_LSE2, ARMv8.4). ARMv8.0 promises that only for each half.
+- `cache_t::insert` in libobjc publishes { function, selector } with one STP; `objc_msgSend` reads both with one LDP, compares
+  the selector and jumps. With the halves apart it jumps to address 0. Seen once in 405 logs (TextEdit's helper for open and
+  save), and made to happen at will with `userland/pairtest`: after 24 to 1265 lookups in QEMU, which copies halves one by one.
+- `xnu/a72/a72_patch.c`, when it replaces the BRAB at the end of that lookup, also turns one of the two instructions that
+  only make up the key's modifier into "function still 0: look again". With it: 46 million lookups without a fault.
+- Open: whether a real Cortex-A72 tears an aligned pair at all (`/bin/pairtest` tells), and who else in XNU relies on it
+  (128-bit atomic loads and stores of the Swift runtime are LDP and STP too) [HYP].
 
 ## User side
 
@@ -78,7 +104,23 @@ their error messages and calls, or is in the cited Apple source; what is only as
   "The disk you attached was not readable" and a button "Initialize...", which on the Pi means the firmware's partition.
 - Apps need their whole bundle: with only the language folders the Dock shows crossed-out icons.
 - `userland/rc.server` (XNU runs `/etc/rc.server` at start): empties /tmp and /var/run, sets the clock to at least the
-  image's date (the Pi has no clock), gives a new home folder to its user.
+  image's date (the Pi has no clock), gives a new home folder to its user, makes the icon cache's folder (iconservicesd
+  runs as its own user and cannot; without it every icon is drawn again each time), and forgets the stored screen size.
+- **Stored screen size.** `/Library/Preferences/com.apple.windowserver.displays.plist` keeps the size at the last login. With
+  1024x768 stored and a 1280x720 screen, WindowServer writes to memory that is not there in its software compositor
+  (`CA::OGL::SW::scanline`), dies, and dies again about 50 s after each restart: black screen. Without the file it is fine.
+- **The desktop picture** comes from an "extension", a program of its own. WallpaperAgent starts all that are installed and
+  gives up after a few seconds: white desktop on a busy computer. With the counter at the wrong rate the limit struck almost
+  at once (see "The clock must tick at 24 MHz"). Only the extension for pictures is in the image, to have less to start. After removing the others by hand from an image in use, LaunchServices still lists them
+  (`lsregister -u` and `-gc` do not help; `lsregister -delete` and a restart do, and the database is then built anew).
+- "Recents", the first thing in a new Finder window, waits for Spotlight's index for ever and redraws its spinner: a whole
+  core for WindowServer. New windows show the home folder instead (`NewWindowTarget`). The screen saver is off as well.
+- The text cursor of XNU 26 fades in and out. Drawn by the CPU that takes a whole core for as long as a text field is
+  active, the login window's included (12.1 s of CPU time in 10 s, 0.5 s without). `PrefersNonBlinkingCursorIndicator`
+  in `/Library/Preferences/com.apple.Accessibility.plist` stops it.
+- When an app starts for the first time, `secinitd` has its icon drawn in ten sizes for the app's container (LaunchServices'
+  "data container personality"). After the first login that kept a whole core busy for more than an hour (20 of 572 containers
+  done). `LSDataContainerPersonalityInfo` = true in the container's metadata says it is done; userland/rc.server sets it.
 - 219 of the 465 agents of a login (iCloud, Siri, phone, Home ...) are left out: `tests/qemu/u3-agents-off.txt`.
 - XNU's own log is the best way to see what is wrong: `log show --last 5m --info --debug --predicate 'process == "..."'`.
 - `tools/hfs_grow.py` replays an image's journal and enlarges its volume. An image that was booted with writes must have
@@ -90,7 +132,9 @@ their error messages and calls, or is in the cited Apple source; what is only as
 - QEMU's raspi4b has 2 GB, and its device tree describes only the part below 1 GB: XNU had 960 MB and swapped until
   nothing answered. `PIE_RASPI4B_4GB=1` in the environment gives the -pi4 and -fast variants 4 GB (build/qemu.sh), and
   `tests/qemu/run-u2.sh` tells the bootloader about the rest (`pieboot.addmem`). The Pi's own firmware reports all its memory.
-- `tests/qemu/mk-u3-gui.sh` builds the image.
+- `tests/qemu/mk-u3-gui.sh` builds the image. PICTURE=FILE.jpg: the desktop's picture (made from the owner's own XNU with
+  `sips -Z 1920 -s format jpeg ...`, which works in the guest).
+- `GUI=1 tests/qemu/mk-u3-pi.sh` makes the files for the Pi: 1280x720 (FBSIZE), because the CPU draws every pixel.
 - `tests/qemu/screenshots.py`: pictures of QEMU's screen whenever it changes.
 
 ## Not done

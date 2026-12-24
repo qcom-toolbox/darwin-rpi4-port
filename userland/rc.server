@@ -7,6 +7,18 @@
 /usr/sbin/sysctl -w vm.shared_region_unnest_logging=0 >/dev/null
 /usr/bin/find -x /private/var/run /private/tmp /private/var/boot -mindepth 1 -type f -delete
 /usr/bin/find -x /private/tmp -mindepth 1 -delete
+# iconservicesd runs as its own user and may not make this folder itself. Without it every icon is drawn anew each time.
+c=/Library/Caches/com.apple.iconservices.store
+[ -d "$c" ] || { /bin/mkdir -p "$c" && /usr/sbin/chown _iconservices:_iconservices "$c" && /bin/chmod 711 "$c"; }
+# The size of the screen at the last login. If the screen has another size now, WindowServer draws below the end of its
+# buffer when somebody logs in, dies, and dies again after each restart (seen with 1024x768 stored, 1280x720 now).
+/bin/rm -f /Library/Preferences/com.apple.windowserver.displays.plist
+# When an app starts for the first time, XNU draws its icon in ten sizes for the app's container (a folder in the user's
+# Library). Without a GPU that is minutes of work for each app, and only Finder ever shows it there. This entry says it is
+# done. A few at a time, so that no boot takes long.
+k=LSDataContainerPersonalityInfo
+/usr/bin/grep -L $k /Users/*/Library/Containers/*/.com.apple.containermanagerd.metadata.plist 2>/dev/null | /usr/bin/head -n 40 |
+	while IFS= read -r f; do /usr/bin/plutil -insert MCMMetadataInfo.$k -bool true "$f" >/dev/null; done
 # The Pi has no clock that runs without power. The time of this file is closer than 1970.
 now=$(/bin/date +%s) least=$(/usr/bin/stat -f %m /private/etc/rc.server)
 [ "$now" -lt "$least" ] && /bin/date -f %s "$least" >/dev/null

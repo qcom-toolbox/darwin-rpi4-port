@@ -367,9 +367,10 @@ SECURITY_READ_ONLY_LATE(static mac_policy_handle_t) qtn_handle;
 /*
  * Two questions of the "AMFI" policy. "Does a process fulfil this code requirement?": kern_pie_lwcr.c.
  * And: which DYLD_ variables may this process use? { input flags, uint64_t *output }.
- * Without an answer dyld ignores DYLD_INSERT_LIBRARIES. WindowServer alone, and only with the boot argument
- * macgfx=1, may insert a library: userland/wsnogpu, which selects the software compositor while there is no GPU
- * driver. Everyone else gets ENOPOLICY, as before.
+ * Without an answer dyld ignores DYLD_INSERT_LIBRARIES. Two programs, and only with the boot argument macgfx=1, may
+ * insert a library of userland/wsnogpu, while there is no GPU driver: WindowServer (for the software compositor) and
+ * the icon service (for CoreImage on the CPU). An entitlement tells each from another program of the same name.
+ * Everyone else gets ENOPOLICY, as before.
  */
 #define AMFI_CHECK_DYLD_POLICY  0x5a
 #define AMFI_CHECK_REQUIREMENT  0x66
@@ -385,9 +386,13 @@ amfi_syscall(proc_t p, int call, user_addr_t arg)
 	if (call == AMFI_CHECK_REQUIREMENT) {
 		return pie_lwcr_syscall(p, arg);
 	}
-	if (call != AMFI_CHECK_DYLD_POLICY || strcmp(proc_best_name(p), "WindowServer") != 0 ||
-	    !PE_parse_boot_argn("macgfx", &on, sizeof(on)) || !on ||
-	    !IOCurrentTaskHasEntitlement("com.apple.private.kernel.work-interval")) {
+	if (call != AMFI_CHECK_DYLD_POLICY || !PE_parse_boot_argn("macgfx", &on, sizeof(on)) || !on) {
+		return ENOPOLICY;
+	}
+	if (!(strcmp(proc_best_name(p), "WindowServer") == 0 &&
+	    IOCurrentTaskHasEntitlement("com.apple.private.kernel.work-interval")) &&
+	    !(strcmp(proc_best_name(p), "iconservicesagent") == 0 &&
+	    IOCurrentTaskHasEntitlement("com.apple.iconservices.allow-add-store-data"))) {
 		return ENOPOLICY;
 	}
 	error = copyin(arg, a, sizeof(a));
@@ -400,7 +405,7 @@ SECURITY_READ_ONLY_EARLY(static struct mac_policy_ops) amfi_ops = {
 
 SECURITY_READ_ONLY_LATE(static struct mac_policy_conf) amfi_conf = {
 	.mpc_name = "AMFI",
-	.mpc_fullname = "Not Apple's AMFI: checks code requirements, lets WindowServer insert a library (darwin-rpi4-port)",
+	.mpc_fullname = "Not Apple's AMFI: checks code requirements, lets two programs insert a library (darwin-rpi4-port)",
 	.mpc_ops = &amfi_ops,
 	.mpc_loadtime_flags = 0,
 	.mpc_runtime_flags = 0,

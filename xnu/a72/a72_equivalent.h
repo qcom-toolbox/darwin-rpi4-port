@@ -79,4 +79,28 @@ a72_is_replacement(uint32_t w)
 	       (w & 0x3FBFFC00) == 0x089FFC00;                  /* LDAR, STLR */
 }
 
+/*
+ * objc_msgSend finds { function, selector } with one LDP, compares the selector and jumps to the function. Another
+ * CPU puts new pairs there with one STP. Apple's CPUs show both halves at once (FEAT_LSE2), ARMv8.0 does not promise
+ * it: the selector can be there and the function still be 0. The two EORs before the BRAB only make up a key's
+ * modifier, for nothing here. The first becomes "CBZ x17, look again".
+ *
+ * brab: the place of the BRAB; before: how many instructions in front of it may be read. The result is the
+ * instruction for brab[-2], or 0: this is not objc_msgSend's lookup.
+ */
+#define A72_BRAB_X17_X10 0xD71F0E2Au
+
+static inline uint32_t
+a72_msgsend_retry(const volatile uint32_t *brab, uint32_t before)
+{
+	if (before < 11 || brab[0] != A72_BRAB_X17_X10 ||
+	    brab[-1] != 0xCA10014Au ||                          /* EOR x10, x10, x16 */
+	    brab[-2] != 0xCA01014Au ||                          /* EOR x10, x10, x1 */
+	    brab[-5] != 0xA8FF25B1u ||                          /* LDP x17, x9, [x13], #-16 */
+	    brab[-11] != 0xF9400A0Au) {                         /* LDR x10, [x16, #0x10]: where the lookup begins */
+		return 0;
+	}
+	return 0xB4000000u | ((uint32_t)-9 & 0x7FFFFu) << 5 | 17; /* CBZ x17, brab[-11] */
+}
+
 #endif

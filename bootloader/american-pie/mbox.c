@@ -138,7 +138,7 @@ put_tag(unsigned *i, uint32_t tag, unsigned nvals, const uint32_t *vals)
 }
 
 bool
-mbox_framebuffer(struct Boot_Video *video)
+mbox_framebuffer(struct Boot_Video *video, uint32_t width, uint32_t height)
 {
 	unsigned i = 2;
 
@@ -147,14 +147,17 @@ mbox_framebuffer(struct Boot_Video *video)
 	}
 
 	/* The display size the firmware chose (from HDMI EDID or config.txt). */
-	unsigned at = put_tag(&i, TAG_GET_DISPLAY_SIZE, 2, NULL);
-	msg[i++] = 0;
-	msg[0] = i * 4;
-	msg[1] = MBOX_REQUEST;
-	if (!mbox_call()) {
-		return false;
+	if (width == 0 || height == 0) {
+		unsigned at = put_tag(&i, TAG_GET_DISPLAY_SIZE, 2, NULL);
+		msg[i++] = 0;
+		msg[0] = i * 4;
+		msg[1] = MBOX_REQUEST;
+		if (!mbox_call()) {
+			return false;
+		}
+		width = msg[at];
+		height = msg[at + 1];
 	}
-	uint32_t width = msg[at], height = msg[at + 1];
 	if (width == 0 || height == 0) {
 		width = 1024;
 		height = 768;
@@ -164,8 +167,8 @@ mbox_framebuffer(struct Boot_Video *video)
 	const uint32_t size[2] = { width, height };
 	const uint32_t zero2[2] = { 0, 0 };
 	const uint32_t depth = 32, order = PIXEL_ORDER_BGR, align[2] = { 4096, 0 };
-	put_tag(&i, TAG_SET_PHYS_SIZE, 2, size);
-	put_tag(&i, TAG_SET_VIRT_SIZE, 2, size);
+	unsigned at_phys = put_tag(&i, TAG_SET_PHYS_SIZE, 2, size);
+	unsigned at_virt = put_tag(&i, TAG_SET_VIRT_SIZE, 2, size);
 	put_tag(&i, TAG_SET_VIRT_OFFSET, 2, zero2);
 	unsigned at_depth = put_tag(&i, TAG_SET_DEPTH, 1, &depth);
 	put_tag(&i, TAG_SET_PIXEL_ORDER, 1, &order);
@@ -176,6 +179,14 @@ mbox_framebuffer(struct Boot_Video *video)
 	msg[1] = MBOX_REQUEST;
 	if (!mbox_call() || msg[at_buf] == 0 || msg[at_pitch] == 0) {
 		return false;
+	}
+	/* The size may not be the one asked for. */
+	if (msg[at_phys] != width || msg[at_phys + 1] != height || msg[at_virt] != width || msg[at_virt + 1] != height) {
+		width = msg[at_phys] < msg[at_virt] ? msg[at_phys] : msg[at_virt];
+		height = msg[at_phys + 1] < msg[at_virt + 1] ? msg[at_phys + 1] : msg[at_virt + 1];
+		if (width == 0 || height == 0) {
+			return false;
+		}
 	}
 	/*
 	 * The depth it really has: the Pi 5's firmware answers 32 but keeps its

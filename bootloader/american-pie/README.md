@@ -16,6 +16,9 @@ contract, the ADT, placement, PSCI and the framebuffer still applies.
 | Name and version (`version.h`): banner line and the ADT `/chosen firmware-version` now read `American Pi(e) 0.0.1 (pieboot 0.1.4)` | `version.h`, `main.c` |
 | Output file is `american-pie.bin` (was `pieboot.bin`) | `Makefile` |
 | Debian packaging removed | `debian/` |
+| PSCI SYSTEM_OFF switches off: it marks the reset as a halt (partition 63 in PM_RSTS, as Linux does) and lets the watchdog reset the chip; the firmware then stays off. Before, only the calling CPU was parked, and XNU panicked 30 s later ("Halt/Restart Timed Out") | `psci.c` |
+| Boot-arg `pieboot.fbsize=WIDTH,HEIGHT` (320 to 4096, 200 to 4096; in the bundle's arguments or the device tree's): a framebuffer of that size. The HDMI mode stays, the firmware scales the picture. Fewer pixels to draw for a CPU-drawn GUI | `main.c`, `mbox.c` |
+| The CPUs' counter ticks at 24 MHz instead of 54 MHz (ARM_LOCAL's prescaler at 0xff800008 = 0x38e38e39), measured against the 1 MHz system timer; if it is not right, the old value comes back and the kernel is told 54 MHz. Reason: XNU's Swift runtime turns deadlines into ticks with a fixed 3/125, the factor for Apple's 24 MHz; with 54 MHz every `Task.sleep` and timeout ends at once | `timer.c`, `main.c` |
 
 **Unchanged on purpose:** the boot protocol names. The ADT properties
 `pieboot,*`, the boot-args `pieboot.*` and `pieboot-kernel=`, and the bundle

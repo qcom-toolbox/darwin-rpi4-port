@@ -37,7 +37,7 @@ fi
 F=$SRC/target/arm/tcg/cpu64.c
 P=$SRC/hw/arm/bcm2835_peripherals.c
 B=$SRC/hw/arm/raspi4b.c
-restore() { git -C "$SRC" checkout -q -- target/arm/tcg/cpu64.c hw/arm/bcm2835_peripherals.c hw/sd/sd.c target/arm/helper.c target/arm/tcg/pauth_helper.c hw/arm/raspi4b.c system/physmem.c; }
+restore() { git -C "$SRC" checkout -q -- target/arm/tcg/cpu64.c hw/arm/bcm2835_peripherals.c hw/sd/sd.c target/arm/helper.c target/arm/tcg/pauth_helper.c hw/arm/raspi4b.c system/physmem.c target/arm/cpu.c hw/arm/bcm2838.c hw/intc/bcm2836_control.c; }
 trap restore EXIT
 # QEMU's raspi4b has 2 GB, too little for XNU's desktop: with PIE_RASPI4B_4GB=1 in the environment both variants
 # below have 4 GB, of which the part up to the device registers at 0xfc000000 can be used.
@@ -57,7 +57,56 @@ chip_cpu() {
 	sed -i '/^static void aarch64_a72_initfn/,/^}/s/ID_AA64ISAR0, 0x00011120/ID_AA64ISAR0, 0x00010000/' "$F"
 	[ "$(git -C "$SRC" diff --numstat -- target/arm/tcg/cpu64.c | cut -f1)" = 1 ] || { echo "a72 crypto patch did not apply" >&2; exit 1; }
 }
-more_ram; no_deadlock; chip_cpu
+# The chip's CPU counter: 54 MHz (QEMU: 62.5), and the prescaler that American Pi(e) uses to make it 24 MHz
+# (bootloader/american-pie/timer.c). Plain QEMU ignores that register, so there American Pi(e) sets it back.
+chip_timer() {
+python3 - "$SRC" <<'PY'
+import sys
+def sub(name, a, b):
+    p = sys.argv[1] + "/" + name; s = open(p).read()
+    assert s.count(a) == 1, (name, a, s.count(a))
+    open(p, "w").write(s.replace(a, b))
+sub("target/arm/cpu.c", "static void arm_cpu_propagate_feature_implications(ARMCPU *cpu)\n{", """void pie_timer_prescaler(uint32_t value);
+void pie_timer_prescaler(uint32_t value)
+{
+    CPUState *cs;
+    CPU_FOREACH(cs) {
+        ARMCPU *cpu = ARM_CPU(cs);
+        cpu->gt_cntfrq_hz = muldiv64(54000000, value, 1u << 31);
+        for (int i = 0; i < NUM_GTIMERS; i++) {
+            if (cpu->gt_timer[i]) {
+                cpu->gt_timer[i]->scale = gt_cntfrq_period_ns(cpu);
+            }
+        }
+    }
+}
+
+static void arm_cpu_propagate_feature_implications(ARMCPU *cpu)
+{""")
+sub("hw/arm/bcm2838.c", "        if (!qdev_realize(DEVICE(&s_base->cpu[n].core), NULL, errp)) {", """        object_property_set_int(OBJECT(&s_base->cpu[n].core), "cntfrq", 54000000, &error_abort);
+        if (!qdev_realize(DEVICE(&s_base->cpu[n].core), NULL, errp)) {""")
+f = "hw/intc/bcm2836_control.c"
+sub(f, "#define REG_GPU_ROUTE           0x0c\n", """#define REG_GPU_ROUTE           0x0c
+#define REG_PRESCALER           0x08
+void pie_timer_prescaler(uint32_t value);
+static uint32_t prescaler = 0x80000000;
+""")
+sub(f, "    BCM2836ControlState *s = opaque;\n\n    if (offset == REG_GPU_ROUTE) {\n        assert(", """    BCM2836ControlState *s = opaque;
+
+    if (offset == REG_PRESCALER) {
+        return prescaler;
+    } else if (offset == REG_GPU_ROUTE) {
+        assert(""")
+sub(f, "    BCM2836ControlState *s = opaque;\n\n    if (offset == REG_GPU_ROUTE) {\n        s->route", """    BCM2836ControlState *s = opaque;
+
+    if (offset == REG_PRESCALER) {
+        prescaler = val;
+        pie_timer_prescaler(val);
+    } else if (offset == REG_GPU_ROUTE) {
+        s->route""")
+PY
+}
+more_ram; no_deadlock; chip_cpu; chip_timer
 make -j"$(nproc)"
 install -m 755 qemu-system-aarch64 "$PREFIX/bin/qemu-system-aarch64-pi4"
 
@@ -115,7 +164,7 @@ fast_io
 make -j"$(nproc)"
 install -m 755 qemu-system-aarch64 "$PREFIX/bin/qemu-system-aarch64-pi4f"
 restore
-more_ram; no_deadlock; fast_io
+more_ram; no_deadlock; chip_timer; fast_io
 
 # A fourth binary for finding problems faster, NOT for acceptance: its A72 also has what Apple's arm64e code
 # uses (PAC, LSE, RCPC, FCMA, JSCVT, FP16, DotProd, crypto), so nothing traps into xnu/a72. PAC stays

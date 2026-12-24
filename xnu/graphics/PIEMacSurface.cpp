@@ -98,7 +98,10 @@ public:
 	bool allocate(OSDictionary *properties);
 	void free() override;
 	void use(int64_t by) { __atomic_add_fetch(&state->useCount, by, __ATOMIC_ACQ_REL); }
-	IOBufferMemoryDescriptor *pixels, *stateMemory, *timeMemory;
+	const uint8_t *bytes();                         // for the display: in the kernel's address space
+	IOMemoryDescriptor *pixels;                     // its own memory, or the client's (IOSurfaceAddress)
+	IOMemoryMap  *view;                             // only once it has been on screen
+	IOBufferMemoryDescriptor *stateMemory, *timeMemory;
 	OSDictionary *values;
 	IOLock       *lock;
 	SharedState  *state;
@@ -200,8 +203,9 @@ bool
 PIESurface::allocate(OSDictionary *p)
 {
 	uint64_t width = 0, height = 0, bpe = 0, row = 0, alloc = 0, format = 0, offset = 0, ew = 1, eh = 1, cache = 0, end = 0;
+	uint64_t address = 0;
 	if (!OSObject::init() ||
-	    p->getObject("IOSurfaceAddress") || p->getObject("IOSurfaceAddressRanges") ||
+	    !number(p, "IOSurfaceAddress", address) || p->getObject("IOSurfaceAddressRanges") ||
 	    !number(p, "IOSurfaceWidth", width) || !number(p, "IOSurfaceHeight", height) ||
 	    !number(p, "IOSurfaceBytesPerElement", bpe) || !number(p, "IOSurfaceBytesPerRow", row) ||
 	    !number(p, "IOSurfaceElementWidth", ew) || !number(p, "IOSurfaceElementHeight", eh) ||
@@ -262,12 +266,23 @@ PIESurface::allocate(OSDictionary *p)
 	if (alloc < end || alloc > kMaxBytes) {
 		return false;
 	}
-	pixels = sharedMemory(alloc, kIOMemoryPageable);
+	uint64_t whole = (alloc + kUserPage - 1) & ~uint64_t(kUserPage - 1);
+	if (address) {
+		// Memory that the caller has already (CoreImage): whole pages, which other clients then see too, as on a Mac.
+		if (address & (kUserPage - 1) || address + whole < address) {
+			return false;
+		}
+		pixels = IOMemoryDescriptor::withAddressRange(address, whole, kIODirectionInOut | kIOMemoryPersistent, current_task());
+	} else {
+		// No kernel address (there is room for 96 MB at most, and one picture can need 144), and pages when they are used.
+		pixels = IOBufferMemoryDescriptor::inTaskWithOptions(nullptr, kIODirectionInOut | kIOMemoryKernelUserShared |
+		    kIOMemoryPageable, whole, kUserPage);
+	}
 	stateMemory = sharedMemory(kUserPage);
 	timeMemory = sharedMemory(kUserPage);
 	values = OSDictionary::withCapacity(4);
 	lock = IOLockAlloc();
-	if (!pixels || !stateMemory || !timeMemory || !values || !lock || pixels->prepare() != kIOReturnSuccess) {
+	if (!pixels || !stateMemory || !timeMemory || !values || !lock) {
 		return false;
 	}
 	state = static_cast<SharedState *>(stateMemory->getBytesNoCopy());
@@ -283,10 +298,25 @@ PIESurface::allocate(OSDictionary *p)
 	return true;
 }
 
+const uint8_t *
+PIESurface::bytes()
+{
+	IOLockLock(lock);
+	if (!view && pixels->prepare() == kIOReturnSuccess) {
+		view = pixels->map();
+		if (!view) {
+			pixels->complete();
+		}
+	}
+	IOLockUnlock(lock);
+	return view ? reinterpret_cast<const uint8_t *>(view->getVirtualAddress()) : nullptr;
+}
+
 void
 PIESurface::free()
 {
-	if (pixels && state) {
+	if (view) {
+		OSSafeReleaseNULL(view);
 		pixels->complete();
 	}
 	OSSafeReleaseNULL(pixels);
@@ -906,8 +936,13 @@ PIESurfaceHold(task_t task, uint32_t id, PIESurfaceView &v)
 	if (!s) {
 		return false;
 	}
+	const uint8_t *bytes = s->bytes();
+	if (!bytes) {
+		s->release();
+		return false;
+	}
 	s->use(1);
-	v = {s, static_cast<const uint8_t *>(s->pixels->getBytesNoCopy()), s->pixels->getLength(), id, uint32_t(s->info.width),
+	v = {s, bytes, s->pixels->getLength(), id, uint32_t(s->info.width),
 	     uint32_t(s->info.height), uint32_t(s->info.bytesPerRow), uint32_t(s->info.offset), s->info.bytesPerElement,
 	     s->info.format, s->info.planeCount};
 	return true;
