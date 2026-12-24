@@ -1352,3 +1352,48 @@ Known and open:
 - `build/add-u2-partition.ps1 -Number 4 -Replace`: the text-only XNU (12000 MiB) deleted, 28000 MiB made in its place at offset 9513730048, the image written and read back: SHA-256 d1fd833ca148a0940f3f1ef1a4c9673778f715d5e6f33c9d4e53f8261ea6f18f, as the file. Partition 2 and both ends of partition 3 hash the same before and after.
 - PIBOOT: the 16 files of out/pi-boot, checked with sha256sum. The files that were there before are saved on the PC.
 - Way back without the PC's help: none on the Pi itself; with the drive in a PC, `kernel=american-pie-old.bin` in config.txt, or another bundle name.
+
+## 2026-12-24: M13 on the real Raspberry Pi 4: the complete XNU 26.5 desktop
+
+First start of the drive written above, without any change on the way (live-20261224T191333.log and the ones after it; times are the kernel's, seconds after the start):
+
+| | seconds |
+|---|---|
+| WindowServer opens the display | 70 |
+| first frame | 123 |
+| SecurityAgent draws the login window | 180 to 210 |
+| USB mouse 062a:0000 plugged in | 377 |
+| Apple keyboard 05ac:0250 behind its hub 05ac:1006 plugged in | 420 |
+
+- **Result:** the owner logged in with the USB keyboard and opened About This Mac; their screenshot shows the window over the desktop picture. That was at most 7 minutes after logging in; QEMU needs about 19 minutes from the login window to the menu bar.
+- What had never run on the Pi and works: the 24 MHz counter (`hw.tbfrequency` 24000000; 10 s by `date` are 9.6 s on the PC, measured with the serial line's delay), macgfx on the firmware's framebuffer, USB keyboard and mouse through PIEMacInput, plugged in while XNU runs.
+- No panic, no "unemulated" line. Died: kmutil (2x) and analyticsd (2x), as in QEMU. Load average 1.0 at the login window, WindowServer 2.4 % of a CPU.
+- `sysctl kern.a72` at the login window: replaced 126055, late 40, gone 0, msgsend 2; emulated afterwards: cas 29.7 million, ldop 9.2 million, pacga 2.7 million, crypto 9.0 million, fp16 0.65 million, ret 7.6 million, call 8.0 million.
+- Not seen: the bootloader's own output (the serial adapter was plugged in 30 s after the start), and pairtest has not run on the Pi yet.
+
+**About This Mac said "Unknown"** for model and chip, no serial number, and 7.86 GB. Where it looks (disassembly of AppleSystemInfo, libMobileGestalt and System Information; only names here):
+- model: AppleSystemInfo looks up MobileGestalt's `ProductTypeDescForAnalytics` = `sub-product-type` of the device tree's /product in its table of Macs; without that property it says Unknown, for one that is not in the table it shows `marketing-name` = `product-name` of /product
+- chip: MobileGestalt `marketing-soc-name` = `product-soc-name` of /product; xnu's own machdep.cpu.brand_string reads the same
+- serial number: `IOPlatformSerialNumber`, which xnu makes from the root's `serial-number`
+- memory: `hw.memsize` = boot_args.memSizeActual
+- cores (System Information): `p-core-count`, `e-core-count` of /cpus
+- American Pi(e) now fills these in from what the Pi's firmware says: `model` without the revision, `compatible` (raspberrypi,4-model-b as the identifier, brcm,bcm2711 as the chip), `serial-number`, the number of CPUs, and the RAM size in the board's revision code (mailbox tag 0x00010002). Nothing is made up: what the firmware does not say stays out.
+- Two properties were still missing after the first try (`Model Identifier: Unknown`, `Total Number of Cores: 0` in System Information): `sub-product-type` and `p-core-count`.
+- **QEMU** (raspi4b-20261224T204500Z-1579359.log, bootloader 687c4260..., -pi4f with 4 GB and a made-up serial number in its device tree), `system_profiler SPHardwareDataType`: Model Name Raspberry Pi 4 Model B, Model Identifier raspberrypi,4-model-b, Chip Broadcom BCM2711, Total Number of Cores 4 (4 Performance), Memory 4 GB, Serial Number 10000000cafe2711. The window About This Mac shows the same: "Raspberry Pi 4 Model B", Chip Broadcom BCM2711, Memory 4 GB, the serial number, XNU 26.5. On the real Pi still to be seen; it has 8 GB.
+
+## 2026-12-24: M14 begins: the GPU (V3D 4.2) for Metal
+
+The owner's choice after the desktop: GPU first, then Ethernet and Wi-Fi. Plan, comparison with the Pi 5 and sources: docs/M14-gpu.md.
+
+- ProjectMalum's Metal driver for the Pi 5 (f216287, 81,000 lines with its tests) is the model. It is written for V3D 7.1 throughout; the shader compiler below it, Mesa's, has 4.2 as well.
+- **Kernel driver `xnu/graphics/PIEV3D.cpp` (patch 0014):** power, address translation, buffers, the three kinds of job (copy, render, compute) and calls for programs in ProjectMalum's numbering. Status bits are polled, no interrupt yet.
+- `userland/gpurun` runs a GPU job from a text script, `tests/hw/serial-put.ps1` sends a file to the Pi through the serial console (gpurun is 4 KB packed). So new GPU tests need no drive swap.
+- A trap in the build: `build/xnu-bcm2711.mk` finds out whether a patch is applied by reversing it on trial. A new patch whose lines stand next to those of an older one makes the older one look unapplied, and it is applied twice. Patch 0014 keeps its lines away from 0011's.
+
+**Rehearsal in QEMU** (raspi4b-20261224T210823Z-1627780.log, kernel 29cb5037..., -pi4f, the desktop's root image started without macgfx, `v3d@7ec04000` switched on in the device tree, `v3d=2`: plain memory stands in for the registers). This shows that the driver's own steps and calls work; it says **nothing about the GPU**, which QEMU does not have:
+- The driver matches the node, says "the GPU itself is not touched yet" and leaves it at that until asked.
+- Registers mapped at 0xfe100000 (PM), 0xfec11000 (rpivid_asb), 0xfec00000 (hub), 0xfec04000 (core): the addresses of the Pi 4's device tree. They are mapped but not read here.
+- Power sequence: reset released, both bridges started; after a failed job both stopped, reset, and started again.
+- `kern.v3dtest=1` PASS; `=9` FAIL as expected: the copy has no one to do it, runs into its limit of 200 ms, is reported with all status registers, and the reset follows. No panic.
+- gpurun, sent through the console as text (gzip, base64; the checksum is right): opens the driver, buffers arrive in the program (0xdeadbeef from `fill` is read back), the job fails in the same way, 49 differences counted. A second run works, so the first one's buffers were cleaned up. As user `pi`: refused, 0xe00002c1.
+- Found while reading the code again, before any run: `info` would have read registers of a GPU that did not come back after a reset; it now answers "not ready".

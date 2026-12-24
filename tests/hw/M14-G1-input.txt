@@ -1,0 +1,16 @@
+# M14 G1 and G2 on the real Pi: serial-run.ps1 -InputFile tests\hw\M14-G1-input.txt -LineSeconds 60
+# Each test says PASS or FAIL in the report. If the Pi stops, the last line on the console tells how far it got.
+ioreg -r -c PIEV3D -w0 | head -3
+sysctl -n hw.memsize machdep.cpu.brand_string
+sync
+sysctl kern.v3dtest=1
+sysctl -n kern.v3d
+sync
+sysctl kern.v3dtest=2
+sysctl -n kern.v3d
+sync
+sysctl kern.v3dtest=3
+sysctl -n kern.v3d
+# from M13: the pair instructions of this CPU, and what System Information says
+/usr/local/bin/pairtest
+system_profiler SPHardwareDataType

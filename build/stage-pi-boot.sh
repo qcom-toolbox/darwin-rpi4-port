@@ -106,6 +106,13 @@ if [ -n "${U3S_BUNDLE:-}" ]; then
 	sed -i 's/^initramfs xnu-u3.bundle followkernel$/# single-user mode: initramfs xnu-u3s.bundle followkernel\n&/' "$OUT/config.txt"
 fi
 
+# OLD_U3_BUNDLE: the bundle that is known to work, kept beside a new xnu-u3.bundle as xnu-u3-old.bundle.
+if [ -n "${OLD_U3_BUNDLE:-}" ]; then
+	cp "$OLD_U3_BUNDLE" "$OUT/xnu-u3-old.bundle"
+	sed -i 's/^initramfs xnu-u3.bundle followkernel$/# earlier system: initramfs xnu-u3-old.bundle followkernel\n&/' "$OUT/config.txt"
+	grep -q '^# earlier system: ' "$OUT/config.txt" || { echo "config.txt: no initramfs line" >&2; exit 1; }
+fi
+
 # OLD_LOADER: an earlier american-pie.bin that is known to work, kept beside the new one as american-pie-old.bin.
 if [ -n "${OLD_LOADER:-}" ]; then
 	cp "$OLD_LOADER" "$OUT/american-pie-old.bin"

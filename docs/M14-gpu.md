@@ -1,0 +1,85 @@
+# M14: the Pi 4's GPU for XNU (Metal on V3D 4.2)
+
+Goal: WindowServer and programs draw with the GPU instead of the CPU. The owner chose this before the network
+(2026-12-24). What is only assumed is marked so. Results go into docs/DEVLOG.md.
+
+## What there is
+
+| | Raspberry Pi 4 | Raspberry Pi 5 |
+|---|---|---|
+| GPU | V3D 4.2 (VideoCore VI) | V3D 7.1 (VideoCore VII) |
+| Metal driver for XNU | none | ProjectMalum's MalumV3DMetal (MIT), XNU 27.2.1 |
+| shader compiler | Mesa's `src/broadcom/compiler`, both versions | the same |
+| kernel side | this port: `xnu/graphics/PIEV3D.cpp` | ProjectMalum's `malum-kext/v3d71_hw.cpp` |
+
+- There is no public register manual. Linux's `drivers/gpu/drm/v3d` and Mesa's `src/broadcom` are the references.
+- **QEMU has no V3D**: everything about the GPU itself can only be tested on the real Pi.
+- Metal of XNU 26.5 finds a driver as 27.2.1 does: a kernel service with the properties `MetalPluginName` and
+  `MetalPluginClassName`, and a bundle of that name in `/Library/GPUBundles` or `/System/Library/Extensions` (both
+  properties and both paths are in 26.5's Metal framework). Not tried yet.
+
+## V3D 4.2 beside 7.1
+
+From Linux's v3d_regs.h, v3d_irq.c, v3d_sched.c, v3d_gem.c and Mesa's v3d_tfu.h:
+
+| | 4.2 (Pi 4) | 7.1 (Pi 5) |
+|---|---|---|
+| address translation (one flat table, 4 KB pages, 4 GB) | the same | the same |
+| queues for binning and rendering (CLE) | the same registers | the same registers |
+| copy unit (TFU) | registers from 0x400; writes only the GPU's own layouts | from 0x700; can also write plain rows |
+| compute (CSD) | registers from 0x904, 7 words, done bit 7 | from 0x930, 8 words, done bit 6 |
+| memory guard (GMP) | in the core, 0x800 | in the hub, 0x600 |
+| power | PM_GRAFX bit 6 and two bus bridges (rpivid_asb) | the same reset, then a state machine (SMS) |
+| interrupt | one line for all, GIC SPI 74 | two lines, SPI 249 and 250 |
+| cache cleaning | wait for the last flush first (GFXH-1897) | not needed |
+| packets, shader code, texture and sampler records | `V3D_VERSION` 42 in Mesa | 71 |
+
+So the kernel side needs new register numbers and another power sequence. The plug-in needs Mesa's other set of packets,
+shader records and limits. Where the Pi 5 driver copies a finished picture to the screen with the copy unit, the Pi 4
+needs another way, since its unit cannot write plain rows: a render job that loads and stores, or the display reading
+the picture directly.
+
+## Steps
+
+Each step is tested before the next one starts. "Pi" steps need the real board.
+
+| | Step | Test |
+|---|---|---|
+| G1 | Power, identity, address translation, copies (kernel) | Pi: `sysctl kern.v3dtest=1`, `=2` |
+| G2 | A forbidden memory access is stopped, the GPU is reset and works again | Pi: `sysctl kern.v3dtest=3` |
+| G3 | Jobs from programs (`userland/gpurun`): a copy, a cleared picture, a small compute program | QEMU: calls and memory without a GPU (`v3d=2`). Pi: gpurun scripts |
+| G4 | A triangle: vertex and fragment programs compiled on the PC by Mesa for 4.2 | Pi: gpurun script, picture compared |
+| G5 | The queue of the Pi 5 driver: waiting by interrupt, several clients, surfaces, buffers without a fixed number | QEMU: calls. Pi: many jobs, timing |
+| G6 | Mesa 26.3.2 and LLVM built for XNU; the plug-in with 4.2's packets | PC: every shader of the desktop compiles for 4.2 |
+| G7 | The plug-in in a test program | Pi: clear, triangle, texture, blur, compute through Metal |
+| G8 | WindowServer on the GPU; `wsnogpu` stays as the way back | Pi: desktop, processor load before and after |
+| G9 | Programs, then speed | Pi |
+
+## The driver's rules
+
+- At boot it reserves the page table (4 MB in one piece) and does **not touch the GPU**. So a mistake in it cannot keep
+  XNU from starting. It switches the GPU on for `sysctl kern.v3dtest`, for the first program that opens it, or at
+  boot with `v3d=1`.
+- Reading a register of a GPU that is switched off, or whose bridges are stopped, does not end with an error code but
+  can stop the machine. So the order is fixed: clock, reset released, bridge to memory, bridge to the registers, and only
+  then the first register.
+- The GPU does not see the CPU's caches: buffers are written back before a job and dropped from the caches after it.
+- One page stays free behind each buffer, so that a job which runs over the end is stopped there.
+- Only root can open it for now: all programs share one address space on the GPU.
+- The calls are numbered and laid out as in ProjectMalum's `malum-kext/v3d_jobs.h`, for its plug-in later.
+
+## Testing without moving the drive
+
+`gpurun` reads a text script: make buffers, fill in words and bytes, one job, print or compare. The tool (51 KB) can be
+sent over the serial cable once, and after that each new test is only text. So G1 to G4 need one drive swap, for the kernel.
+
+## Sources
+
+- Linux v3d driver as vendored by Blueberry Pie: `refs/blueberrypieos_piegpu/third_party/linux/drivers/gpu/drm/v3d`
+  (GPL-2.0+; read for the register facts, no code taken)
+- Blueberry Pie's `piegfx` (BSD-2-Clause): the Pi 4's power sequence with bridges and guard, `PIEGfxPower.cpp`
+- ProjectMalum (MIT), f216287 of 2026-12-24: `malum-kext`, `malum-metal`, `malum-air2v3d`
+- Mesa: `src/broadcom/common/v3d_tfu.h`, `v3d_csd.h`, `src/broadcom/vulkan/v3dvx_meta_common.c`, read on the
+  chaotic-cx mirror because the paths tried on GitHub's Mesa3D/mesa do not exist; to be compared with the release archive
+- Device tree of the Pi 4: `v3d@7ec04000` (registers fec00000 and fec04000, SPI 74), `watchdog@7e100000` (PM, ASB,
+  rpivid_asb). `vc4-kms-v3d` in config.txt switches the node on.
