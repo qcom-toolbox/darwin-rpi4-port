@@ -293,16 +293,19 @@ static char sb_sentinel[] = ".sb-nosandbox";
 SYSCTL_STRING(_security_mac_sandbox, OID_AUTO, sentinel, CTLFLAG_RD | CTLFLAG_LOCKED, sb_sentinel, 0, "");
 
 /*
- * Privileges that a program without root has through an entitlement. On XNU Apple's AMFI policy grants them.
- * Only what turned out to be needed is here; nothing here enforces who may carry an entitlement.
+ * Privileges that programs without root have on XNU, where Apple's policies grant them.
+ * Only what turned out to be needed is here.
  */
 extern boolean_t IOCurrentTaskHasEntitlement(const char *entitlement);
 
 static int
 sb_priv_grant(kauth_cred_t cred __unused, int priv)
 {
-	/* WindowServer (user 88) tells the scheduler about its frames, and crashes when it may not. */
-	if (priv == PRIV_WORK_INTERVAL && IOCurrentTaskHasEntitlement("com.apple.private.kernel.work-interval")) {
+	/*
+	 * Telling the scheduler about frames: WindowServer (user 88) does, and AppKit in every program from its first
+	 * scrolling on (WORK_INTERVAL_TYPE_CA_CLIENT). Both crash when they may not. It is a hint, so everybody may.
+	 */
+	if (priv == PRIV_WORK_INTERVAL) {
 		return 0;
 	}
 	return EPERM;

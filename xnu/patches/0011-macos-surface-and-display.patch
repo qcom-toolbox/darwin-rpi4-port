@@ -1733,7 +1733,7 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +}
 --- a/xnu/iokit/Drivers/rpi/PIEMacInput.cpp	1970-01-01 01:00:00.000000000 +0100
 +++ b/xnu/iokit/Drivers/rpi/PIEMacInput.cpp	1970-01-01 01:00:00.000000000 +0100
-@@ -0,0 +1,724 @@
+@@ -0,0 +1,727 @@
 +// SPDX-License-Identifier: MIT
 +// IOHIDSystem as XNU 26.5's WindowServer needs it to start: the shared page with the cursor, and the calls that
 +// tell it about displays (boot-arg macgfx=1). Our own code; the calls and the page's layout are those of Apple's
@@ -2402,7 +2402,7 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +	IOLockUnlock(gInputLock);
 +}
 +
-+// For tests without a USB keyboard (QEMU): sysctl kern.macinput="k USAGE DOWN" or "m DX DY BUTTONS", decimal, root only.
++// For tests without a USB keyboard (QEMU): sysctl kern.macinput="k USAGE DOWN" or "m DX DY BUTTONS" or "w LINES", decimal, root only.
 +static int
 +testInput SYSCTL_HANDLER_ARGS
 +{
@@ -2427,6 +2427,9 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +		for (int i = 0; i < 3; i++) {
 +			PIEInputUsage(9u << 16 | (i + 1), v[2] >> i & 1);
 +		}
++		PIEInputSync();
++	} else if (text[0] == 'w') {
++		PIEInputUsage(1u << 16 | 0x38, int32_t(v[0]));
 +		PIEInputSync();
 +	} else {
 +		return EINVAL;

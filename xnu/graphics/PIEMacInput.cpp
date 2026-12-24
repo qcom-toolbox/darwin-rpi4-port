@@ -666,7 +666,7 @@ PIEInputSync()
 	IOLockUnlock(gInputLock);
 }
 
-// For tests without a USB keyboard (QEMU): sysctl kern.macinput="k USAGE DOWN" or "m DX DY BUTTONS", decimal, root only.
+// For tests without a USB keyboard (QEMU): sysctl kern.macinput="k USAGE DOWN" or "m DX DY BUTTONS" or "w LINES", decimal, root only.
 static int
 testInput SYSCTL_HANDLER_ARGS
 {
@@ -691,6 +691,9 @@ testInput SYSCTL_HANDLER_ARGS
 		for (int i = 0; i < 3; i++) {
 			PIEInputUsage(9u << 16 | (i + 1), v[2] >> i & 1);
 		}
+		PIEInputSync();
+	} else if (text[0] == 'w') {
+		PIEInputUsage(1u << 16 | 0x38, int32_t(v[0]));
 		PIEInputSync();
 	} else {
 		return EINVAL;
