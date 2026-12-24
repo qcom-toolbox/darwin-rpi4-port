@@ -1345,5 +1345,10 @@ Known and open:
 - com.apple.dock.extra stays alive; no "unemulated" line in the whole log.
 - wallpaper-again ends with 0 after its one restart; the desktop is grey for 40 s in between.
 
-**For the Pi** (staged, nothing written to its drive): root image 28000 MiB, SHA-256 as the image in WSL; out/pi-boot with the new american-pie.bin, the one of 2026-12-23 beside it as american-pie-old.bin (new: OLD_LOADER in build/stage-pi-boot.sh), xnu-u3.bundle = GUI, xnu-u3s.bundle = single-user, xnu-u2, xnu (M9) and xnu-fallback (RAM disk with /bin/pairtest).
+**For the Pi** (staged): root image 28000 MiB, SHA-256 as the image in WSL; out/pi-boot with the new american-pie.bin, the one of 2026-12-23 beside it as american-pie-old.bin (new: OLD_LOADER in build/stage-pi-boot.sh), xnu-u3.bundle = GUI, xnu-u3s.bundle = single-user, xnu-u2, xnu (M9) and xnu-fallback (RAM disk with /bin/pairtest).
 - Never tried on the real Pi yet: the 24 MHz prescaler, macgfx on the firmware's framebuffer with 1280x720, USB keyboard and mouse through PIEMacInput into XNU (QEMU has no such USB controller), and whether the A72 tears pairs.
+
+**Written to the Pi's drive** (2026-12-24, 20:12, with the owner's go-ahead; not yet started on the Pi):
+- `build/add-u2-partition.ps1 -Number 4 -Replace`: the text-only XNU (12000 MiB) deleted, 28000 MiB made in its place at offset 9513730048, the image written and read back: SHA-256 d1fd833ca148a0940f3f1ef1a4c9673778f715d5e6f33c9d4e53f8261ea6f18f, as the file. Partition 2 and both ends of partition 3 hash the same before and after.
+- PIBOOT: the 16 files of out/pi-boot, checked with sha256sum. The files that were there before are saved on the PC.
+- Way back without the PC's help: none on the Pi itself; with the drive in a PC, `kernel=american-pie-old.bin` in config.txt, or another bundle name.
