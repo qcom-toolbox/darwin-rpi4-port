@@ -1330,3 +1330,20 @@ Known and open:
 **A rare panic, probably of the test PC, not of the port:** `Ticket spinlock[...] timeout after 3009660 ticks` in `sched_clutch_thread_update_scan`, waiting for the scheduler's lock (`pset_array`), whose ticket had been handed to a CPU that did not run on. In 5 of all QEMU logs, the first from 2026-12-22, so older than the 24 MHz; each time several QEMUs ran at once. WSL had 2 GB of 16 swapped out then, and a QEMU thread that waits for a swapped page is a CPU that stands still, which no real one does [HYP]. The limit is a fixed 3000000 ticks (TLockTimeOut): 48 ms at 62.5 MHz, 55 ms on the Pi until now, 125 ms at 24 MHz.
 
 **Regression** with kernel 13eeef62... (both fixes): M8a 9, M8b 6, M8rw 6, M8c 7, U1b acf7b43e7f504cfe, pairtest alive with a72_patch=2 (45641686 hits) and dead with 0, U2 5/5, U3 shell 8/8, launchd 9/9, single-user 9/9 (second start, after the panic above), login 12/12 on -fast and on -pi4.
+
+**Second rehearsal** p21 (raspi4b-20261224T170613Z-918559.log; -pi4f QEMU, kernel 13eeef62..., the updated image; the complete regression ran beside it for the first 1400 s). From the start to the desktop without any help, only the password typed:
+
+| | seconds after the start |
+|---|---|
+| login window | 998 |
+| Dock | 1574 |
+| desktop picture (the small default one) | 1813 |
+| menu bar, Finder window, icons | about 2130 |
+| wallpaper-again starts WallpaperAgent anew (load 5.5) | 2463 |
+| the chosen picture | 2503 |
+
+- com.apple.dock.extra stays alive; no "unemulated" line in the whole log.
+- wallpaper-again ends with 0 after its one restart; the desktop is grey for 40 s in between.
+
+**For the Pi** (staged, nothing written to its drive): root image 28000 MiB, SHA-256 as the image in WSL; out/pi-boot with the new american-pie.bin, the one of 2026-12-23 beside it as american-pie-old.bin (new: OLD_LOADER in build/stage-pi-boot.sh), xnu-u3.bundle = GUI, xnu-u3s.bundle = single-user, xnu-u2, xnu (M9) and xnu-fallback (RAM disk with /bin/pairtest).
+- Never tried on the real Pi yet: the 24 MHz prescaler, macgfx on the firmware's framebuffer with 1280x720, USB keyboard and mouse through PIEMacInput into XNU (QEMU has no such USB controller), and whether the A72 tears pairs.

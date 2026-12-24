@@ -106,6 +106,13 @@ if [ -n "${U3S_BUNDLE:-}" ]; then
 	sed -i 's/^initramfs xnu-u3.bundle followkernel$/# single-user mode: initramfs xnu-u3s.bundle followkernel\n&/' "$OUT/config.txt"
 fi
 
+# OLD_LOADER: an earlier american-pie.bin that is known to work, kept beside the new one as american-pie-old.bin.
+if [ -n "${OLD_LOADER:-}" ]; then
+	cp "$OLD_LOADER" "$OUT/american-pie-old.bin"
+	sed -i 's/^kernel=american-pie.bin$/# earlier bootloader: kernel=american-pie-old.bin\n&/' "$OUT/config.txt"
+	grep -q '^# earlier bootloader: ' "$OUT/config.txt" || { echo "config.txt: no kernel line" >&2; exit 1; }
+fi
+
 (cd "$OUT" && find . -type f | sort | xargs sha256sum) >"$REPO/out/pi-boot.manifest"
 du -sh "$OUT"
 cat "$REPO/out/pi-boot.manifest"

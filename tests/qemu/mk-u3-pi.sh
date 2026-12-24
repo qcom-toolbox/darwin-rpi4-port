@@ -34,6 +34,8 @@ fi
 # Each copy must end without an error (a bare "wait" would hide it), and is read back.
 [ -z "$S" ] || dd if="$OUT/$SRC" of="$S" bs=1M skip=1 seek=$P4 count="$MB" conv=notrunc,sparse status=none & A=$!
 # Small blocks and less page cache: with fragmented memory WSL's /mnt/d fails with "Cannot allocate memory".
+# If it fails all the same: let Windows write the file, from Git Bash (2 minutes instead of 10), and compare the hashes:
+#   MSYS_NO_PATHCONV=1 wsl.exe -d Ubuntu-26.04 -u root -- dd if=$OUT/$SRC bs=1M skip=1 count=$MB status=none >/d/...
 dd if="$OUT/$SRC" of="$PIROOT" bs=64k skip=16 count=$((MB * 16)) status=none & B=$!
 wait $A; wait $B
 [ -z "$S" ] || sfdisk -l "$S" | tail -4
