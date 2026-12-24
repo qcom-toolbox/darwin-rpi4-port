@@ -14,6 +14,12 @@ $Host.UI.RawUI.WindowTitle = "Pi 4 serial console - $Port $Baud 8N1 (log: $(Spli
 $sp = New-Object System.IO.Ports.SerialPort $Port, $Baud, ([System.IO.Ports.Parity]::None), 8, ([System.IO.Ports.StopBits]::One)
 $sp.Handshake = [System.IO.Ports.Handshake]::None
 $sp.Encoding = [System.Text.Encoding]::GetEncoding(28591)
+# The window may be opened before the adapter is plugged in.
+if ([System.IO.Ports.SerialPort]::GetPortNames() -notcontains $Port) {
+	Write-Host "Waiting for the serial adapter ($Port). Plug it in; this window connects by itself." -ForegroundColor Yellow
+	while ([System.IO.Ports.SerialPort]::GetPortNames() -notcontains $Port) { Start-Sleep -Milliseconds 500 }
+	Start-Sleep -Seconds 1
+}
 $sp.Open()
 $w = New-Object System.IO.StreamWriter($log, $true, [System.Text.Encoding]::UTF8)
 $w.AutoFlush = $true
