@@ -74,6 +74,18 @@ for e in Aerials Dynamic Gradient Legacy Macintosh Monterey Sequoia Sonoma Ventu
 	rm -rf "$R/System/Library/ExtensionKit/Extensions/Wallpaper${e}Extension.appex"
 done
 rm -rf "$R/System/Library/ExtensionKit/Extensions/NeptuneOneWallpaper.appex"
+# Until then it draws the system's default picture, 3840x2160 in HEVC: almost 3 minutes of processor time at the worst
+# moment. A small one in its place. (A copy: the files here are hard links to the unpacked original.)
+if [ -f "$PICTURE" ]; then for e in heic jpg; do
+	cp --remove-destination "$PICTURE" "$R/System/Library/Wallpapers/.default/DefaultAerial.$e"
+done; fi
+# And it asks only once. Our job starts it anew when the rush after the login is over.
+tr -d '\r' <"$REPO/userland/wallpaper-again" >"$W/again"; install -D -m 755 "$W/again" "$R/usr/local/libexec/wallpaper-again"
+python3 - "$R/System/Library/LaunchAgents/darwin-rpi4.wallpaper-again.plist" <<'P'
+import plistlib, sys
+plistlib.dump({"Label": "darwin-rpi4.wallpaper-again", "ProgramArguments": ["/usr/local/libexec/wallpaper-again"],
+               "RunAtLoad": True, "LimitLoadToSessionType": "Aqua", "ProcessType": "Background"}, open(sys.argv[1], "wb"))
+P
 
 # Settings: no Setup Assistant (it needs Metal), no transparency and motion (all drawing is done by the CPU)
 mkdir -p "$R/private/var/db" "$R/Library/Preferences/SystemConfiguration"; : >"$R/private/var/db/.AppleSetupDone"

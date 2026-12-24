@@ -109,10 +109,14 @@ their error messages and calls, or is in the cited Apple source; what is only as
 - **Stored screen size.** `/Library/Preferences/com.apple.windowserver.displays.plist` keeps the size at the last login. With
   1024x768 stored and a 1280x720 screen, WindowServer writes to memory that is not there in its software compositor
   (`CA::OGL::SW::scanline`), dies, and dies again about 50 s after each restart: black screen. Without the file it is fine.
-- **The desktop picture** comes from an "extension", a program of its own. WallpaperAgent starts all that are installed and
-  gives up after a few seconds: white desktop on a busy computer. With the counter at the wrong rate the limit struck almost
-  at once (see "The clock must tick at 24 MHz"). Only the extension for pictures is in the image, to have less to start. After removing the others by hand from an image in use, LaunchServices still lists them
-  (`lsregister -u` and `-gc` do not help; `lsregister -delete` and a restart do, and the database is then built anew).
+- **The desktop picture** comes from an "extension", a program of its own. WallpaperAgent asks for it once, right after the
+  login, and gives up after about 30 s (almost at once with the counter at the wrong rate, see "The clock must tick at
+  24 MHz"). In the rush after a login the extension needs longer, in one session on the -pi4f QEMU ten minutes: grey or
+  white desktop for good. Three things about it in tests/qemu/mk-u3-gui.sh: only the extension for pictures is in the image;
+  XNU's own default picture (HEVC, 3840x2160, decoded by the CPU: 164 s of processor time) is a small one;
+  `userland/wallpaper-again`, started with each login, starts WallpaperAgent anew once the load has fallen.
+  After removing extensions by hand from an image in use, LaunchServices still lists them (`lsregister -u` and `-gc` do not
+  help; `lsregister -delete` and a restart do, and the database is then built anew).
 - "Recents", the first thing in a new Finder window, waits for Spotlight's index for ever and redraws its spinner: a whole
   core for WindowServer. New windows show the home folder instead (`NewWindowTarget`). The screen saver is off as well.
 - The text cursor of XNU 26 fades in and out. Drawn by the CPU that takes a whole core for as long as a text field is

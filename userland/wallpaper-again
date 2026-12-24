@@ -1,0 +1,14 @@
+#!/bin/sh
+# WallpaperAgent gives the program that draws the desktop picture about 30 s to start, and does not ask it again.
+# In the rush right after a login that program needs minutes here, and the desktop stays grey. So once the rush is
+# over (load below 6 three times in a row, or after 45 minutes) WallpaperAgent is started anew.
+# Runs once for each login: /System/Library/LaunchAgents/darwin-rpi4.wallpaper-again.plist (tests/qemu/mk-u3-gui.sh).
+sleep 75
+n=0 i=0
+while [ $n -lt 3 ] && [ $i -lt 175 ]; do
+	sleep 15
+	set -- $(/usr/sbin/sysctl -n vm.loadavg)        # { 1.23 4.56 7.89 }
+	if [ "${2%%.*}" -lt 6 ]; then n=$((n + 1)); else n=0; fi
+	i=$((i + 1))
+done
+exec /usr/bin/killall WallpaperAgent

@@ -1297,3 +1297,36 @@ Known and open:
 **build/qemu.sh** gives the three variants the BCM2711's counter: 54 MHz with ARM_LOCAL's prescaler. American Pi(e) there: "CPU counter: 555179 ticks in 10 ms, with prescaler 0x38e38e39 (was 0x80000000) 243730: 24 MHz". Plain QEMU with 54 MHz and no prescaler: "not 24 MHz, set back", timebase 54000000, M8 passes. Plain QEMU as it is (62.5 MHz): not touched.
 
 **Regression** with kernel 79a61552... and this bootloader: M8a 9, M8b 6, M8rw 6, M8c 7, U1b 288 tests acf7b43e7f504cfe, pairtest alive with a72_patch=2 (42409953 hits) and dead with 0, U2 5/5, U3 shell 8/8, launchd 9/9, single-user 9/9, login 12/12 on -fast and on -pi4.
+
+## 2026-12-24, night — M13: rehearsal on QEMU with the Pi's instruction set, two kernel faults, the desktop picture
+
+**Rehearsal** p20 (raspi4b-20261224T160400Z-3731510.log; -pi4f QEMU: the Cortex-A72's instructions only, 1280x720, new bootloader, kernel 79a61552..., the finished image, nothing done by hand until the desktop stood). The PC was busy with other work (load 9 to 32), so the times are upper limits.
+
+| | seconds after the start |
+|---|---|
+| WindowServer draws (pointer on black) | 470 |
+| login window with its picture | about 860 |
+| Dock | 1310 |
+| menu bar and Finder window, all icons right | about 2010 |
+| load average back below 6 | about 2500 |
+
+- No WindowServer fault, no panic. Afterwards the load fell to 1.9; the screen stayed on for the rest of the session (more than 20 minutes without input).
+- Calculator by `open -a`: window after about 2.5 minutes, takes keys, calculates. Pointer and clicks arrive. (Digits came doubled: the test holds a key for as long as `sysctl` takes to start, and XNU repeats it.)
+- `sysctl kern.a72`: replaced 290830, late 110, gone 0, msgsend 2.
+
+**A word read while it is being replaced.** `com.apple.dock.extra` died of an illegal instruction: `d61f0211`, which is in no file.
+- The place holds `braa x16, x17` (d71f0a11), replaced with `br x16` (d61f0200). Bytes in memory: 11 0a 1f d7 -> 00 02 1f d6; reported: 11 02 1f d6, a mixture.
+- `handle_uncategorized` reads the instruction with COPYIN; for 4 bytes `_bcopyin` copies byte by byte. Meanwhile another CPU replaced it. The CPU itself fetches and stores whole words, only this read is in pieces.
+- Fix (patch 0013): read it again with `copyin_atomic32`. The only case in all logs so far.
+
+**A signal is not an illegal instruction.** `casa` (88e87e89) was reported as not emulated, once, for a process that was just being terminated, and again (c8b57dd4) at shutdown. If the emulated access has to wait for a page and a signal or thread_abort() interrupts that, the access fails, and the emulator's caller made an illegal instruction of it. `handle_user_abort` in XNU handles the same (KERN_ABORTED) by running the instruction again.
+- Fix (patch 0003, a72_a64e.c): with AST_BSD or AST_APC pending the emulator returns without advancing the pc. The AST is handled on the way out, then the instruction runs again. If it really cannot be emulated, it is reported then.
+- More likely on the Pi than here, because its pages come from a USB drive.
+
+**The desktop picture did not come by itself.** WallpaperAgent asked the extension at 18:40:04 (guest time) and gave up at 18:40:37; the extension reported at 18:49:54. Nothing asks again. WallpaperAgent started anew on the quiet system: picture after about 45 s.
+- `userland/wallpaper-again`, a launchd agent of ours, does that once for each login, when the load average has been below 6 three times in a row.
+- In the rush VTDecoderXPCService used 164 s of processor time: WallpaperAgent decoded XNU's default picture, 3840x2160 in HEVC, by CPU. The image now has a small one under that name.
+
+**A rare panic, probably of the test PC, not of the port:** `Ticket spinlock[...] timeout after 3009660 ticks` in `sched_clutch_thread_update_scan`, waiting for the scheduler's lock (`pset_array`), whose ticket had been handed to a CPU that did not run on. In 5 of all QEMU logs, the first from 2026-12-22, so older than the 24 MHz; each time several QEMUs ran at once. WSL had 2 GB of 16 swapped out then, and a QEMU thread that waits for a swapped page is a CPU that stands still, which no real one does [HYP]. The limit is a fixed 3000000 ticks (TLockTimeOut): 48 ms at 62.5 MHz, 55 ms on the Pi until now, 125 ms at 24 MHz.
+
+**Regression** with kernel 13eeef62... (both fixes): M8a 9, M8b 6, M8rw 6, M8c 7, U1b acf7b43e7f504cfe, pairtest alive with a72_patch=2 (45641686 hits) and dead with 0, U2 5/5, U3 shell 8/8, launchd 9/9, single-user 9/9 (second start, after the panic above), login 12/12 on -fast and on -pi4.

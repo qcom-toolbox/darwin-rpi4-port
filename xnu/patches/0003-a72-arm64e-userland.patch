@@ -41,7 +41,7 @@ diff -ruN a/xnu/bsd/dev/arm/kern_machdep.c b/xnu/bsd/dev/arm/kern_machdep.c
 diff -ruN a/xnu/osfmk/arm64/a72_a64e.c b/xnu/osfmk/arm64/a72_a64e.c
 --- a/xnu/osfmk/arm64/a72_a64e.c	1970-01-01 01:00:00.000000000 +0100
 +++ b/xnu/osfmk/arm64/a72_a64e.c	2026-12-22 20:24:42.570242307 +0100
-@@ -0,0 +1,814 @@
+@@ -0,0 +1,822 @@
 +/*
 + * darwin-rpi4 M12 port: from starbite (github.com/starbite-project/starbite, xnu/series-12377
 + * patches 0319, 0333, 0342-0344, 0350-0352, 0355; MIT: starbite's files without a header are MIT),
@@ -850,6 +850,14 @@ diff -ruN a/xnu/osfmk/arm64/a72_a64e.c b/xnu/osfmk/arm64/a72_a64e.c
 +	extern void a72_log_unemulated(uint32_t, uint64_t);
 +	if (a72_ext_emulate(ss, w)) {
 +		set_saved_state_pc(ss, pc + 4);
++		return true;
++	}
++	/*
++	 * An emulated load, store or atomic fails too when a signal or thread_abort() interrupts the page-in it waits
++	 * for. Not an illegal instruction: let the AST be handled on the way out, then the instruction runs again (as
++	 * handle_user_abort does for KERN_ABORTED). The AST is gone by then, so a real failure still ends below.
++	 */
++	if (thread_ast_peek(current_thread(), AST_APC | AST_BSD)) {
 +		return true;
 +	}
 +	a72_log_unemulated(w, pc);
