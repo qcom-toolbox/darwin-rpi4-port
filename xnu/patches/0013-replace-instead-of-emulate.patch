@@ -15,7 +15,7 @@ same size there. Boot argument a72_patch=0 turns it off. sysctl kern.a72 shows w
  osfmk/arm/data.s	standard
 --- a/xnu/osfmk/arm64/sleh.c
 +++ b/xnu/osfmk/arm64/sleh.c
-@@ -1193,6 +1193,16 @@
+@@ -1193,6 +1193,19 @@
  
  	COPYIN(get_saved_state_pc(state), (char *)&instr, sizeof(instr));
  
@@ -23,6 +23,9 @@ same size there. Boot argument a72_patch=0 turns it off. sysctl kern.a72 shows w
 +	/* darwin-rpi4 M13: put an equivalent instruction there and run it (a72_patch.c); else see below */
 +	if (PSR64_IS_USER64(get_saved_state_cpsr(state))) {
 +		extern bool a72_patch(arm_saved_state_t *, uint32_t);
++		if (instr == 0 && copyin(get_saved_state_pc(state), (char *)&instr, sizeof(instr)) != 0) {
++			return;         /* the page has gone since: try again, and the fault for it is handled as usual */
++		}
 +		if (a72_patch(state, instr)) {
 +			return;
 +		}

@@ -1,2 +1,2 @@
-# M12 U1b: must equal the reference (qemu-aarch64 -cpu max), 125 tests
-u1btest: all f9ada58b278295bb
+# M12 U1b, M13: must equal the reference (qemu-aarch64 -cpu max), 288 tests
+u1btest: all acf7b43e7f504cfe

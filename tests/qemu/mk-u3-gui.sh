@@ -71,6 +71,10 @@ def put(name, d):
     plistlib.dump(d, open(p, "wb"))
 put(".GlobalPreferences.plist", {"CAEnableIOSurfaceCompression": False, "AppleLanguages": ["en-US"], "AppleLocale": "en_US"})
 put("com.apple.universalaccess.plist", {"reduceTransparency": True, "reduceMotion": True})
+# XNU 26's glass needs a GPU: with it sidebars are grey 128/128/128 and menus have no background. Without it the
+# system draws its older look, for which the software compositor is enough.
+os.makedirs(os.path.join(sys.argv[1], "FeatureFlags/Domain"), exist_ok=True)
+put("FeatureFlags/Domain/SwiftUI.plist", {"Solarium": {"Enabled": False}})
 # no "The disk you attached was not readable ... Initialize" for the firmware's partition: our kernel has no FAT
 put("SystemConfiguration/com.apple.DiskArbitration.diskarbitrationd.plist", {"DADisableUnreadableNotification": True})
 P

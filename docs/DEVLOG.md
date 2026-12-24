@@ -1202,8 +1202,8 @@ Second start of the complete GUI image (`u3-gui.img`, -fast, 4 GB), with Safari'
 **Desktop** (`u3-gui.img`, -fast QEMU, 4 GB, kernel 39419b07):
 - After the first login had finished (about 3680 s after the start, most of it lsd's app database and icon rendering, both needed once per image): wallpaper, full menu bar, all icons in the Dock, calendar icon with the date, no Setup Assistant, no "disk not readable" dialog. The white wallpaper of the previous image went away by itself.
 - The mouse works in it: a click on the wallpaper shows the desktop and XNU's hint for it; a click on Finder opens a window.
-- Spotlight.app used 1 to 2.7 cores and up to 1 GB without end. `sample`: it sends one analytics event per round of a loop of its own. The first guess, analyticsd missing, was wrong: with analyticsd running (it is back in the image, small and idle) the loop goes on. The index (metadata.mds, corespotlightd) is off on purpose, so it probably asks for that again and again [HYP]; Spotlight is now on the list of agents that are left out.
-- Grey areas in Finder's sidebar: neither `reduceTransparency` (was already set) nor `com.apple.SwiftUI.FailSolariumHardwareCheck` changes them. Next: feature flag SwiftUI/Solarium.
+- Spotlight.app used 1 to 2.7 cores and up to 1 GB without end. `sample`: it sends one analytics event per round of a loop of its own. The first guess was analyticsd missing; with analyticsd started by hand the loop went on, so that looked wrong. (Corrected in the next section: after a start with analyticsd there from the beginning, Spotlight stops after about 100 s of CPU time.) Spotlight is now on the list of agents that are left out.
+- Grey areas in Finder's sidebar: neither `reduceTransparency` (was already set) nor `com.apple.SwiftUI.FailSolariumHardwareCheck` changes them. Next: feature flag SwiftUI/Solarium (it works, see the next section).
 - tests/qemu/screenshots.py ended with "Cannot allocate memory" when the PC was short of memory, which looked like a frozen desktop. It goes on after such an error now.
 
 **Replacement instead of emulation** (xnu/a72/a72_patch.c, a72_equivalent.h, patch 0013). Until now every pointer authentication instruction outside the hint space trapped into the kernel each time it ran.
@@ -1218,3 +1218,27 @@ Second start of the complete GUI image (`u3-gui.img`, -fast, 4 GB), with Safari'
 **QEMU stopped for good during a start of the GUI** (all processor threads asleep, monitor dead). A processor thread that waits for the SD card also runs pending monitor commands; tests/qemu/screenshots.py sends "screendump"; that redraws the screen and waits for every processor (`tcg_log_global_after_sync`), while another one waits for this one (`exclusive_cond`). Seen from the addresses the threads slept at. build/qemu.sh: that function no longer waits when a processor thread calls it. Earlier unexplained stops may have been this too [HYP].
 - New variant `-pi4f`: the chip's instructions like `-pi4`, with the fast SD card and counter of `-fast`. For the GUI.
 - userland/rc.server switches off the kernel's "triggered unnest of range" message (one for every new process, about 20 ms each on the Pi's serial line).
+
+## 2026-12-24, afternoon: classic look; the instructions that were still missing
+
+**Grey areas gone.** `/Library/Preferences/FeatureFlags/Domain/SwiftUI.plist` with `Solarium: {Enabled: false}`, read at boot, switches XNU 26's glass look off: Finder's sidebar is light, menus have a background, the menu bar is 24 pixels high. The software compositor cannot draw the glass effect. In tests/qemu/mk-u3-gui.sh.
+
+**Spotlight, corrected:** started together with analyticsd at boot, it used about 98 s of CPU time and was then idle (0 %, 77 MB). The endless loop needs analyticsd to be missing at some point. It stays left out: without an index it finds nothing, and it costs those 100 s at every login.
+
+**GUI with the chip's own instruction set (-pi4f QEMU, 4 GB, kernel with replacement), first time:** cc_fips_test passed, login window after about 1017 s, password accepted, Dock with all icons after 1428 s, menu bar after about 2200 s. Two things came up:
+- `iconservicesagent` died at an instruction that nothing emulated: 0x5f309001, FMUL H1, H0, V0.H[3].
+- Kernel panic after about 2380 s, "Ticket spinlock timeout ... current owner: 0": the lock was free, so probably a virtual CPU of the busy PC had stood still (a kernel was being compiled at the same time) [HYP]. tests/qemu/run-u2.sh now lengthens that limit for -pi4f as it did for -fast.
+
+**Which instructions are missing altogether?** tools/dsc_gaps.py (new) searches all code of the shared cache (3525 MB, 3646 images) for the groups that came after ARMv8.0. Not emulated until now, and used by XNU 26.5's libraries:
+- FP16: by element (scalar), scalar pairwise, across lanes, FCVTN/P/M/A, fixed point, reciprocal estimates, FMOV with an immediate, the scalar forms of the two-register group;
+- FCMLA by element; SQRDMLAH and SQRDMLSH; FRINT32/64; CFINV, AXFLAG, XAFLAG, RMIF, SETF8/16.
+
+All of them are now in xnu/a72/a72_ext.c (patch 0003). Left out: I8MM, BF16 and WFxT, which the M1 does not have either.
+- Verification: userland/u1btest has 288 tests now (163 new), 1500 inputs each. **All 288 identical to the reference**, qemu-aarch64 `-cpu max`: total acf7b43e7f504cfe on the -pi4 QEMU. The first run found one mistake of mine: a comparison with a mask that was too wide had hidden SCVTF from a general register.
+- The files that patches touch were made anew from the originals and compared with the kernel tree: 177 files, no difference.
+- Also in patch 0013: if the instruction word could not be read because the page had gone in the meantime, the instruction is tried again instead of ending the program with SIGILL.
+- Regression: M8 4/4 with this kernel (8fcb686f...).
+
+Known and open:
+- `analyticsd` dies now and then in `_xpc_api_misuse`, called from its own message handler, on -fast and on -pi4f; launchd starts it again. Not caused by the replaced instructions (-fast has the real ones).
+- Surfaces over a program's own memory (`IOSurfaceAddress`) are refused by xnu/graphics/PIEMacSurface.cpp; CoreImage asks for a few and goes on without.

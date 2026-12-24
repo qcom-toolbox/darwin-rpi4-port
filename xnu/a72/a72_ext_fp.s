@@ -60,6 +60,10 @@ Ltable:
 	b	Lfcvtzu32	/* 25 */
 	b	Lfcvtzs16	/* 26: double a -> int16, saturating (vector FCVTZS .8H) */
 	b	Lfcvtzu16	/* 27 */
+	b	Lfrecpe		/* 28 */
+	b	Lfrsqrte	/* 29 */
+	b	Ls2d		/* 30: single (low 32 bits of a) -> double */
+	b	Ld2s		/* 31: double a -> single */
 Ltable_end:
 Ladd:	fadd	d0, d0, d1
 	b	Ldone
@@ -153,6 +157,17 @@ Lfcvtzu16: fcvtzu x1, d0
 	orr	x12, x12, #1
 	msr	FPSR, x12
 1:	fmov	d0, x1
+	b	Ldone
+Lfrecpe: frecpe	d0, d0
+	b	Ldone
+Lfrsqrte: frsqrte d0, d0
+	b	Ldone
+Ls2d:	fmov	s0, w1
+	fcvt	d0, s0
+	b	Ldone
+Ld2s:	fcvt	s0, d0
+	fmov	w1, s0
+	fmov	d0, x1
 	b	Ldone
 Lbad:	movz	x0, #0
 	b	Lout

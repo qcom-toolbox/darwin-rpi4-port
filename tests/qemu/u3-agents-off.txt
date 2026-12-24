@@ -202,7 +202,7 @@ sociallayerd
 SoftwareUpdateNotificationManager
 SpacesTouchBarAgent
 speech.speechdatainstallerd
-Spotlight                                 no index (metadata.mds is off): asks again and again without a pause
+Spotlight                                 no index (metadata.mds is off), and about 100 s of CPU time at every login
 spotlightknowledged
 spotlightknowledged.importer
 spotlightknowledged.updater

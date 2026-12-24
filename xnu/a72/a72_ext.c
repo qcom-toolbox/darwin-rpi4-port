@@ -8,7 +8,10 @@
  *   SHA-1, SHA-256 (all 10 instructions)     per ARM's pseudocode (FIPS 180-4 functions)
  *   PMULL, PMULL2 (64-bit, .1Q)              carry-less multiply, bit by bit
  *   FP16 arithmetic (FEAT_FP16)              scalar and vector: see below
- *   FCMLA (vector; H, S, D), FCADD (H)       per ARM's pseudocode, fused multiply-adds
+ *   FCMLA (vector, by element), FCADD (H)    per ARM's pseudocode, fused multiply-adds
+ *   SQRDMLAH, SQRDMLSH (FEAT_RDM)            integers
+ *   FRINT32Z/X, FRINT64Z/X (FEAT_FRINTTS)    in double precision, with a range check
+ *   CFINV, AXFLAG, XAFLAG, RMIF, SETF8/16    the flags only (FEAT_FlagM, FEAT_FlagM2)
  *
  * FP16 method: NaN selection (FPProcessNaNs order, FPCR.DN), compares, max/min, moves, abs/neg are
  * exact integer code on the half-precision bits. Rounding operations run in double precision in
@@ -16,7 +19,8 @@
  * last bit ("round to odd"); the result is then rounded once to half precision under the user's
  * FPCR. Round-to-odd with 53 >= 11 + 2 bits makes that single rounding correct for every operation,
  * the fused multiply-add included. Not modelled: FPCR.FZ16 (flush of half-precision denormals; off
- * on XNU) and the IDC flag. FRECPE/FRSQRTE and the remaining FP16 forms are logged, not emulated.
+ * on XNU) and the IDC flag. The reciprocal estimates come from the CPU's double-precision ones: ARM
+ * prescribes the same 8-bit table for both. tools/dsc_gaps.py looks for groups that are still missing.
  */
 #include <pexpert/arm64/board_config.h>
 
@@ -38,14 +42,18 @@ uint64_t a72_ext_counts[4];             /* AES/SHA/PMULL, FP16, FCMLA/FCADD, une
 
 enum { D_ADD, D_SUB, D_MUL, D_DIV, D_SQRT, D_FMA, D_MULX, D_RECPS, D_RSQRTS, D_SCVTF, D_UCVTF,
        D_FCVTZS, D_FCVTZU, D_FRINTN, D_FRINTP, D_FRINTM, D_FRINTZ, D_FRINTA, D_FRINTX, D_FRINTI,
-       D_H2D, D_D2H, D_FMA_S, D_FMA_D, D_FCVTZS32, D_FCVTZU32, D_FCVTZS16, D_FCVTZU16 };
+       D_H2D, D_D2H, D_FMA_S, D_FMA_D, D_FCVTZS32, D_FCVTZU32, D_FCVTZS16, D_FCVTZU16,
+       D_FRECPE, D_FRSQRTE, D_S2D, D_D2S };
 
 #define A72_FPCR_AHP   (1u << 26)
 #define A72_FPCR_DN    (1u << 25)
 #define A72_FPCR_FZ    (1u << 24)
 #define A72_FPCR_RMODE (3u << 22)
 #define A72_FPSR_IOC   (1u << 0)
+#define A72_FPSR_DZC   (1u << 1)
+#define A72_FPSR_OFC   (1u << 2)
 #define A72_FPSR_IXC   (1u << 4)
+#define A72_FPSR_QC    (1u << 27)
 #define A72_FPSR_FLAGS 0x9fu
 
 struct fpx {
@@ -202,6 +210,83 @@ static uint64_t
 h_to_int(struct fpx *cx, uint16_t h, uint32_t op)
 {
 	return dop(cx, op, h2d(cx, h), 0, 0, false);
+}
+
+/* FCVT{N,P,M,A}{S,U}: round with "round" (a D_FRINT*, which does not report inexact), then convert */
+static uint64_t
+h_to_int_by(struct fpx *cx, uint16_t h, uint32_t round, uint32_t op)
+{
+	struct fpx c = { cx->fpcr, 0 };
+	uint64_t d = h2d(&c, h), r = dop(&c, round, d, 0, 0, false), v = dop(&c, op, r, 0, 0, false);
+	if (r != d && !(c.flags & A72_FPSR_IOC)) {
+		c.flags |= A72_FPSR_IXC;
+	}
+	cx->flags |= c.flags;
+	return v;
+}
+
+/* with fbits (1 to 64) fraction bits: scaling by a power of two is exact in double precision */
+static uint16_t
+h_from_fixed(struct fpx *cx, uint64_t v, bool is_signed, unsigned fbits)
+{
+	uint64_t d = dop(cx, is_signed ? D_SCVTF : D_UCVTF, v, 0, 0, true);
+	return d2h(cx, dop(cx, D_MUL, d, (uint64_t)(1023 - fbits) << 52, 0, false));
+}
+
+static uint64_t
+h_to_fixed(struct fpx *cx, uint16_t h, uint32_t op, unsigned fbits)
+{
+	return dop(cx, op, dop(cx, D_MUL, h2d(cx, h), (uint64_t)(1023 + fbits) << 52, 0, false), 0, 0, false);
+}
+
+static uint16_t
+h_recpe(struct fpx *cx, uint16_t a)
+{
+	uint16_t r, sign = a & 0x8000;
+	if (h_nans1(cx, a, &r)) {
+		return r;
+	}
+	if (h_inf(a)) {
+		return sign;
+	}
+	if (h_zero(a)) {
+		cx->flags |= A72_FPSR_DZC;
+		return sign | 0x7c00;
+	}
+	if ((a & 0x7fff) < 0x100) {                             /* below 2^-16: the estimate overflows */
+		unsigned rm = (cx->fpcr >> 22) & 3;             /* nearest, up, down, toward zero */
+		cx->flags |= A72_FPSR_OFC | A72_FPSR_IXC;
+		return sign | ((rm == 0 || (rm == 1 && !sign) || (rm == 2 && sign)) ? 0x7c00 : 0x7bff);
+	}
+	return d2h(cx, dop(cx, D_FRECPE, h2d(cx, a), 0, 0, false));
+}
+
+static uint16_t
+h_rsqrte(struct fpx *cx, uint16_t a)
+{
+	uint16_t r;
+	if (h_nans1(cx, a, &r)) {
+		return r;
+	}
+	if (h_zero(a)) {
+		cx->flags |= A72_FPSR_DZC;
+		return (a & 0x8000) | 0x7c00;
+	}
+	if (a & 0x8000) {
+		cx->flags |= A72_FPSR_IOC;
+		return H_DEFAULT_NAN;
+	}
+	return h_inf(a) ? 0 : d2h(cx, dop(cx, D_FRSQRTE, h2d(cx, a), 0, 0, false));
+}
+
+static uint16_t
+h_recpx(struct fpx *cx, uint16_t a)
+{
+	uint16_t r, e = a & 0x7c00;
+	if (h_nans1(cx, a, &r)) {
+		return r;
+	}
+	return (a & 0x8000) | (e == 0 ? 0x7800 : (~e & 0x7c00));
 }
 
 /* ---- lanes and registers -------------------------------------------------------------- */
@@ -457,11 +542,15 @@ muladd(struct fpx *cx, unsigned bytes, uint64_t addend, uint64_t op1, uint64_t o
 }
 
 static bool
-emulate_fcmla(arm_neon_saved_state64_t *ns, uint32_t w)
+emulate_fcmla(arm_neon_saved_state64_t *ns, uint32_t w, bool elem)
 {
-	unsigned size = (w >> 22) & 3, q = (w >> 30) & 1, rot = (w >> 11) & 3;
+	unsigned size = (w >> 22) & 3, q = (w >> 30) & 1, rot = (w >> (elem ? 13 : 11)) & 3;
 	unsigned rd = w & 31, rn = (w >> 5) & 31, rm = (w >> 16) & 31;
+	unsigned h = (w >> 11) & 1, l = (w >> 21) & 1, index = size == 1 ? h << 1 | l : h;
 	if (size == 0 || (size == 3 && !q)) {
+		return false;
+	}
+	if (elem && (size == 3 || (size == 2 && (l || !q)) || (size == 1 && h && !q))) {
 		return false;
 	}
 	unsigned bytes = 1u << size, lanes = (q ? 16 : 8) / bytes;
@@ -470,7 +559,8 @@ emulate_fcmla(arm_neon_saved_state64_t *ns, uint32_t w)
 	struct fpx cx = { ns->fpcr, 0 };
 	for (unsigned e = 0; e < lanes / 2; e++) {
 		uint64_t e1, e2, e3, e4;
-		uint64_t mre = lane(m, 2 * e, bytes), mim = lane(m, 2 * e + 1, bytes);
+		unsigned me = elem ? index : e;
+		uint64_t mre = lane(m, 2 * me, bytes), mim = lane(m, 2 * me + 1, bytes);
 		uint64_t nre = lane(n, 2 * e, bytes), nim = lane(n, 2 * e + 1, bytes);
 		switch (rot) {
 		case 0:  e1 = mre;              e2 = nre; e3 = mim;              e4 = nre; break;
@@ -599,17 +689,20 @@ emulate_fp16_vector3(arm_neon_saved_state64_t *ns, uint32_t w, bool scalar)
 }
 
 static bool
-emulate_fp16_element(arm_neon_saved_state64_t *ns, uint32_t w)
+emulate_fp16_element(arm_neon_saved_state64_t *ns, uint32_t w, bool scalar)
 {
 	unsigned q = (w >> 30) & 1, u = (w >> 29) & 1, opcode = (w >> 12) & 15;
 	unsigned rd = w & 31, rn = (w >> 5) & 31, rm = (w >> 16) & 15;
 	unsigned index = ((w >> 11) & 1) << 2 | ((w >> 21) & 1) << 1 | ((w >> 20) & 1);
 	unsigned op;
+	if (scalar && !q) {
+		return false;
+	}
 	if (opcode == 1 && !u)       { op = V_FMLA; }
 	else if (opcode == 5 && !u)  { op = V_FMLS; }
 	else if (opcode == 9)        { op = u ? V_MULX : V_MUL; }
 	else                         { return false; }
-	unsigned lanes = q ? 8 : 4;
+	unsigned lanes = scalar ? 1 : (q ? 8 : 4);
 	uint8_t n[16], m[16], d[16], r[16];
 	get_v(ns, rn, n); get_v(ns, rm, m); get_v(ns, rd, d);
 	memset(r, 0, 16);
@@ -618,17 +711,21 @@ emulate_fp16_element(arm_neon_saved_state64_t *ns, uint32_t w)
 	for (unsigned i = 0; i < lanes; i++) {
 		set_lane_h(r, i, h_binop(&cx, op, lane_h(n, i), y, lane_h(d, i)));
 	}
-	put_v(ns, rd, r, q);
+	put_v(ns, rd, r, q && !scalar);
 	ns->fpsr |= cx.flags;
 	return true;
 }
 
 static bool
-emulate_fp16_misc(arm_neon_saved_state64_t *ns, uint32_t w)
+emulate_fp16_misc(arm_neon_saved_state64_t *ns, uint32_t w, bool scalar)
 {
 	unsigned q = (w >> 30) & 1, u = (w >> 29) & 1, a = (w >> 23) & 1, opcode = (w >> 12) & 31;
 	unsigned rd = w & 31, rn = (w >> 5) & 31, key = u << 6 | a << 5 | opcode;
-	unsigned lanes = q ? 8 : 4;
+	unsigned lanes = scalar ? 1 : (q ? 8 : 4);
+	if (scalar ? (!q || opcode == 0x0f || opcode == 0x18 || opcode == 0x19 || key == (1 << 6 | 1 << 5 | 0x1f)) :
+	    key == (0 << 6 | 1 << 5 | 0x1f)) {
+		return false;                                   /* no scalar FABS, FNEG, FRINT*, FSQRT; no vector FRECPX */
+	}
 	uint8_t n[16], r[16];
 	get_v(ns, rn, n);
 	memset(r, 0, 16);
@@ -656,11 +753,22 @@ emulate_fp16_misc(arm_neon_saved_state64_t *ns, uint32_t w)
 		case 0 << 6 | 1 << 5 | 0x0e: c = h_compare(&cx, x, 0, true); y = c == 0 ? 0xffff : 0; break;               /* FCMLT #0 */
 		case 1 << 6 | 1 << 5 | 0x0c: c = h_compare(&cx, x, 0, true); y = (c == 1 || c == 2) ? 0xffff : 0; break;   /* FCMGE #0 */
 		case 1 << 6 | 1 << 5 | 0x0d: c = h_compare(&cx, x, 0, true); y = (c == 0 || c == 1) ? 0xffff : 0; break;   /* FCMLE #0 */
+		case 0 << 6 | 0 << 5 | 0x1a: y = (uint16_t)h_to_int_by(&cx, x, D_FRINTN, D_FCVTZS16); break;
+		case 1 << 6 | 0 << 5 | 0x1a: y = (uint16_t)h_to_int_by(&cx, x, D_FRINTN, D_FCVTZU16); break;
+		case 0 << 6 | 0 << 5 | 0x1b: y = (uint16_t)h_to_int_by(&cx, x, D_FRINTM, D_FCVTZS16); break;
+		case 1 << 6 | 0 << 5 | 0x1b: y = (uint16_t)h_to_int_by(&cx, x, D_FRINTM, D_FCVTZU16); break;
+		case 0 << 6 | 0 << 5 | 0x1c: y = (uint16_t)h_to_int_by(&cx, x, D_FRINTA, D_FCVTZS16); break;
+		case 1 << 6 | 0 << 5 | 0x1c: y = (uint16_t)h_to_int_by(&cx, x, D_FRINTA, D_FCVTZU16); break;
+		case 0 << 6 | 1 << 5 | 0x1a: y = (uint16_t)h_to_int_by(&cx, x, D_FRINTP, D_FCVTZS16); break;
+		case 1 << 6 | 1 << 5 | 0x1a: y = (uint16_t)h_to_int_by(&cx, x, D_FRINTP, D_FCVTZU16); break;
+		case 0 << 6 | 1 << 5 | 0x1d: y = h_recpe(&cx, x); break;
+		case 1 << 6 | 1 << 5 | 0x1d: y = h_rsqrte(&cx, x); break;
+		case 0 << 6 | 1 << 5 | 0x1f: y = h_recpx(&cx, x); break;
 		default: return false;
 		}
 		set_lane_h(r, i, y);
 	}
-	put_v(ns, rd, r, q);
+	put_v(ns, rd, r, q && !scalar);
 	ns->fpsr |= cx.flags;
 	return true;
 }
@@ -741,10 +849,9 @@ emulate_fp16_scalar(arm_saved_state_t *ss, arm_neon_saved_state64_t *ns, uint32_
 		} else {
 			s->cpsr = (s->cpsr & 0x0fffffff) | (w & 15) << 28;
 		}
-	} else if ((w & 0x7FE0FC00) == 0x1EE00000 || (w & 0x7FE0FC00) == 0x1EE10000 ||
-	    (w & 0x7FE0FC00) == 0x1EE20000 || (w & 0x7FE0FC00) == 0x1EE30000 ||
-	    (w & 0x7FE0FC00) == 0x1EE60000 || (w & 0x7FE0FC00) == 0x1EE70000 ||
-	    (w & 0x7FE0FC00) == 0x1EF80000 || (w & 0x7FE0FC00) == 0x1EF90000) {   /* int <-> half */
+	} else if ((w & 0x7FFFFC00) == 0x1EE20000 || (w & 0x7FFFFC00) == 0x1EE30000 ||
+	    (w & 0x7FFFFC00) == 0x1EE60000 || (w & 0x7FFFFC00) == 0x1EE70000 ||
+	    (w & 0x7FFFFC00) == 0x1EF80000 || (w & 0x7FFFFC00) == 0x1EF90000) {   /* int <-> half */
 		unsigned sf = w >> 31, rmode = (w >> 19) & 3, opcode = (w >> 16) & 7;
 		uint64_t x = xreg(ss, rn);
 		if (rmode == 0 && opcode == 2) {                /* SCVTF Hd, Wn|Xn */
@@ -761,6 +868,23 @@ emulate_fp16_scalar(arm_saved_state_t *ss, arm_neon_saved_state64_t *ns, uint32_
 		} else {
 			return false;
 		}
+	} else if ((w & 0x7FE2FC00) == 0x1EE00000 && (((w >> 19) & 3) == 0 || !((w >> 18) & 1))) {
+		/* FCVT{N,P,M,Z}{S,U} (opcode 0, 1) and FCVTA{S,U} (rmode 0, opcode 4, 5) Wd|Xd, Hn */
+		static const uint32_t by[4] = { D_FRINTN, D_FRINTP, D_FRINTM, D_FRINTZ };
+		unsigned sf = w >> 31, u = (w >> 16) & 1;
+		uint64_t v = h_to_int_by(&cx, n, (w >> 18) & 1 ? D_FRINTA : by[(w >> 19) & 3],
+		    u ? (sf ? D_FCVTZU : D_FCVTZU32) : (sf ? D_FCVTZS : D_FCVTZS32));
+		set_xreg(ss, rd, sf ? v : (v & 0xffffffffULL));
+	} else if (((w & 0x7FFE0000) == 0x1EC20000 || (w & 0x7FFE0000) == 0x1ED80000) && ((w >> 31) || ((w >> 15) & 1))) {
+		/* fixed point <-> half, 64 - scale fraction bits */
+		unsigned sf = w >> 31, u = (w >> 16) & 1, fbits = 64 - ((w >> 10) & 63);
+		uint64_t x = xreg(ss, rn);
+		if ((w & 0x7FFE0000) == 0x1EC20000) {           /* SCVTF, UCVTF Hd, Wn|Xn, #fbits */
+			put_h(ns, rd, h_from_fixed(&cx, sf ? x : u ? (x & 0xffffffffULL) : (uint64_t)(int64_t)(int32_t)x, !u, fbits));
+		} else {                                        /* FCVTZS, FCVTZU Wd|Xd, Hn, #fbits */
+			uint64_t v = h_to_fixed(&cx, n, u ? (sf ? D_FCVTZU : D_FCVTZU32) : (sf ? D_FCVTZS : D_FCVTZS32), fbits);
+			set_xreg(ss, rd, sf ? v : (v & 0xffffffffULL));
+		}
 	} else {
 		return false;
 	}
@@ -768,10 +892,176 @@ emulate_fp16_scalar(arm_saved_state_t *ss, arm_neon_saved_state64_t *ns, uint32_
 	return true;
 }
 
+/* ---- FP16: scalar pairwise, across lanes, fixed point (vector, scalar), FMOV (vector, immediate) ---- */
+static bool
+emulate_fp16_more(arm_neon_saved_state64_t *ns, uint32_t w)
+{
+	unsigned q = (w >> 30) & 1, u = (w >> 29) & 1, rd = w & 31, rn = (w >> 5) & 31;
+	struct fpx cx = { ns->fpcr, 0 };
+	uint8_t n[16], r[16];
+	get_v(ns, rn, n);
+	memset(r, 0, 16);
+	if ((w & 0x9F7F0C00) == 0x0E300800 && !(u)) {           /* across lanes, vector */
+		unsigned a = (w >> 23) & 1, opcode = (w >> 12) & 15, op;
+		if (opcode == 0xc)      { op = a ? V_MINNM : V_MAXNM; }
+		else if (opcode == 0xf) { op = a ? V_MIN : V_MAX; }
+		else                    { return false; }
+		uint16_t v[8];
+		unsigned lanes = q ? 8 : 4;
+		for (unsigned i = 0; i < lanes; i++) {
+			v[i] = lane_h(n, i);
+		}
+		for (; lanes > 1; lanes /= 2) {                 /* the lower half against the upper half */
+			for (unsigned i = 0; i < lanes / 2; i++) {
+				v[i] = h_binop(&cx, op, v[2 * i], v[2 * i + 1], 0);
+			}
+		}
+		put_h(ns, rd, v[0]);
+	} else if ((w & 0xFF7F0C00) == 0x5E300800) {            /* scalar pairwise: Hd, Vn.2H */
+		unsigned a = (w >> 23) & 1, opcode = (w >> 12) & 15, op;
+		if (opcode == 0xc)            { op = a ? V_MINNM : V_MAXNM; }
+		else if (opcode == 0xd && !a) { op = V_ADD; }
+		else if (opcode == 0xf)       { op = a ? V_MIN : V_MAX; }
+		else                          { return false; }
+		put_h(ns, rd, h_binop(&cx, op, lane_h(n, 0), lane_h(n, 1), 0));
+	} else if ((w & 0x8FF0FC00) == 0x0F10E400 || (w & 0x8FF0FC00) == 0x0F10FC00) {  /* SCVTF ..., FCVTZU #fbits */
+		bool scalar = (w >> 28) & 1, to_int = (w & 0xFC00) == 0xFC00;
+		unsigned fbits = 32 - ((w >> 16) & 31), lanes = scalar ? 1 : (q ? 8 : 4);
+		if (scalar && !q) {
+			return false;
+		}
+		for (unsigned i = 0; i < lanes; i++) {
+			uint16_t x = lane_h(n, i);
+			set_lane_h(r, i, to_int ? (uint16_t)h_to_fixed(&cx, x, u ? D_FCVTZU16 : D_FCVTZS16, fbits) :
+			    h_from_fixed(&cx, u ? x : (uint64_t)(int64_t)(int16_t)x, !u, fbits));
+		}
+		put_v(ns, rd, r, q && !scalar);
+	} else if ((w & 0xBFF8FC00) == 0x0F00FC00) {            /* FMOV Vd.4H|8H, #imm */
+		uint16_t v = h_expand_imm(((w >> 16) & 7) << 5 | ((w >> 5) & 31));
+		for (unsigned i = 0; i < 8; i++) {
+			set_lane_h(r, i, v);
+		}
+		put_v(ns, rd, r, q);
+	} else {
+		return false;
+	}
+	ns->fpsr |= cx.flags;
+	return true;
+}
+
+/* ---- FEAT_RDM: SQRDMLAH, SQRDMLSH (vector, scalar, by element) ------------------------------- */
+static bool
+emulate_rdm(arm_neon_saved_state64_t *ns, uint32_t w)
+{
+	bool scalar = (w >> 28) & 1, elem = (w >> 24) & 1, sub = (w >> (elem ? 13 : 11)) & 1;
+	unsigned q = (w >> 30) & 1, size = (w >> 22) & 3, rd = w & 31, rn = (w >> 5) & 31, rm = (w >> 16) & 31;
+	if ((size != 1 && size != 2) || (scalar && !q)) {
+		return false;
+	}
+	unsigned bytes = 1u << size, bits = 8 * bytes, lanes = scalar ? 1 : (q ? 16 : 8) / bytes, index = 0;
+	if (elem) {
+		unsigned h = (w >> 11) & 1, l = (w >> 21) & 1, m = (w >> 20) & 1;
+		index = size == 1 ? h << 2 | l << 1 | m : h << 1 | l;
+		rm = size == 1 ? rm & 15 : rm;
+	}
+	uint8_t n[16], m[16], d[16], r[16];
+	get_v(ns, rn, n); get_v(ns, rm, m); get_v(ns, rd, d);
+	memset(r, 0, 16);
+	int64_t top = (1LL << (bits - 1)) - 1;
+	for (unsigned i = 0; i < lanes; i++) {
+		int64_t x = (int64_t)(lane(n, i, bytes) << (64 - bits)) >> (64 - bits);
+		int64_t y = (int64_t)(lane(m, elem ? index : i, bytes) << (64 - bits)) >> (64 - bits);
+		int64_t a = (int64_t)(lane(d, i, bytes) << (64 - bits)) >> (64 - bits);
+		/* (a << bits) + 2xy + (1 << (bits - 1)), all halved so that it fits into 64 bits */
+		int64_t v = a * (1LL << (bits - 1)) + (sub ? -(x * y) : x * y) + (1LL << (bits - 2));
+		v >>= bits - 1;
+		if (v > top || v < -top - 1) {
+			v = v > 0 ? top : -top - 1;
+			ns->fpsr |= A72_FPSR_QC;
+		}
+		set_lane(r, i, bytes, (uint64_t)v);
+	}
+	put_v(ns, rd, r, q && !scalar);
+	return true;
+}
+
+/* ---- FEAT_FRINTTS: FRINT32Z, FRINT32X, FRINT64Z, FRINT64X (S and D; scalar and vector) ---------- */
+static uint64_t
+frint_n(struct fpx *cx, uint64_t x, unsigned bytes, bool to64, bool toward_zero)
+{
+	uint32_t f = 0, g = 0, fpcr = cx->fpcr & ~A72_FPCR_AHP;
+	uint64_t d = bytes == 4 ? a72_dop(D_S2D, x, 0, 0, fpcr, &f) : x;
+	uint64_t r = a72_dop(toward_zero ? D_FRINTZ : D_FRINTI, d, 0, 0, fpcr, &g);
+	uint64_t limit = (uint64_t)(1023 + (to64 ? 63 : 31)) << 52, mag = r & ~(1ULL << 63);
+	f = (f | g) & A72_FPSR_FLAGS;
+	if (mag > limit || (mag == limit && !(r >> 63))) {      /* infinities and NaNs too */
+		f = (f & ~A72_FPSR_IXC) | A72_FPSR_IOC;
+		r = limit | 1ULL << 63;
+	} else if (r != d && !(f & 0x80)) {                     /* 0x80: a denormal flushed to zero (FPCR.FZ) */
+		f |= A72_FPSR_IXC;
+	}
+	cx->flags |= f;
+	return bytes == 4 ? (a72_dop(D_D2S, r, 0, 0, 0, &g) & 0xffffffffULL) : r;
+}
+
+static bool
+emulate_frint_n(arm_neon_saved_state64_t *ns, uint32_t w, bool scalar)
+{
+	unsigned q = (w >> 30) & 1, sz = (w >> 22) & 1, rd = w & 31, rn = (w >> 5) & 31, bytes = sz ? 8 : 4;
+	bool to64 = (w >> (scalar ? 16 : 12)) & 1, exact = (w >> (scalar ? 15 : 29)) & 1;
+	unsigned lanes = scalar ? 1 : (q ? 16 : 8) / bytes;
+	uint8_t n[16], r[16];
+	if (!scalar && sz && !q) {
+		return false;
+	}
+	get_v(ns, rn, n);
+	memset(r, 0, 16);
+	struct fpx cx = { ns->fpcr, 0 };
+	for (unsigned i = 0; i < lanes; i++) {
+		set_lane(r, i, bytes, frint_n(&cx, lane(n, i, bytes), bytes, to64, !exact));
+	}
+	put_v(ns, rd, r, q && !scalar);
+	ns->fpsr |= cx.flags;
+	return true;
+}
+
+/* ---- FEAT_FlagM, FEAT_FlagM2 ----------------------------------------------------------------- */
+static bool
+emulate_flags(arm_saved_state_t *ss, uint32_t w)
+{
+	arm_saved_state64_t *st = saved_state64(ss);
+	uint32_t f = st->cpsr >> 28, n = f >> 3 & 1, z = f >> 2 & 1, c = f >> 1 & 1, v = f & 1;
+	if (w == 0xD500401F) {                                  /* CFINV */
+		c = !c;
+	} else if (w == 0xD500403F) {                           /* XAFLAG */
+		uint32_t oz = z, oc = c;
+		n = !oc && !oz; z = oz && oc; c = oc || oz; v = !oc && oz;
+	} else if (w == 0xD500405F) {                           /* AXFLAG */
+		z = z || v; c = c && !v; n = 0; v = 0;
+	} else if ((w & 0xFFE07C10) == 0xBA000400) {            /* RMIF Xn, #shift, #mask */
+		uint64_t x = xreg(ss, (w >> 5) & 31);
+		unsigned by = (w >> 15) & 63, mask = w & 15;
+		x = by ? x >> by | x << (64 - by) : x;
+		f = (f & ~mask) | ((uint32_t)x & mask);
+		n = f >> 3 & 1; z = f >> 2 & 1; c = f >> 1 & 1; v = f & 1;
+	} else if ((w & 0xFFFFBC1F) == 0x3A00080D) {            /* SETF8, SETF16 Wn */
+		uint64_t x = xreg(ss, (w >> 5) & 31);
+		unsigned msb = (w >> 14) & 1 ? 15 : 7;
+		n = x >> msb & 1; z = (x & ((2ULL << msb) - 1)) == 0; v = (x >> (msb + 1) & 1) ^ n;
+	} else {
+		return false;
+	}
+	st->cpsr = (st->cpsr & 0x0fffffff) | (n << 3 | z << 2 | c << 1 | v) << 28;
+	return true;
+}
+
 /* ---- dispatch ------------------------------------------------------------------------------ */
 bool
 a72_ext_emulate(arm_saved_state_t *ss, uint32_t w)
 {
+	if (emulate_flags(ss, w)) {
+		return true;
+	}
 	arm_neon_saved_state64_t *ns = neon();
 	if (ns == NULL) {
 		return false;
@@ -797,9 +1087,23 @@ a72_ext_emulate(arm_saved_state_t *ss, uint32_t w)
 		return true;
 	}
 	if ((w & 0xBF20E400) == 0x2E00C400) {                   /* FCMLA (vector) */
-		bool ok = emulate_fcmla(ns, w);
+		bool ok = emulate_fcmla(ns, w, false);
 		a72_ext_counts[2] += ok;
 		return ok;
+	}
+	if ((w & 0xBF009400) == 0x2F001000) {                   /* FCMLA (by element) */
+		bool ok = emulate_fcmla(ns, w, true);
+		a72_ext_counts[2] += ok;
+		return ok;
+	}
+	if ((w & 0xAF20F400) == 0x2E008400 || (w & 0xAF00D400) == 0x2F00D000) {   /* SQRDMLAH, SQRDMLSH */
+		return emulate_rdm(ns, w);
+	}
+	if ((w & 0xFFBE7C00) == 0x1E284000) {                   /* FRINT32Z/X, FRINT64Z/X, scalar */
+		return emulate_frint_n(ns, w, true);
+	}
+	if ((w & 0x9FBFEC00) == 0x0E21E800) {                   /* the same, vector */
+		return emulate_frint_n(ns, w, false);
 	}
 	bool ok = false;
 	if ((w & 0x9F60C400) == 0x0E400400) {                   /* FP16 three-same, vector */
@@ -807,14 +1111,21 @@ a72_ext_emulate(arm_saved_state_t *ss, uint32_t w)
 	} else if ((w & 0xDF60C400) == 0x5E400400) {            /* FP16 three-same, scalar */
 		ok = emulate_fp16_vector3(ns, w, true);
 	} else if ((w & 0x9FC00400) == 0x0F000000) {            /* FP16 by element */
-		ok = emulate_fp16_element(ns, w);
+		ok = emulate_fp16_element(ns, w, false);
+	} else if ((w & 0xDFC00400) == 0x5F000000) {            /* the same, scalar */
+		ok = emulate_fp16_element(ns, w, true);
 	} else if ((w & 0x9F7E0C00) == 0x0E780800) {            /* FP16 two-register misc */
-		ok = emulate_fp16_misc(ns, w);
+		ok = emulate_fp16_misc(ns, w, false);
+	} else if ((w & 0xDF7E0C00) == 0x5E780800) {            /* the same, scalar */
+		ok = emulate_fp16_misc(ns, w, true);
 	} else if ((w & 0x7F200000) == 0x1E200000 && ((w >> 22) & 3) == 3) {   /* FP data processing, ftype 11 */
+		ok = emulate_fp16_scalar(ss, ns, w);
+	} else if ((w & 0x7FE00000) == 0x1EC00000) {            /* fixed point, ftype 11 */
 		ok = emulate_fp16_scalar(ss, ns, w);
 	} else if ((w & 0xFF000000) == 0x1F000000 && ((w >> 22) & 3) == 3) {   /* FP 3-source, ftype 11 */
 		ok = emulate_fp16_scalar(ss, ns, w);
 	}
+	ok = ok || emulate_fp16_more(ns, w);
 	a72_ext_counts[1] += ok;
 	return ok;
 }
