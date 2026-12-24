@@ -35,7 +35,6 @@ multiversed
 alwaysonexclavesd
 firmwaresyncd
 accessoryupdaterd
-audio.coreaudiod
 audioanalyticsd
 corespeechd.system
 cmio.registerassistantservice

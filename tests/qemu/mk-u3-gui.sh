@@ -16,6 +16,7 @@ ZBM=${ZBM:-$M12/os265zbm}                 # /usr/lib files that only the system 
 HID=${HID:-$M12/os265hid}                 # IOHIDFamily's plug-in for programs (IOHIDLib)
 APPS=${APPS:-$M12/os265apps}              # the apps, dictionaries and manual pages
 CX=${CX:-$M12/os265cx2}                   # the rest of the system cryptex, after tools/decmpfs.py
+APPCX=${APPCX:-$M12/os265app}             # the app cryptex (Safari), after tools/decmpfs.py
 LIST=${LIST:-$M12/b.list}                 # 7z l of the system volume
 USERFILE=${USERFILE:-$REPO/tests/qemu/test-user.txt}
 HFSPLUS=${HFSPLUS:-/root/opt/libdmg-hfsplus/bin/hfsplus}
@@ -26,15 +27,17 @@ make -s -C "$REPO/userland/wsnogpu"
 
 # Hard links again: no data is copied twice. Later folders win over earlier ones.
 R=$OUT/u3-stage-gui; rm -rf "$R"; cp -al "$BASE" "$R"
+[ ! -d "$R/System/Volumes/Preboot" ] || rmdir "$R/System/Volumes/Preboot"      # see mk-u3-sd.sh
 over() { cp -al --remove-destination "$1/." "$R/${2:-}"; }
 for d in "$APPS" "$GUI" "$FONTS" "$HID"; do
 	for s in System usr Library; do [ ! -d "$d/$s" ] || { mkdir -p "$R/$s"; over "$d/$s" "$s"; }; done
 done
 over "$ZBM/usr" usr
-mkdir -p "$R/System/Cryptexes/OS"; over "$CX" System/Cryptexes/OS
+mkdir -p "$R"/System/Cryptexes/{OS,App}; over "$CX" System/Cryptexes/OS; over "$APPCX" System/Cryptexes/App
+mkdir -p "$R/Applications"; ln -sfn ../System/Cryptexes/App/System/Applications/Safari.app "$R/Applications/Safari.app"
 find "$R" -name "*:com.apple.*" -delete      # what 7z writes next to compressed files; only this copy's names
 # 7z -snl puts its output directory in front of absolute link targets: undo that.
-for d in "$APPS" "$GUI" "$FONTS" "$ZBM" "$HID" "$CX"; do
+for d in "$APPS" "$GUI" "$FONTS" "$ZBM" "$HID" "$CX" "$APPCX"; do
 	find "$R" -type l -lname "$d/*" -print0 | while IFS= read -r -d '' l; do t=$(readlink "$l"); ln -sfn "${t#"$d"}" "$l"; done
 done
 # XNU sees that a program speaks a language by its LANGUAGE.lproj folder, also when that is empty; 7z

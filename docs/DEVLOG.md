@@ -1169,3 +1169,18 @@ Findings and reasons: docs/M13-macos-gui.md. All GUI results are from the -fast 
 - nehelper and digest-service do not run (checked twice with ps in the desktop session).
 - Open: the desktop's wallpaper (WallpaperAgent gives up after seconds while a dozen extensions start: white), grey 128/128/128 areas in Finder's sidebar (a glass effect that the software compositor cannot draw), iconservicesagent renders every icon with the CPU (29 minutes and not finished).
 - Regressions with this kernel (39419b075cf01378...): M8 4/4, U1b f9ada58b278295bb, U2 5/5, U3 shell 8/8, U3 launchd 9/9. Login test on -pi4: not yet repeated.
+
+### 2026-12-24, end of the session: complete GUI image; where to go on
+
+- tests/qemu/mk-u3-gui.sh ran for the first time (57 minutes, most of it copying small files): u3-gui.img, 28000 MiB, 22.4 GB used, file system check clean. It has all apps, dictionaries and manual pages.
+- First start of it (-fast QEMU, 4 GB, written into the image): no new crashes; login window after 780 s (first-start work of lsd); password accepted. **The first login was not finished** when the session was stopped, about 14 minutes later: UserAccountUpdater was still running. So it is not yet known whether a fresh account skips Setup Assistant, whether the Dock's icons are right, or what a second start looks like.
+- **init_featureflags works without /System/Volumes/Preboot:** started by hand it ended with 0. At the next boot it should work by itself: to be checked.
+- mk-u3-gui.sh, changed after that image was built, not run yet: no Preboot folder, Safari from the app cryptex (094-56385-096.dmg, not encrypted; its 1390 LZBITMAP files unpacked with tools/decmpfs.py), `reduceTransparency` for the user. In the image itself Preboot was removed and the setting written by hand; Safari is missing.
+- audio.coreaudiod is no longer left out (u3-services-off.txt): audiomxd, systemsoundserverd and universalaccessd ask for it several times a second. Not in an image yet, not tested.
+- mk-u3-pi.sh has GUI=1 (28000 MiB root, u3-gui-hw.bundle with macgfx=1). Not run. **The Pi's drive has not been changed.**
+
+Next steps:
+1. Start u3-gui.img again, finish the first login, look at the Dock's icons, the wallpaper and the grey areas in the sidebar. A copy from before the first start is u3-gui-clean.img.
+2. Wallpaper: WallpaperAgent stops waiting after a few seconds. See whether the working feature flag table is enough; else set a picture with NSWorkspace after the login. Grey areas: if reduceTransparency does not help, try the feature flag SwiftUI/Solarium in /Library/Preferences/FeatureFlags/Domain.
+3. Add Safari and coreaudiod to the image; login test on -fast and -pi4 (r9), then the GUI on -pi4 (acceptance).
+4. GUI=1 mk-u3-pi.sh, then ask the owner before the drive is written: partition 4 (12000 MiB, the text system) would be replaced by the 28000 MiB one.
