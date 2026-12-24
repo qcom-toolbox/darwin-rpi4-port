@@ -1397,3 +1397,7 @@ The owner's choice after the desktop: GPU first, then Ethernet and Wi-Fi. Plan, 
 - `kern.v3dtest=1` PASS; `=9` FAIL as expected: the copy has no one to do it, runs into its limit of 200 ms, is reported with all status registers, and the reset follows. No panic.
 - gpurun, sent through the console as text (gzip, base64; the checksum is right): opens the driver, buffers arrive in the program (0xdeadbeef from `fill` is read back), the job fails in the same way, 49 differences counted. A second run works, so the first one's buffers were cleaned up. As user `pi`: refused, 0xe00002c1.
 - Found while reading the code again, before any run: `info` would have read registers of a GPU that did not come back after a reset; it now answers "not ready".
+
+**Regression** with kernel 29cb5037... (without the GPU in the device tree): M8a 9, M8b 6, M8rw 6, M8c 7, U1b acf7b43e7f504cfe, U2 5/5, U3 shell 8/8, launchd 9/9, single-user 9/9, login 12/12 on -fast. pairtest and login on -pi4 not repeated.
+
+**Staged for the Pi** (out/pi-boot, not written yet): american-pie.bin 687c4260..., xnu-u3.bundle 7661e38c... with this kernel and the same boot arguments as before (no `v3d`: the GPU stays off until the first test). The proven pair stays beside them as american-pie-old.bin and xnu-u3-old.bundle. Commands for the test: tests/hw/M14-G1-input.txt.
