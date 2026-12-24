@@ -1196,3 +1196,20 @@ Second start of the complete GUI image (`u3-gui.img`, -fast, 4 GB), with Safari'
 - `sample PID 1 -file F` works in the guest and names Apple's functions: the best tool so far for "what is it doing".
 - The first login waits for lsd, which builds the app database (`createAndSeedLocalDatabase`). That is needed once per image.
 - Login test with the current kernel: 12/12 on -fast.
+
+## 2026-12-24, later: complete desktop; instructions replaced in place (U4, first step)
+
+**Desktop** (`u3-gui.img`, -fast QEMU, 4 GB, kernel 39419b07):
+- After the first login had finished (about 3680 s after the start, most of it lsd's app database and icon rendering, both needed once per image): wallpaper, full menu bar, all icons in the Dock, calendar icon with the date, no Setup Assistant, no "disk not readable" dialog. The white wallpaper of the previous image went away by itself.
+- The mouse works in it: a click on the wallpaper shows the desktop and XNU's hint for it; a click on Finder opens a window.
+- Spotlight.app used 1 to 2.7 cores and up to 1 GB without end. `sample`: it sends one analytics event per round of a loop of its own. The first guess, analyticsd missing, was wrong: with analyticsd running (it is back in the image, small and idle) the loop goes on. The index (metadata.mds, corespotlightd) is off on purpose, so it probably asks for that again and again [HYP]; Spotlight is now on the list of agents that are left out.
+- Grey areas in Finder's sidebar: neither `reduceTransparency` (was already set) nor `com.apple.SwiftUI.FailSolariumHardwareCheck` changes them. Next: feature flag SwiftUI/Solarium.
+- tests/qemu/screenshots.py ended with "Cannot allocate memory" when the PC was short of memory, which looked like a frozen desktop. It goes on after such an error now.
+
+**Replacement instead of emulation** (xnu/a72/a72_patch.c, a72_equivalent.h, patch 0013). Until now every pointer authentication instruction outside the hint space trapped into the kernel each time it ran.
+- At the first trap in the shared cache the kernel now writes an instruction of the same size that does the same on this chip: RETAB to RET, BLRAA to BLR, BRAA to BR, AUT/PAC/XPAC to NOP, LDRAA to LDR, LDAPR to LDAR, and a few more. Atomic operations (LDADD, CAS, SWP) have no such equivalent and are still emulated.
+- Boot argument `a72_patch`: 0 = emulate everything, 1 = shared cache (default), 2 = everywhere (tests). `sysctl kern.a72` shows counters.
+- tests/a72patch: 10199 instructions, 6650 with a replacement, none wrong; it found one error (all BLRA* became BR) before the first boot.
+- Apple's cc_fips_test compares libcorecrypto's code with a checksum at boot: with the first version it reported FAILED (fipspost_post_integrity: -74). So that library is left alone until this program has ended. Now "all tests PASSED".
+- **Login test on the QEMU that matches the chip (-pi4): 12/12 in 12.6 minutes. Before: about 45 minutes, with two login attempts that timed out.** (raspi4b-20261224T104832Z-563315.log)
+- Also with this kernel: instruction tests a64etest and u1btest in all three modes, M8 4/4, U1b f9ada58b278295bb. U2 5/5 in modes 0 and 1 (before the change for cc_fips_test).

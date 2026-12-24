@@ -46,7 +46,6 @@ nehelper                                  computes its list of tracking domains 
 # Work, but cost much time on this machine and do nothing for a text login
 ReportCrash.Root                          70% of a CPU for minutes; the kernel prints crashes itself (patch 0008)
 osanalytics.osanalyticshelper
-analyticsd
 ecosystemanalyticsd
 spindump
 tailspind

@@ -39,8 +39,11 @@ while True:
     if "error" in r:
         print(r["error"]["desc"])
     else:
-        h = hashlib.sha256(open(name, "rb").read()).digest()
-        if h == last:
-            os.unlink(name)
-        last = h
+        try:
+            h = hashlib.sha256(open(name, "rb").read()).digest()
+            if h == last:
+                os.unlink(name)
+            last = h
+        except OSError as e:            # WSL's view of a Windows folder fails now and then when memory is short
+            print(name, e, flush=True)
     time.sleep(every)

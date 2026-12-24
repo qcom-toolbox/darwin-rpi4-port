@@ -202,6 +202,7 @@ sociallayerd
 SoftwareUpdateNotificationManager
 SpacesTouchBarAgent
 speech.speechdatainstallerd
+Spotlight                                 no index (metadata.mds is off): asks again and again without a pause
 spotlightknowledged
 spotlightknowledged.importer
 spotlightknowledged.updater
