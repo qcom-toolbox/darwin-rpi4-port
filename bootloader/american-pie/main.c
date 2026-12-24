@@ -935,7 +935,53 @@ build_cpus(struct machine *m, struct adt_node *root)
 	if (!index) {
 		panic("no CPUs in the FDT");
 	}
+	/* American Pi(e): System Information's number of cores. The Pi's are all alike; XNU has no plain kind. */
+	adt_set_u32(cpus, "p-core-count", index);
 	printf("pieboot: %u CPU(s), timebase %lu Hz\n", index, m->timebase);
+}
+
+/*
+ * American Pi(e): what XNU shows as model, chip and serial number (About
+ * This Mac, System Information, machdep.cpu.brand_string). It looks for them
+ * where a Mac's firmware puts them: /product's product-name (MobileGestalt's
+ * marketing-name) and product-soc-name (its marketing-soc-name and xnu's
+ * sysctl_load_brand_string()), sub-product-type (the model identifier; for
+ * one that is no Mac's, AppleSystemInfo shows product-name as the model),
+ * and the root's serial-number (IOPlatformSerialNumber). All are the
+ * board's own, from its firmware; what the firmware does not say (QEMU: the
+ * serial number) stays out.
+ */
+static void
+describe_product(struct adt_node *root, struct fdt_node *froot)
+{
+	struct adt_node *product = adt_new(root, "product");
+	struct fdt_prop *p;
+	char text[64];
+
+	if ((p = fdt_prop(froot, "model")) && p->len && !p->val[p->len - 1]) {
+		/* "Raspberry Pi 4 Model B Rev 1.5": the name without the board's revision */
+		const char *model = (const char *)p->val;
+		size_t n = 0;
+		while (model[n] && strncmp(model + n, " Rev ", 5) && n < sizeof(text) - 1) {
+			text[n] = model[n];
+			n++;
+		}
+		text[n] = 0;
+		adt_set_str(product, "product-name", text);
+	}
+	if ((p = fdt_prop(froot, "compatible")) && p->len && !p->val[p->len - 1]) {
+		static const char vendor[] = "brcm,bcm";
+		adt_set_str(product, "sub-product-type", (const char *)p->val);         /* the board: raspberrypi,4-model-b */
+		for (const char *s = (const char *)p->val; s < (const char *)p->val + p->len; s += strlen(s) + 1) {
+			if (!strncmp(s, vendor, sizeof(vendor) - 1)) {
+				snprintf(text, sizeof(text), "Broadcom BCM%s", s + sizeof(vendor) - 1);
+				adt_set_str(product, "product-soc-name", text);
+			}
+		}
+	}
+	if ((p = fdt_prop(froot, "serial-number")) && p->len > 1 && !p->val[p->len - 1]) {
+		adt_set(root, "serial-number", p->val, p->len);
+	}
 }
 
 static struct adt_node *
@@ -954,6 +1000,7 @@ build_adt(struct machine *m, uint64_t ramdisk_pa, uint64_t ramdisk_size)
 	if ((p = fdt_prop(froot, "model"))) {
 		adt_set(root, "model", p->val, p->len);
 	}
+	describe_product(root, froot);
 
 	/* /chosen */
 	struct adt_node *chosen = adt_new(root, "chosen");
@@ -2105,6 +2152,11 @@ pieboot_main(void *fdt_blob)
 	for (unsigned i = 0; i < m.nram; i++) {
 		ba->memSizeActual += m.ram[i].end - m.ram[i].base;
 	}
+	/*
+	 * American Pi(e): the RAM the board has, as on Macs (hw.memsize), not
+	 * only what the firmware left of it for the ARM cores.
+	 */
+	ba->memSizeActual = MAX(ba->memSizeActual, mbox_installed_memory());
 	ba->topOfKernelData = top;
 	ba->deviceTreeP = virt_base + (dt_pa - phys_base);
 	ba->deviceTreeLength = (uint32_t)dt_size;

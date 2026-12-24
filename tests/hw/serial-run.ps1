@@ -20,7 +20,12 @@ function Send-Line([string] $s) {
 }
 try {
 	Send-Line ([string][char]3 + [char]21)       # Ctrl+C, Ctrl+U: whatever was half typed
-	foreach ($l in Get-Content $InputFile) { if ($l -and -not $l.StartsWith('#')) { Send-Line $l } }
+	$t0 = Get-Date
+	foreach ($l in Get-Content $InputFile) {
+		if (-not $l -or $l.StartsWith("#")) { continue }
+		Send-Line $l
+		"{0,7:n1} s  {1}" -f ((Get-Date) - $t0).TotalSeconds, $l       # PC time at which the prompt was back
+	}
 	Start-Sleep 1; Read-Port
 } finally { $sp.Close() }
 "log: $log"

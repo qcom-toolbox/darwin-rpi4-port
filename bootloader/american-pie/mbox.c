@@ -26,6 +26,7 @@
 #define MBOX_DEFAULT_FREQ       54000000u       /* the BCM2711's and BCM2712's timer */
 
 #define TAG_GET_FIRMWARE_REV    0x00000001
+#define TAG_GET_BOARD_REV       0x00010002
 #define TAG_GET_CLOCK_RATE      0x00030002
 #define TAG_SET_REBOOT_FLAGS    0x00038064
 #define TAG_GET_DISPLAY_SIZE    0x00040003
@@ -36,6 +37,8 @@
 #define TAG_SET_DEPTH           0x00048005
 #define TAG_SET_PIXEL_ORDER     0x00048006
 #define TAG_SET_VIRT_OFFSET     0x00048009
+
+#define BOARD_REV_NEW_STYLE     0x00800000u
 
 #define PIXEL_ORDER_BGR         0       /* blue in byte 0: 0x00RRGGBB words, xnu's BGRA bytes */
 
@@ -248,6 +251,24 @@ mbox_firmware_revision(void)
 		return 0;
 	}
 	return msg[at];
+}
+
+uint64_t
+mbox_installed_memory(void)
+{
+	unsigned i = 2;
+
+	if (!mbox_base) {
+		return 0;
+	}
+	unsigned at = put_tag(&i, TAG_GET_BOARD_REV, 1, NULL);
+	msg[i++] = 0;
+	msg[0] = i * 4;
+	msg[1] = MBOX_REQUEST;
+	if (!mbox_call() || msg[at - 1] != (MBOX_RESPONSE_OK | 4) || !(msg[at] & BOARD_REV_NEW_STYLE)) {
+		return 0;
+	}
+	return (256ULL << 20) << ((msg[at] >> 20) & 7);
 }
 
 bool

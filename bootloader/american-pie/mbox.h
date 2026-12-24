@@ -31,6 +31,12 @@ uint32_t mbox_firmware_revision(void);
 #define MBOX_QEMU_REVISION      346337
 
 /*
+ * American Pi(e): the bytes of RAM on the board, from its revision code
+ * (new-style codes: bits 20-22 count doublings of 256 MB). 0 if unknown.
+ */
+uint64_t mbox_installed_memory(void);
+
+/*
  * Set the flags the firmware reads at the next reset. With
  * MBOX_REBOOT_TRYBOOT it reads tryboot.txt instead of config.txt, once.
  */
