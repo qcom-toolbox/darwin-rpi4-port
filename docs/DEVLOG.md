@@ -1213,3 +1213,8 @@ Second start of the complete GUI image (`u3-gui.img`, -fast, 4 GB), with Safari'
 - Apple's cc_fips_test compares libcorecrypto's code with a checksum at boot: with the first version it reported FAILED (fipspost_post_integrity: -74). So that library is left alone until this program has ended. Now "all tests PASSED".
 - **Login test on the QEMU that matches the chip (-pi4): 12/12 in 12.6 minutes. Before: about 45 minutes, with two login attempts that timed out.** (raspi4b-20261224T104832Z-563315.log)
 - Also with this kernel: instruction tests a64etest and u1btest in all three modes, M8 4/4, U1b f9ada58b278295bb. U2 5/5 in modes 0 and 1 (before the change for cc_fips_test).
+- After the change for cc_fips_test: U2 5/5, U3 shell 8/8, U3 launchd 9/9.
+
+**QEMU stopped for good during a start of the GUI** (all processor threads asleep, monitor dead). A processor thread that waits for the SD card also runs pending monitor commands; tests/qemu/screenshots.py sends "screendump"; that redraws the screen and waits for every processor (`tcg_log_global_after_sync`), while another one waits for this one (`exclusive_cond`). Seen from the addresses the threads slept at. build/qemu.sh: that function no longer waits when a processor thread calls it. Earlier unexplained stops may have been this too [HYP].
+- New variant `-pi4f`: the chip's instructions like `-pi4`, with the fast SD card and counter of `-fast`. For the GUI.
+- userland/rc.server switches off the kernel's "triggered unnest of range" message (one for every new process, about 20 ms each on the Pi's serial line).

@@ -3,6 +3,8 @@
 # swapping them with new folders (RENAME_SWAP), which only APFS can do: on HFS+ everything stays, also
 # markers like /var/run/com.apple.logind.didRunThisBoot, with which logind starts no graphical session.
 # Sockets stay: launchd has made some of them already.
+# One message for every new process ("triggered unnest of range"): slow on a serial line, and it hides the rest.
+/usr/sbin/sysctl -w vm.shared_region_unnest_logging=0 >/dev/null
 /usr/bin/find -x /private/var/run /private/tmp /private/var/boot -mindepth 1 -type f -delete
 /usr/bin/find -x /private/tmp -mindepth 1 -delete
 # The Pi has no clock that runs without power. The time of this file is closer than 1970.
