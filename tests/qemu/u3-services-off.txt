@@ -18,7 +18,6 @@ icloud.findmydeviced                      iCloud; no account and no network at f
 mobileactivationd                         Apple's activation server and a Secure Enclave; dies and restarts for ever
 rapportd                                  Continuity between Apple devices
 rtcreportingd                             usage reports to Apple
-bluetoothd
 bluetoothuiservice
 airportd                                  Wi-Fi
 wifiFirmwareLoader

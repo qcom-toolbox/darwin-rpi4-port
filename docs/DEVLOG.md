@@ -1184,3 +1184,15 @@ Next steps:
 2. Wallpaper: WallpaperAgent stops waiting after a few seconds. See whether the working feature flag table is enough; else set a picture with NSWorkspace after the login. Grey areas: if reduceTransparency does not help, try the feature flag SwiftUI/Solarium in /Library/Preferences/FeatureFlags/Domain.
 3. Add Safari and coreaudiod to the image; login test on -fast and -pi4 (r9), then the GUI on -pi4 (acceptance).
 4. GUI=1 mk-u3-pi.sh, then ask the owner before the drive is written: partition 4 (12000 MiB, the text system) would be replaced by the 28000 MiB one.
+
+## 2026-12-24, later: the retry loop behind the slow login
+
+Second start of the complete GUI image (`u3-gui.img`, -fast, 4 GB), with Safari's cryptex and coreaudiod added offline.
+
+- init_featureflags no longer dies at boot (no /System/Volumes/Preboot on the image). Verified in the log.
+- Login window after 455 s (780 s at the first start).
+- launchd used 61 % and coreaudiod 36 % of a core without end. `sample` on coreaudiod: Apple's BTAudioHALPlugin makes a new connection to `com.apple.BTAudioHALPlugin.xpc` as soon as the old one fails, with no pause. That service belongs to bluetoothd, which our list left out. launchd's log had about 5000 lines in 30 s, most of them failed lookups.
+- With bluetoothd's property list back (`launchctl bootstrap` in the running system): launchd 0.8 %, coreaudiod 0 %, no failed lookup in 20 s; bluetoothd itself idles without Bluetooth hardware. `bluetoothd` is off the list in tests/qemu/u3-services-off.txt.
+- `sample PID 1 -file F` works in the guest and names Apple's functions: the best tool so far for "what is it doing".
+- The first login waits for lsd, which builds the app database (`createAndSeedLocalDatabase`). That is needed once per image.
+- Login test with the current kernel: 12/12 on -fast.
