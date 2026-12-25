@@ -1647,12 +1647,16 @@ G8, prepared. docs/M14-gpu.md describes how XNU gets to the GPU and the way back
 | `sysctl kern.macgpu`: 7 / 0 / 1 | refused / taken / taken |
 | the same program as user `pi` / as root, with `macgpu=1` | no GPU / GPU |
 | WindowServer with `macgpu=1` (kernel 565d3596...) | up for 20 minutes, through the automatic login to the Dock; black picture with the pointer, as it must be when nothing draws (raspi4b-20261225T213706Z-14504.log) |
-| WindowServer killed three times, about a minute after each start (same kernel) | started again with the GPU twice, **the fourth start draws with the CPU** (raspi4b-20261225T215806Z-27402.log) |
+| WindowServer killed three times, about a minute after each start (same kernel) | started again with the GPU twice, **the fourth start draws with the CPU**, and between 2 and 3 minutes later the login window is there (raspi4b-20261225T215806Z-27402.log) |
+| `sysctl kern.macgpu=0; killall -HUP WindowServer` (kernel dbee9722...) | WindowServer had started with the GPU; it ends within 15 seconds and the next one draws with the CPU (raspi4b-20261225T220834Z-32551.log). Without `-HUP` it was still running 100 seconds later |
 | the same files without `macgpu` (same kernel) | the desktop with Dock and menu bar after 15 minutes, drawn by the CPU as before (raspi4b-20261225T214358Z-18788.log) |
 
-dbee9722... differs from 565d3596... in one condition: a converted picture is used only for a surface of half floats, so that a reused surface number cannot bring up an old picture. The first line of the table is from dbee9722..., XNU has not run with it.
+dbee9722... differs from 565d3596... in one condition: a converted picture is used only for a surface of half floats, so that a reused surface number cannot bring up an old picture. The first line of the table and the switch by hand are from dbee9722....
 
 **Not tested: whether the pictures are right.** QEMU has no V3D. That needs the Pi.
+
+- When WindowServer ends, the login session ends with it, and the automatic login does not come again: the password has to be typed, or the Pi restarted.
+- With the GPU, QuartzCore asks the surface driver for something new, call 61 (a surface's list of GPU events to wait for). We refuse it; from the code of the caller, that means an empty list. It will matter when a second program draws on the GPU (G9).
 
 Two mistakes on the way: the dry run said nothing in its identity registers, so first the plug-in refused the GPU (revision 0), then Mesa ("V3D 0.0 not supported"). It now has the numbers of a real Pi 4.
 

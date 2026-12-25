@@ -3,7 +3,7 @@
 // SkyLight has a software compositor and a Metal one. It asks once whether Metal is there, and where no GPU driver
 // exists it waits 30 s and aborts. This answers "no" beforehand, unless the kernel says that WindowServer may use the GPU
 // (boot argument macgpu=1, xnu/graphics/PIEV3D.cpp) and the Metal plug-in is there. The way back to drawing with the CPU,
-// as root: sysctl kern.macgpu=0, then killall WindowServer. The kernel takes it by itself after three starts in a row
+// as root: sysctl kern.macgpu=0, then killall -HUP WindowServer. The kernel takes it by itself after three starts in a row
 // that did not last.
 #include "nogpu.h"
 

@@ -78,7 +78,7 @@ kernel service.
 
 **The way back to the CPU:** `userland/wsnogpu`, which is loaded into WindowServer, asks the kernel. The answer is "CPU"
 without `macgpu`, without the plug-in, when the GPU cannot be switched on, and at the fourth start in a row of which none
-lasted ten minutes. By hand, as root: `sysctl kern.macgpu=0; killall WindowServer` (this ends the login session).
+lasted ten minutes. By hand, as root: `sysctl kern.macgpu=0; killall -HUP WindowServer` (this ends the login session).
 
 ## The driver's rules
 
