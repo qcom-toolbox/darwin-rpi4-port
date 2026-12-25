@@ -8,9 +8,7 @@ Shares are of the time in which a CPU was not idle. "self": interrupted there. "
 import argparse
 import bisect
 import collections
-import shutil
 import struct
-import subprocess
 
 a = argparse.ArgumentParser()
 a.add_argument("notes")
@@ -18,19 +16,25 @@ a.add_argument("kernel")
 a.add_argument("--pid", type=int)
 a.add_argument("--top", type=int, default=25)
 a = a.parse_args()
-NM = shutil.which("llvm-nm") or shutil.which("nm") or "/usr/lib/pietoolchain/toolchain/prefix/bin/aarch64-apple-darwin-nm"
-symbols = []
-for line in subprocess.run([NM, "-n", a.kernel], capture_output=True, text=True).stdout.splitlines():
-    f = line.split()
-    if len(f) == 3 and f[1] in "tT" and not f[2].startswith("ltmp"):
-        symbols.append((int(f[0], 16), f[2].lstrip("_")))
-assert symbols, "no symbols from " + NM
+k = open(a.kernel, "rb").read()
+symbols, at = [], 32                            # from the Mach-O file's symbol table (LC_SYMTAB); only functions
+for _ in range(struct.unpack_from("<I", k, 16)[0]):
+    command, size = struct.unpack_from("<II", k, at)
+    if command == 2:
+        first, count, names = struct.unpack_from("<III", k, at + 8)
+        for x in range(first, first + count * 16, 16):
+            text, kind, section, _, value = struct.unpack_from("<IBBHQ", k, x)
+            if kind & 0xEE == 0x0E and section:
+                symbols.append((value, k[names + text:k.index(b"\0", names + text)].decode()))
+    at += size
+assert symbols, "no symbols in " + a.kernel
+symbols.sort()
 starts = [s[0] for s in symbols]
 
 
 def name(address):
     i = bisect.bisect_right(starts, address) - 1
-    return symbols[i][1] if i >= 0 and address - starts[i] < 1 << 20 else hex(address)
+    return symbols[i][1].lstrip("_") if i >= 0 and address - starts[i] < 1 << 20 else hex(address)
 
 
 raw = open(a.notes, "rb").read()
@@ -50,7 +54,7 @@ for n in busy:
     here = name(n[5])
     own[here] += 1
     # callers[0] is the link register: a caller that has no record yet, or the function itself. Only the records count.
-    for f in {here} | {name(x) for x in n[7:6 + n[3]]}:
+    for f in {here} | {name(x) for x in n[7:6 + n[3]] if x}:
         below[f] += 1
 for title, c in (("self, kernel", own), ("with callees, kernel", below), ("programs, by 4 KB of code", user)):
     print("\n" + title)
