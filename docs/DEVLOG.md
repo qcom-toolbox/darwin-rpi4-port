@@ -1451,3 +1451,46 @@ The new files start on the Pi (the owner: "it works"); its serial line has carri
 - That state started in QEMU before the write (raspi4b-20261225T083351Z-916.log): desktop without typing after about 10 minutes, SSH login with the Pi's own new key, en0 with an address, https 200, both kexts loaded.
 - First start of that run: panic, "exec of /sbin/launchd failed, errno 2". The copy has two HFS+ partitions and the kernel had taken PiUpdate as its root. Only in the test: the Pi's bundle says rd=disk0s4. Noted in pi-root-update.sh.
 - `-Write`: 56 places, 7,471,104 bytes; the drive was as copied, all places written and read back.
+
+**On the real Pi (2026-12-25, from 09:50).** The serial line works again.
+- Automatic login: Dock and Finder run as `pi` with nothing typed.
+- Ethernet: 1000baseT full-duplex, address by DHCP, https 200, clock set from the network. The network service came late, about 6 minutes after the start: two `networksetup -detectnewhardware` calls hung for 4 minutes under a load of 47 to 71 and then ended by themselves.
+- SSH: login with the PC's key.
+- Wi-Fi: PIE80211Family and PIEbwfm "result 0x0 (loaded)", the chip answers with its address, interface en1 is there. **No network joined yet.**
+- **`sudo` does not work on this system:** "must be owned by uid 0 and have the setuid bit set"; its mode is r-x--x--x. su, login, ps and top lack the bit too. So `sudo pie-wifi join`, as M15-network.md said, cannot have worked. How the bits got lost is not known yet; copying the system out of Apple's image is the likely place.
+
+## 2026-12-25: M14 on the real Pi: the GPU works; why Safari shows no pages
+
+**GPU tests G1 and G2** (kernel 344c1fb7..., over the serial line, run-20261225T085817.log and run-20261225T085838.log): `kern.v3dtest` 1, 2 and 3 pass. V3D 4.2.14, 1 core, 8 QPUs, 500 MHz.
+- A 64x4 copy is exact. 8 copies of 1024x768: every pixel arrived, at 156 and 229 MB/s, which is slow (the Pi was busy).
+- A forbidden access is stopped and reported, the reset works, and copies work again after it.
+
+**G3, first part: the GPU renders** (run-20261225T092143.log). userland/gpurun/mkrender.py writes the command lists for 4.2 after Mesa's description of the packets; gpurun runs them from the root shell. No triangle and no shader yet. All right at the first try:
+
+| Job | Checked | Time |
+|---|---|---|
+| clear 256x256 | every pixel, and the page behind the picture is untouched | 123 us |
+| clear one 64x64 tile of it | that tile, and everything around it unchanged | 14 us |
+| copy 256x256 through the tile memory | equal, page behind untouched | 235 us |
+| clear 1280x720 | every pixel | 2.7 ms (1.4 GB/s) |
+| copy 1280x720 through the tile memory | equal, a numbered picture | 3.8 ms (960 MB/s) |
+
+One run each, on a quiet Pi. The copy through the tile memory is four to six times as fast as the copy unit was on the busy one, so it is the way to go for whole screens. A compute program is still missing from G3: it needs Mesa's compiler, like G4.
+
+**Safari** starts on the real Pi, with its network and GPU processes, but the process for the page dies at once. Two causes so far, both in the kernel and not in the missing Metal:
+1. *Address space.* JavaScriptCore reserves 128 GB of addresses in one piece ("Gigacage") and stops itself if it does not get them. XNU keeps 384 GB of the 512 free for the GPU of Apple's own chips ("GPU Carveout"), and the largest free piece was 64 GB (measured). Patch 0015 leaves that reservation out on the BCM2711.
+2. *Written code.* With WebKit's own switch against the first problem (`GIGACAGE_ENABLED=no`) the process dies with an illegal instruction at 0xd503237f, which is a valid one. XNU's `sys_icache_invalidate` only drops lines from the instruction cache (IC IVAU). Apple's CPUs see new data there by themselves; the Cortex-A72 needs it written out first (DC CVAU). userland/jittest on the Pi: of 64,000 calls to freshly written functions **57,873 ran the old code and 680 died**; with the data cache written out first, none. Patch 0016 lets those instructions trap and the kernel does both steps, a whole range at a time.
+3. *Time.* Safari ends its graphics process ("GPUProcess ... became unresponsive, terminating it") when it takes longer than 3 seconds to answer, and gives up on the page after three times. On the real Pi the start alone took 3.6 s under load; its first one spent 3.3 s looking for sound devices.
+
+**The first page on the real Pi** (kernel 344c1fb7..., WebKit's switches against the first two problems: `GIGACAGE_ENABLED=no`, `JSC_useJIT=0`): https://example.com was loaded to the end ("didFinishLoadForFrame", 01:52:00 Pi time) and nothing crashed. **It was not drawn**, because of number 3. The same in QEMU with the new kernel and no switches: Safari's window with the page's address, all its processes alive for minutes, no picture for the same reason.
+
+**The processor runs at 597 MHz, not 1500** (userland/cpubench on the Pi, a chain of additions; 441 to 456 MHz with four at once beside other programs). So everything so far took two and a half times as long as it has to.
+- The Pi's documentation gives 1500 MHz as `arm_freq` of the Pi 4B and 600 as `arm_freq_min` (https://www.raspberrypi.com/documentation/computers/config_txt.html). Linux asks the firmware for more when there is work; our kernel does not. `force_turbo=1` in config.txt keeps it at the full clock. Not tried yet.
+- Also measured there: first cache 4 cycles, second 21 to 26, memory 280 to 326 ns, copying 0.8 to 1.3 GB/s; a system call 2.6 us, one byte through a pipe 19 us, the first touch of 4 KB 36 us, `/usr/bin/true` 0.21 s. The last three are slow even for that clock.
+- Activity Monitor, open on the desktop, used 100 to 130 % of a processor all the time.
+
+**To find out where the kernel's time goes:** patch 0017, a sampling profiler, off unless asked for (`sysctl kern.pieprof=500`); tools/pieprof.py evaluates its notes on the PC.
+
+**New files for the boot partition over the network:** our kernel has no FAT driver, but root can read and write /dev/rdisk0s1. userland/fatput replaces a file there: new contents into free clusters, read back, then one sector of the folder changes over to them. 20 checks on images made with mtools (three cluster sizes), read back with mtools and an independent checker. On the Pi only read so far: xnu-u3.bundle came out as 7541f30c34b3f078..., what was written on the 24th. A rehearsal with the files for the next start passes.
+
+**`sudo`:** the unpacked system has no file with a setuid or setgid bit; 7-Zip dropped them. Apple's image has 20. Not repaired yet: it is a security setting, the owner decides.

@@ -24,6 +24,9 @@
 /userland/net/obj/
 /userland/dhcpc/obj/
 /userland/a64etest/a64etest
+/userland/jittest/jittest
+/userland/cpubench/cpubench
+/userland/fatput/fatput
 /userland/u1btest/u1btest
 /userland/pairtest/pairtest
 /userland/u1btest/u1btest-linux

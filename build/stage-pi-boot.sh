@@ -66,6 +66,9 @@ initramfs xnu.bundle followkernel
 # Serial console on header pins 8/10 at 115200 8N1 (docs/hw/serial-console.md)
 enable_uart=1
 dtoverlay=disable-bt
+# Full processor speed, 1500 MHz. Otherwise the firmware leaves it at 600 until a system asks for more, which our
+# kernel does not do (measured: 597 MHz, DEVLOG 2026-12-25). The firmware still slows down when it gets too hot.
+force_turbo=1
 # HDMI0 (next to USB-C): drive it even if the monitor is not detected at power-on, as HDMI
 # (not DVI), at CEA 1080p60, no overscan border. Without these the owner's monitor never
 # showed a picture, and the firmware often reported no display at all (DEVLOG 2026-12-18).

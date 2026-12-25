@@ -8,6 +8,11 @@
  *   copy|render|compute N... the job's words, in the order of the kernel's CopyJob, RenderJob, ComputeJob; the rest is 0
  *   print A 0 64             print 64 bytes of it as words
  *   expect A 0 N...          compare words; the exit status counts the differences
+ *   count A 0x01000193       word number i becomes i times that
+ *   same A 0 4096 N          4096 bytes from 0 on are all the word N
+ *   row A 0 1024 64 512 256 N    the same for a part of a picture: from byte 0, rows of 1024 bytes, 64 of them,
+ *                            in each 256 bytes from 512 on
+ *   equal A B 4096           the first 4096 bytes of both are the same
  *   info                     what GPU this is
  * '#' starts a comment. */
 #include <IOKit/IOKitLib.h>
@@ -47,6 +52,23 @@ static uint32_t value(const char *s, int base)
 	if (*end == '|') v |= (uint32_t)strtoul(end + 1, &end, 0);
 	if (*end || end == s) stop("not a number", *s);
 	return v;
+}
+
+/* Reports the first wrong word and how many there are; they count as one. */
+static void same(int k, uint64_t from, uint64_t stride, uint64_t rows, uint64_t skip, uint64_t size, uint32_t want)
+{
+	uint64_t wrong = 0, first = 0;
+	uint32_t v, seen = 0;
+	if (!rows || from + (rows - 1) * stride + skip + size > b[k].size) stop("behind the buffer", k);
+	for (uint64_t r = 0; r < rows; r++) {
+		for (uint64_t i = 0; i < size; i += 4) {
+			uint64_t at = from + r * stride + skip + i;
+			memcpy(&v, b[k].at + at, 4);
+			if (v != want && !wrong++) { first = at; seen = v; }
+		}
+	}
+	if (wrong) printf("gpurun: line %d: %llu words wrong, first %c+0x%llx: %08x, not %08x\n", line, wrong, 'A' + k, first, seen, want);
+	bad += wrong != 0;
 }
 
 static void job(uint32_t selector, uint32_t words, const uint32_t *in)
@@ -109,6 +131,20 @@ int main(void)
 			int k = buffer(w[1]);
 			uint32_t v = value(w[2], 0);
 			for (uint64_t i = 0; i + 4 <= b[k].size; i += 4) memcpy(b[k].at + i, &v, 4);
+		} else if (!strcmp(w[0], "count") && n == 3) {
+			int k = buffer(w[1]);
+			for (uint32_t i = 0, v, m = value(w[2], 0); i < b[k].size / 4; i++) { v = i * m; memcpy(b[k].at + i * 4ul, &v, 4); }
+		} else if (!strcmp(w[0], "same") && n == 5) {
+			same(buffer(w[1]), value(w[2], 0), 0, 1, 0, value(w[3], 0), value(w[4], 0));
+		} else if (!strcmp(w[0], "row") && n == 8) {
+			same(buffer(w[1]), value(w[2], 0), value(w[3], 0), value(w[4], 0), value(w[5], 0), value(w[6], 0), value(w[7], 0));
+		} else if (!strcmp(w[0], "equal") && n == 4) {
+			int k = buffer(w[1]), o = buffer(w[2]);
+			uint64_t size = value(w[3], 0), i = 0, wrong = 0, first = 0;
+			if (size > b[k].size || size > b[o].size) stop("behind the buffer", k);
+			for (; i < size; i += 4) if (memcmp(b[k].at + i, b[o].at + i, 4) && !wrong++) first = i;
+			if (wrong) printf("gpurun: line %d: %llu words differ, first at 0x%llx\n", line, wrong, first);
+			bad += wrong != 0;
 		} else if (!strcmp(w[0], "words") || !strcmp(w[0], "bytes") || !strcmp(w[0], "expect")) {
 			int k = buffer(w[1]), hex = w[0][0] == 'b';
 			uint64_t at = n > 2 ? value(w[2], 0) : 0;

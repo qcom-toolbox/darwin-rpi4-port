@@ -1,0 +1,26 @@
+darwin-rpi4 M14: programs may use the addresses that are kept free for Apple's GPUs
+
+xnu reserves 64 GB to 448 GB in every program ("GPU Carveout"). The Pi has no Apple GPU, and with 4 KB pages its
+programs have 512 GB instead of 128 TB. WebKit (JavaScriptCore's Gigacage) reserves
+128 GB in one piece, found at most 64 GB, and ended every page process of Safari.
+
+--- a/xnu/osfmk/arm64/machine_routines.c
++++ b/xnu/osfmk/arm64/machine_routines.c
+@@ -193,11 +193,17 @@
+  * (pre-mapped) in each user address space.
+  */
+ static const struct vm_reserved_region vm_reserved_regions[] = {
++	/*
++	 * darwin-rpi4 M14: no Apple GPU on this board, and with 4 KB pages a program has 512 GB of addresses in all.
++	 * With these 384 GB reserved, the largest free piece is 64 GB; WebKit's Gigacage asks for 128 GB and aborts.
++	 */
++#if !defined(ARM64_BOARD_CONFIG_BCM2711)
+ 	{
+ 		.vmrr_name = "GPU Carveout",
+ 		.vmrr_addr = MACH_VM_MIN_GPU_CARVEOUT_ADDRESS,
+ 		.vmrr_size = (vm_map_size_t)(MACH_VM_MAX_GPU_CARVEOUT_ADDRESS - MACH_VM_MIN_GPU_CARVEOUT_ADDRESS)
+ 	},
++#endif
+ 	/*
+ 	 * Reserve the virtual memory space representing the commpage nesting region
+ 	 * to prevent user processes from allocating memory within it. The actual

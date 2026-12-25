@@ -1,5 +1,8 @@
 # M15: network and login on the XNU desktop
 
+**State 2026-12-25: automatic login, Ethernet and SSH work on the real Pi 4.** The Wi-Fi driver loads there and the chip answers;
+no network has been joined yet.
+
 Goal: the desktop appears without typing a password, Ethernet works through XNU's own settings, then Wi-Fi.
 Remote login (SSH) also ends the need for a serial cable and for carrying the drive to the PC.
 
@@ -46,7 +49,9 @@ The chip is a CYW43455 on SDIO. **Our kernel already talks to it on the real Pi*
 The job `darwin-rpi4.wifi` waits for en0, loads the kexts and runs `pie-wifi watch`, which joins the stored networks.
 
 - To XNU it is another Ethernet-like interface. `airportd` and CoreWLAN speak to Apple's own drivers only, so the
-  Wi-Fi menu and settings will not see it (assumption, to be checked). In Terminal: `sudo /usr/local/sbin/pie-wifi join NAME`
+  Wi-Fi menu and settings will not see it (assumption, to be checked). In a root shell: `/usr/local/sbin/pie-wifi join NAME`
   asks for the password and stores the derived key, not the password.
+- `sudo` does not work yet: 7-Zip, which unpacked the system, drops the setuid and setgid bits. Apple's image has them on 20
+  files (ps, top, su, sudo, login, newgrp, at and its relatives, crontab, quota, write, traceroute, authopen, ...).
 - WPA3-only networks will not work; WPA2 and mixed ones should.
 - QEMU has no such chip: the driver can be loaded there, but only the Pi can show that it works.

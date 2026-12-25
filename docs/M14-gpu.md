@@ -34,6 +34,8 @@ From Linux's v3d_regs.h, v3d_irq.c, v3d_sched.c, v3d_gem.c and Mesa's v3d_tfu.h:
 | cache cleaning | wait for the last flush first (GFXH-1897) | not needed |
 | packets, shader code, texture and sampler records | `V3D_VERSION` 42 in Mesa | 71 |
 
+Measured on the Pi (2026-12-25): the copy unit moves 156 to 229 MB/s, a render job that loads and stores 960 MB/s.
+
 So the kernel side needs new register numbers and another power sequence. The plug-in needs Mesa's other set of packets,
 shader records and limits. Where the Pi 5 driver copies a finished picture to the screen with the copy unit, the Pi 4
 needs another way, since its unit cannot write plain rows: a render job that loads and stores, or the display reading
@@ -45,9 +47,9 @@ Each step is tested before the next one starts. "Pi" steps need the real board.
 
 | | Step | Test |
 |---|---|---|
-| G1 | Power, identity, address translation, copies (kernel) | Pi: `sysctl kern.v3dtest=1`, `=2` |
-| G2 | A forbidden memory access is stopped, the GPU is reset and works again | Pi: `sysctl kern.v3dtest=3` |
-| G3 | Jobs from programs (`userland/gpurun`): a copy, a cleared picture, a small compute program | QEMU: calls and memory without a GPU (`v3d=2`). Pi: gpurun scripts |
+| G1 | Power, identity, address translation, copies (kernel). **Passed on the Pi, 2026-12-25** | Pi: `sysctl kern.v3dtest=1`, `=2` |
+| G2 | A forbidden memory access is stopped, the GPU is reset and works again. **Passed on the Pi, 2026-12-25** | Pi: `sysctl kern.v3dtest=3` |
+| G3 | Jobs from programs (`userland/gpurun`): a copy, a cleared picture (**both pass on the Pi, 2026-12-25**), a small compute program | QEMU: calls and memory without a GPU (`v3d=2`). Pi: gpurun scripts |
 | G4 | A triangle: vertex and fragment programs compiled on the PC by Mesa for 4.2 | Pi: gpurun script, picture compared |
 | G5 | The queue of the Pi 5 driver: waiting by interrupt, several clients, surfaces, buffers without a fixed number | QEMU: calls. Pi: many jobs, timing |
 | G6 | Mesa 26.3.2 and LLVM built for XNU; the plug-in with 4.2's packets | PC: every shader of the desktop compiles for 4.2 |

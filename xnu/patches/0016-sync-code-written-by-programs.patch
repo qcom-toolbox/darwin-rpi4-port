@@ -1,0 +1,135 @@
+darwin-rpi4 M14: code that a program writes is what runs
+
+Programs that make code while they run (JavaScript first of all) call sys_icache_invalidate. Apple's version relies on
+an instruction cache that sees new data by itself. On the Pi's Cortex-A72 the old code ran: 58,553 of 64,000 calls of
+userland/jittest, none with the data cache written out first. Now the kernel does both steps.
+
+--- a/xnu/osfmk/arm64/sleh.c
++++ b/xnu/osfmk/arm64/sleh.c
+@@ -162,6 +162,9 @@
+ static void handle_mach_continuous_time_trap(arm_saved_state_t *);
+ 
+ static void handle_msr_trap(arm_saved_state_t *state, uint64_t esr);
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++static bool a72_user_cache_op(arm_saved_state_t *state, uint64_t esr);
++#endif
+ #if __has_feature(ptrauth_calls)
+ static void handle_pac_fail(arm_saved_state_t *state, uint64_t esr) __dead2;
+ static inline uint64_t fault_addr_bitmask(unsigned int bit_from, unsigned int bit_to);
+@@ -952,6 +955,11 @@
+ 		break;
+ 
+ 	case ESR_EC_MSR_TRAP:
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++		if (a72_user_cache_op(state, esr)) {
++			break;
++		}
++#endif
+ 		handle_msr_trap(state, esr);
+ 		break;
+ /**
+@@ -2843,6 +2851,82 @@
+ 	saved_state64(state)->x[0] = now;
+ }
+ 
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++/*
++ * darwin-rpi4 M14: cache instructions of programs (SCTLR_EL1.UCI is off, see proc_reg.h).
++ *
++ * After writing code, XNU's sys_icache_invalidate only drops old lines from the instruction cache (IC IVAU). On
++ * Apple's CPUs that is enough. The Cortex-A72 fetches instructions from behind the data cache, so the new code has to
++ * be written out first (DC CVAU); otherwise the old code runs. JavaScript in Safari died of it at once.
++ */
++static void
++a72_user_cache_lines(uint64_t va, uint64_t lines, uint32_t crm)         /* all in one page */
++{
++	pmap_paddr_t pa = mmu_uvtop(va);
++	char c;
++
++	if (pa == 0 && copyin(va, &c, sizeof(c)) == 0) {
++		pa = mmu_uvtop(va);
++	}
++	if (pa == 0 || !pmap_valid_page((ppnum_t)atop(pa))) {
++		return;         /* nothing there, so nothing in the caches either */
++	}
++	/* By the kernel's own address: this CPU's caches go by physical addresses (CTR_EL0.L1Ip is PIPT). */
++	const vm_offset_t from = phystokv(pa) & ~63ul, to = from + lines * 64;
++	for (vm_offset_t a = from; a < to; a += 64) {
++		switch (crm) {
++		case 10: __asm__ volatile ("dc cvac, %0" :: "r"(a)); break;
++		case 14: __asm__ volatile ("dc civac, %0" :: "r"(a)); break;
++		default: __asm__ volatile ("dc cvau, %0" :: "r"(a)); break;
++		}
++	}
++	__asm__ volatile ("dsb ish");
++	if (crm == 5) {
++		for (vm_offset_t a = from; a < to; a += 64) {
++			__asm__ volatile ("ic ivau, %0" :: "r"(a));
++		}
++		__asm__ volatile ("dsb ish; isb");
++	}
++}
++
++static bool
++a72_user_cache_op(arm_saved_state_t *state, uint64_t esr)
++{
++	/* sys_icache_invalidate's loop from the trapped instruction on. x9: address, x10: minus the lines to go. */
++	static const uint32_t loop[] = {
++		0xd50b7529, 0x91010129, 0xf1000442, 0x54000081,         /* ic ivau, x9; add x9, x9, #64; subs x2; b.ne */
++	}, next[] = { 0xb100054a, 0x54ffff01 };                         /* adds x10, x10, #1; b.ne */
++	const uint32_t iss = (uint32_t)ESR_ISS(esr), rt = (iss >> 5) & 31, crm = (iss >> 1) & 15;
++	uint32_t code[9];
++
++	/* SYS #3, C7, CRm, #1, Xt: IC IVAU (5), DC CVAC (10), DC CVAU (11), DC CIVAC (14) */
++	if ((iss & ~(31u << 5 | 15u << 1)) != (1u << 20 | 1u << 17 | 3u << 14 | 7u << 10) ||
++	    !(crm == 5 || crm == 10 || crm == 11 || crm == 14) ||
++	    !is_saved_state64(state) || PSR64_IS_KERNEL(get_saved_state_cpsr(state))) {
++		return false;
++	}
++	arm_saved_state64_t *s = saved_state64(state);
++	uint64_t va = rt == 31 ? 0 : rt == 30 ? get_saved_state_lr(state) : rt == 29 ? get_saved_state_fp(state) : s->x[rt];
++	va &= (1ull << 56) - 64;                                        /* without the tag; the start of the line */
++
++	if (crm == 5 && rt == 9 && (int64_t)s->x[10] < -1 &&
++	    copyin(get_saved_state_pc(state), code, sizeof(code)) == 0 &&
++	    memcmp(code, loop, sizeof(loop)) == 0 && memcmp(&code[7], next, sizeof(next)) == 0) {
++		uint64_t left = MIN(-s->x[10], 64 * PAGE_SIZE / 64), done = 0;  /* not too long at once */
++		while (done < left) {
++			uint64_t n = MIN(left - done, (PAGE_SIZE - ((va + done * 64) & PAGE_MASK)) / 64);
++			a72_user_cache_lines(va + done * 64, n, crm);
++			done += n;
++		}
++		s->x[9] += (done - 1) * 64;
++		s->x[10] += done - 1;
++	} else {
++		a72_user_cache_lines(va, 1, crm);
++	}
++	add_saved_state_pc(state, 4);
++	return true;
++}
++#endif /* ARM64_BOARD_CONFIG_BCM2711 */
+ 
+ __attribute__((noreturn))
+ static void
+--- a/xnu/osfmk/arm64/proc_reg.h
++++ b/xnu/osfmk/arm64/proc_reg.h
+@@ -778,8 +778,18 @@
+ 
+ #define SCTLR_OTHER            0
+ 
++/*
++ * darwin-rpi4 M14: on the Cortex-A72 the kernel does the cache instructions of programs, because Apple's libraries leave
++ * out a step that this CPU needs (a72_user_cache_op in sleh.c).
++ */
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++#define SCTLR_UCI_DEFAULT      0
++#else
++#define SCTLR_UCI_DEFAULT      SCTLR_UCI_ENABLED
++#endif
++
+ #define SCTLR_EL1_REQUIRED \
+-	(SCTLR_RESERVED | SCTLR_UCI_ENABLED | SCTLR_nTWE_WFE_ENABLED | SCTLR_DZE_ENABLED | \
++	(SCTLR_RESERVED | SCTLR_UCI_DEFAULT | SCTLR_nTWE_WFE_ENABLED | SCTLR_DZE_ENABLED | \
+ 	 SCTLR_I_ENABLED | SCTLR_SED_DISABLED | SCTLR_CP15BEN_ENABLED | SCTLR_BT_DEFAULT | \
+ 	 SCTLR_SA0_ENABLED | SCTLR_SA_ENABLED | SCTLR_C_ENABLED | SCTLR_M_ENABLED |        \
+ 	 SCTLR_EPAN_DEFAULT | SCTLR_EIS_DEFAULT | SCTLR_EOS_DEFAULT | SCTLR_DSSBS_DEFAULT | \
