@@ -1,0 +1,40 @@
+V3D 4.2: programs that read an 8-bit target from the tile buffer read half floats.
+
+--- a/mfv3d_shader.c
++++ b/mfv3d_shader.c
+@@ -1081,6 +1081,24 @@
+                              bool depth_only, uint32_t tex_32bit_mask, const enum mf_format *rt_formats,
+                              uint32_t nrt, struct mf_render_pipeline *out, FILE *log);
+ 
++#if V3D_VERSION < 71
++/* The fragment shader reads this target from the tile buffer. */
++static bool reads_target(nir_shader *s, uint32_t rt) {
++    nir_foreach_function_impl(impl, s) {
++        nir_foreach_block(block, impl) {
++            nir_foreach_instr(instr, block) {
++                if (instr->type != nir_instr_type_intrinsic) continue;
++                nir_intrinsic_instr *in = nir_instr_as_intrinsic(instr);
++                if (in->intrinsic == nir_intrinsic_load_tlb_color_brcm &&
++                    (!nir_src_is_const(in->src[0]) || nir_src_as_uint(in->src[0]) == rt))
++                    return true;
++            }
++        }
++    }
++    return false;
++}
++#endif
++
+ /* Format the FS key describes a general target with (the tile buffer holds
+  * RGBA for BGRA targets: the load/store packets swap). */
+ /* is_uint: integers of either sign, which take 32-bit writes as they are */
+@@ -1357,6 +1375,10 @@
+                 rt_formats[i] == MF_FORMAT_BGRA8_UNORM || rt_formats[i] == MF_FORMAT_R8_UNORM ||
+                 rt_formats[i] == MF_FORMAT_RG8_UNORM)
+                 fk.f32_color_rb |= 1u << i;
++#if V3D_VERSION < 71
++            /* Measured on a Pi 4: a 32-bit read of an 8-bit target gives its raw bytes, not floats. */
++            if (!f32 && !uint_ && ((ms && ms->soft_blend) || reads_target(fs, i))) fk.f32_color_rb &= ~(1u << i);
++#endif
+         }
+     }
+     if (ms && ms->soft_blend) {

@@ -1669,3 +1669,25 @@ Two mistakes on the way: the dry run said nothing in its identity registers, so 
 | idle with both | 0.93 s | 11.0 s |
 | ten times from one to the other | 5.93 s | 16.4 s |
 | both closed | 2.37 s | 5.4 s |
+
+## 2026-12-25, 23:35 to 24:00: The GPU draws XNU's login screen on the real Pi, with black boxes
+
+**Written to the Pi** over the network, with the owner's OK, all read back: kernel dbee9722... (bundle d3022559... as xnu-u3.bundle; f4671357... is now xnu-u3-prev.bundle), the plug-in (ab39fd48...) and `wsnogpu.dylib`. The boot arguments are as before, so the CPU draws.
+
+**First start:** the desktop came, but the Dock only started about 4 1/2 minutes after the start, not after 2. WindowServer and loginwindow were waiting with little processor time. Cause not known; the kernel extensions' folder had changed, which may be it. The next start will tell.
+
+**Tests with the installed plug-in, before the switch:** gpuqueue, queue and device pass, picture has its digest 1429ac7e again. Metal finds "Broadcom VideoCore VI (V3D 4.2.14)" by itself.
+
+**`sysctl kern.macgpu=1; killall -HUP WindowServer`:** WindowServer started with the GPU and stayed up for the 9 minutes until it was switched back. No fault from the GPU driver. The login screen has the desktop picture, user icon, name and menu bar items in the right places and colours. **Wrong:** clock, date, password field and the line below it stand in black boxes, the text in dark grey.
+
+**Cause (measured with tests/metal/behind.m, new):** these elements are translucent, their programs read the pixel they draw onto (`[[color(0)]]`, from the tile memory). The plug-in reads 8-bit targets as 32-bit floats, which is made for V3D 7.1. V3D 4.2 hands over the raw bytes instead, so the program works with garbage and writes it back, also where there is no text. With the installed plug-in 24 of 102 cases fail: all 24 that read 8-bit targets (RGBA8, BGRA8) from the tile memory. sRGB, RGB10A2, RGBA16F, BGR10_XR, reading as a texture and compute copies are right.
+
+**Fix:** graphics/v3d/0003-read-8-bit-targets-as-half-v3d-4.2.patch: programs that read such a target, or blend in the program, use half floats. Plug-in 4917aa49..., tried from /tmp: **102 of 102 cases pass**; queue, grid_size, mip_views, readers, pressure and picture as before.
+
+**Not tested:** that this makes the login screen right. That needs the corrected plug-in in its place on the drive. From the picture drawn by the CPU, the boxes are exactly the translucent elements.
+
+**Back to the CPU:** `sysctl kern.macgpu=0; killall -HUP WindowServer` works on the Pi, its login screen is right. The Pi was left like this; `macgpu=1` is not in cmdline.txt.
+
+WindowServer's processor time with the CPU drawing, kernel dbee9722..., when the Pi had calmed down after the login: idle 0.42 s in 11.0 s, two apps opened 12.37 s in 14.6 s, idle with them 1.36 s in 10.9 s, to and fro 6.45 s in 17.9 s, closed 2.53 s in 5.4 s. That is about the same as with the kernel before. With the GPU only the login screen at rest was measured: 0.10 s in 10 s.
+
+The clock was right this time, without help.
