@@ -1444,3 +1444,10 @@ The new files start on the Pi (the owner: "it works"); its serial line has carri
 **Known and unchanged:** applekeystored, kmutil and analyticsd die at the start; opendirectoryd died once in one run and was started again (first seen on the 23rd).
 
 **Regression** with the rebuilt QEMUs (network slot) and the changed run-raspi4b.sh: M1, M8a 9, M8rw 6, M8c 7; M8b 6 when run alone. Before that M8b and M8a each panicked once with a "Ticket spinlock timeout" whose lock was already free: the overloaded PC, known since M13. run-m8-suite.sh now runs in pairs when less than 11 GB of memory is free. The kernel is the same as on the 24th, so U2, U3 and pairtest were not repeated.
+
+**Written to the Pi's drive (2026-12-25, 09:46; the owner's go-ahead).** Not started on the Pi yet.
+- Behind a USB hub at USB 2 speed the drive's adapter (ASM1153E) dropped out 27 times in 25 minutes and the copy ran at a few MB/s. Reading in 512 KB steps did not help (change taken back). Plugged in again it came up at USB 3 speed: 28000 MiB in 82 s, no dropouts.
+- The Pi had been switched off without shutting down: XNU replayed the journal on the copy, fsck_hfs then said "appears to be OK". install.sh: DONE, clean halt (raspi4b-20261225T082807Z-950.log).
+- That state started in QEMU before the write (raspi4b-20261225T083351Z-916.log): desktop without typing after about 10 minutes, SSH login with the Pi's own new key, en0 with an address, https 200, both kexts loaded.
+- First start of that run: panic, "exec of /sbin/launchd failed, errno 2". The copy has two HFS+ partitions and the kernel had taken PiUpdate as its root. Only in the test: the Pi's bundle says rd=disk0s4. Noted in pi-root-update.sh.
+- `-Write`: 56 places, 7,471,104 bytes; the drive was as copied, all places written and read back.

@@ -4,7 +4,8 @@
 #   pi-root-update.sh prepare COPY.img TREE       (root, Ubuntu-26.04) TREE becomes a second partition, 64 MiB
 #   pi-root-update.sh changes COPY.img OVERLAY.qcow2 OUT        writes OUT.idx and OUT.dat
 # In between, in the other WSL distro, single-user mode on an overlay (qemu-img create -f qcow2 -F raw -b COPY.img ...):
-# tests/qemu/pi-root-update-input.txt.
+# tests/qemu/pi-root-update-input.txt. Name the root in the boot arguments (EXTRA="-s rd=disk0s1"): there are two HFS+
+# partitions now, and the kernel takes whichever turns up first.
 set -euo pipefail
 MB=28000 U=64
 HFSPLUS=${HFSPLUS:-/root/opt/libdmg-hfsplus/bin/hfsplus}
