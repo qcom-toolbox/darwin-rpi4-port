@@ -1,0 +1,45 @@
+What the plug-in says about itself, for V3D 4.2: its name and the largest texture.
+
+--- a/plugin/device.inc
++++ b/plugin/device.inc
+@@ -192,12 +192,15 @@
+     return sArch;
+ }
+ - (NSString *)vendorName { return [NSString stringWithUTF8String:"Broadcom"]; }
+-- (NSString *)familyName { return [NSString stringWithUTF8String:"VideoCore VII"]; }
++- (NSString *)familyName {
++    return [NSString stringWithUTF8String:V3D_VERSION == 42 ? "VideoCore VI" : "VideoCore VII"];
++}
+ - (NSString *)productName {
+-    if (!gDev.ver) return [NSString stringWithUTF8String:"Broadcom VideoCore VII"];
++    if (!gDev.ver)
++        return [NSString stringWithUTF8String:V3D_VERSION == 42 ? "Broadcom VideoCore VI" : "Broadcom VideoCore VII"];
+     char name[80];
+-    snprintf(name, sizeof(name), "Broadcom VideoCore VII (V3D %u.%u.%u)", gDev.ver / 10, gDev.ver % 10,
+-             gDev.iprev);
++    snprintf(name, sizeof(name), "Broadcom VideoCore %s (V3D %u.%u.%u)", V3D_VERSION == 42 ? "VI" : "VII",
++             gDev.ver / 10, gDev.ver % 10, gDev.iprev);
+     return [NSString stringWithUTF8String:name];
+ }
+ /* Such an attachment can be cleared and tested but not loaded or stored here (rp_zs_attachment), and an
+@@ -581,7 +584,8 @@
+ #define RV_MAX_TEX_DIM 4096u
+ /* plain 2D textures without multisampling: what Mesa's v3d_nonmsaa_texture_size_limit reports. Geekbench's
+  * RAW test needs 4208 x 3122; MetalPerformanceShaders retries a refused temporary texture without end. */
+-#define RV_MAX_TEX_DIM_2D 7680u
++/* what can be drawn into: V3D_MAX_FRAMEBUFFER_SIZE of Mesa */
++#define RV_MAX_TEX_DIM_2D (V3D_VERSION == 42 ? 4096u : 7680u)
+ #define RV_MAX_TEX_DIM_3D 2048u
+ #define RV_MAX_TEX_LAYERS 2048u
+ static const char *rv_tex_size_refusal(id desc, char *buf, size_t n) {
+--- a/plugin/surfaces.inc
++++ b/plugin/surfaces.inc
+@@ -537,7 +537,7 @@
+     return (uint64_t)(uintptr_t)self;
+ }
+ - (NSString *)name {
+-    return [NSString stringWithUTF8String:"broadcom_v3d71"];
++    return [NSString stringWithUTF8String:V3D_VERSION == 42 ? "broadcom_v3d42" : "broadcom_v3d71"];
+ }
+ @end
+ 

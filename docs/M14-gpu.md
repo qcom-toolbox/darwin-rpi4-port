@@ -16,9 +16,9 @@ Goal: WindowServer and programs draw with the GPU instead of the CPU. The owner 
 - **QEMU has no V3D**: everything about the GPU itself can only be tested on the real Pi.
 - Metal of XNU 26.5 finds a driver as 27.2.1 does: a kernel service with the properties `MetalPluginName` and
   `MetalPluginClassName`, and a bundle of that name in `/Library/GPUBundles` or `/System/Library/Extensions` (both
-  properties and both paths are in 26.5's Metal framework). Not tried yet.
+  properties and both paths are in 26.5's Metal framework). Not tried yet: the test programs load the plug-in themselves.
 - The plug-in of ProjectMalum declares what it uses of Foundation and Metal itself, so it needs none of Apple's headers. It
-  needs LLVM as static libraries for XNU: source, 171 MB, not downloaded.
+  needs LLVM as static libraries for XNU: 23.1.7, built by `graphics/metal/build.sh llvm`.
 
 ## V3D 4.2 beside 7.1
 
@@ -53,9 +53,9 @@ Each step is tested before the next one starts. "Pi" steps need the real board.
 | G2 | A forbidden memory access is stopped, the GPU is reset and works again. **Passed on the Pi, 2026-12-25** | Pi: `sysctl kern.v3dtest=3` |
 | G3 | Jobs from programs (`userland/gpurun`): a copy, a cleared picture (**both pass on the Pi, 2026-12-25**), small compute programs (**pass on the Pi, 2026-12-25, in ProjectMalum's own test**) | QEMU: calls and memory without a GPU (`v3d=2`). Pi: gpurun scripts, `v3dtest` |
 | G4 | A triangle: vertex and fragment programs compiled on the PC by Mesa for 4.2. **Passed on the Pi, 2026-12-25: triangle, depth, texture, no pixel wrong** | Pi: gpurun script, picture compared |
-| G5 | The queue of the Pi 5 driver: waiting by interrupt, several clients, surfaces, buffers without a fixed number. **Written, its calls pass in QEMU (2026-12-25); not on the Pi yet**. Open: several clients without root | QEMU: `gpuqueue dry` with `v3d=3`. Pi: `gpuqueue`, `sysctl kern.v3dtest=4` |
-| G6 | Mesa 26.3.2 and LLVM built for XNU; (Mesa: **runs on the Pi, 2026-12-25**; LLVM: source not downloaded) the plug-in with 4.2's packets | PC: the desktop's shaders compile for 4.2 (**251 of 271, 2026-12-25**, `graphics/build.sh air`) |
-| G7 | The plug-in in a test program | Pi: clear, triangle, texture, blur, compute through Metal |
+| G5 | The queue of the Pi 5 driver: waiting by interrupt, several clients, surfaces, buffers without a fixed number. **Works on the Pi, 2026-12-25, except a surface the CPU has just written; corrected in kernel 3deca0cd..., which is not on the Pi yet**. Open: several clients without root | QEMU: `gpuqueue dry` with `v3d=3`. Pi: `gpuqueue`, `sysctl kern.v3dtest=4` |
+| G6 | Mesa 26.3.2 and LLVM built for XNU; the plug-in with 4.2's packets. **Built and running on the Pi, 2026-12-25** | PC: the desktop's shaders compile for 4.2 (**251 of 271, 2026-12-25**, `graphics/build.sh air`) |
+| G7 | The plug-in in a test program. **Passed on the Pi, 2026-12-25: 6 of 7 tests of ProjectMalum and a picture; the 7th needs instructions that 4.2 does not have** | Pi: clear, triangle, texture, blur, compute through Metal |
 | G8 | WindowServer on the GPU; `wsnogpu` stays as the way back | Pi: desktop, processor load before and after |
 | G9 | Programs, then speed | Pi |
 

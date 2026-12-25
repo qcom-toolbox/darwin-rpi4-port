@@ -1590,3 +1590,42 @@ So filling the whole screen once takes a sixth of the 16.7 ms of a picture at 60
 - Not tested: that a user other than root is still refused. `su` does not work in single-user mode. To be done on the Pi over SSH.
 - Not tested with this kernel: the whole desktop. It ran with 85e97b27..., from which this one differs only in the GPU driver and one added function of the surface driver.
 - **Not on the Pi yet.** The interrupt and real jobs in the queue can only be tested there.
+
+## 2026-12-25, late: the job queue on the real Pi, and Metal on its GPU
+
+**Kernel ef51af9c... is on the Pi** (bundle f4671357... as xnu-u3.bundle, kernel 6f4179fd... stays as xnu-u3-prev.bundle; written over the network with the owner's OK, read back). It starts in about 2 minutes to the desktop. Safari shows a page.
+- `kern.v3dtest` 1 to 4 pass (tests/hw/logs/run-20261225T204135.log): 200 jobs in 50.5 ms with 141 interrupts, so **the interrupt works**. Copies now 2303 MB/s; 156 to 229 were measured before.
+- ProjectMalum's test of its layer passes over the queue, 0 jobs failed. Its times are about the same as before.
+- A user other than root is refused (0xe00002c1), over SSH.
+- **One check of gpuqueue fails, only on the real Pi:** after 16 copies into a surface of XNU 1456 to 1568 pixels are wrong, all of them 0. These are zeros that were still in the CPU's cache and were written to memory on top of the GPU's pixels. With the caches cleaned before the first job it passes, 3 of 3. So `import()` now does that: kernel **3deca0cd...**. QEMU has no caches, so **the correction itself is not tested yet**; it needs that kernel on the Pi.
+- Kernel 3deca0cd... in QEMU: M8a 9, M8rw 6, M8b 6, M8c 7, gpuqueue 21 of 21; XNU single-user 25 of 25, no panic.
+
+**Metal works on the Pi 4's GPU.** ProjectMalum's plug-in, changed for V3D 4.2 (graphics/metal/*.patch) and built on this PC with LLVM 23.1.7 (graphics/metal/build.sh). The test programs load it themselves, as root. Metal source is compiled by Apple's compiler service on the Pi, then by the plug-in for the GPU. Each test compares all values.
+
+| Test of ProjectMalum (`tests/pi`) | Result on the Pi |
+|---|---|
+| queue: 4 pictures of 512x512 and 2 compute jobs in each round | 0 wrong, 5.4 ms a round |
+| grid_size: what a compute program is told about its grid | 12 of 12 |
+| mip_views: one texture through two samplers | 0 wrong |
+| pressure: 192 values alive at once | 0 wrong; 2.2 to 4.7 s for the first, 1.3 ms for the second picture |
+| readers: many passes that share a texture or a buffer | 0 wrong |
+| capabilities, with the Pi 4's name and limit of 4096 | 5 of 5 |
+| arithmetic | **fails**: "ballot" cannot be encoded for 4.2, as for some of XNU's shaders before |
+
+`tests/metal/picture.m`, 1280x720: sky, seven cubes with texture, mipmaps, depth and light, a blur, and a translucent panel over it. It looks right (docs/images/metal-on-the-pi4.png), and the first picture comes out the same again after 40 others.
+
+| Part | Time |
+|---|---|
+| sky and cubes | 5.8 ms |
+| blur of the whole picture, 25 texels in each direction | 130 ms |
+| panel | 7.0 ms |
+| all | 147 ms |
+
+- The blur reads 46 million texels, about 350 million a second. That this is the texture unit's limit is a guess, not measured. A desktop has to blur smaller copies. How XNU does it here will be seen in G8.
+- `commit` returns only when the GPU is done: for programs the plug-in works that way (its own comments say so).
+- Apple's compiler service needs 30 s for this program's source. XNU's own programs bring theirs translated already.
+- The plug-in uses the checksums of its 29 fixed programs; those for 4.2 are in graphics/metal/programs.sha256.
+
+**Not done:** XNU does not use the plug-in yet, so the desktop and Safari still draw with the CPU. For that the kernel has to announce the GPU to Metal, the plug-in needs a second half for arm64e programs, and the display has to take the finished pictures (G8). The queue is still only for root.
+
+**The Pi's clock was 42 hours behind after the restart.** It has no battery clock, and XNU's time service had not set it 24 minutes after the start, though `sntp time.apple.com` gets an answer. Not solved. Websites' certificates can fail because of it.

@@ -7,7 +7,6 @@
 #include <objc/NSObject.h>
 #include <objc/objc.h>
 #include <objc/runtime.h>
-#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,8 +23,14 @@ static inline NSRange NSMakeRange(NSUInteger at, NSUInteger n) { return (NSRange
 + (instancetype)stringWithUTF8String:(const char *)s;
 + (instancetype)stringWithFormat:(NSString *)format, ...;
 - (BOOL)isEqualToString:(NSString *)other;
+- (BOOL)containsString:(NSString *)other;
+- (BOOL)hasPrefix:(NSString *)start;
+- (BOOL)hasSuffix:(NSString *)end;
 @end
-@interface NSConstantString : NSString
+@interface NSMutableString : NSString
++ (instancetype)stringWithString:(NSString *)s;
+- (void)appendString:(NSString *)s;
+- (void)appendFormat:(NSString *)format, ...;
 @end
 @interface NSError : NSObject
 @property(readonly) NSString *localizedDescription, *domain;
@@ -33,6 +38,7 @@ static inline NSRange NSMakeRange(NSUInteger at, NSUInteger n) { return (NSRange
 @end
 @interface NSArray<T> : NSObject
 @property(readonly) NSUInteger count;
++ (instancetype)arrayWithObjects:(const T *)objects count:(NSUInteger)n;
 - (T)objectAtIndexedSubscript:(NSUInteger)i;
 @end
 @interface NSURL : NSObject
