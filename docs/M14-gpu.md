@@ -56,7 +56,7 @@ Each step is tested before the next one starts. "Pi" steps need the real board.
 | G5 | The queue of the Pi 5 driver: waiting by interrupt, several clients, surfaces, buffers without a fixed number. **Works on the Pi, 2026-12-25, except a surface the CPU has just written; corrected in kernel 3deca0cd..., which is not on the Pi yet**. Open: several clients without root | QEMU: `gpuqueue dry` with `v3d=3`. Pi: `gpuqueue`, `sysctl kern.v3dtest=4` |
 | G6 | Mesa 26.3.2 and LLVM built for XNU; the plug-in with 4.2's packets. **Built and running on the Pi, 2026-12-25** | PC: the desktop's shaders compile for 4.2 (**251 of 271, 2026-12-25**, `graphics/build.sh air`) |
 | G7 | The plug-in in a test program. **Passed on the Pi, 2026-12-25: 6 of 7 tests of ProjectMalum and a picture; the 7th needs instructions that 4.2 does not have** | Pi: clear, triangle, texture, blur, compute through Metal |
-| G8 | WindowServer on the GPU; `wsnogpu` stays as the way back. **On the real Pi, 2026-12-25: the login screen, but translucent parts stand in black boxes. Cause found and fixed in a test (102 of 102 cases), the corrected plug-in is not on the drive yet. Switched off by default** | Pi: desktop, processor load before and after |
+| G8 | WindowServer on the GPU; `wsnogpu` stays as the way back. **On the real Pi, 2026-12-26: the login screen is the same as the one drawn by the CPU. The desktop after the login has not been seen yet. Switched off by default** | Pi: desktop, processor load before and after |
 | G9 | Programs, then speed | Pi |
 
 ## How XNU gets to the GPU (G8)

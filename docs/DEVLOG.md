@@ -1691,3 +1691,23 @@ Two mistakes on the way: the dry run said nothing in its identity registers, so 
 WindowServer's processor time with the CPU drawing, kernel dbee9722..., when the Pi had calmed down after the login: idle 0.42 s in 11.0 s, two apps opened 12.37 s in 14.6 s, idle with them 1.36 s in 10.9 s, to and fro 6.45 s in 17.9 s, closed 2.53 s in 5.4 s. That is about the same as with the kernel before. With the GPU only the login screen at rest was measured: 0.10 s in 10 s.
 
 The clock was right this time, without help.
+
+## 2026-12-26, 00:01 to 00:20: The GPU's login screen is the same as the CPU's
+
+**The corrected plug-in (4917aa49...) in its place on the Pi's drive**, with the owner's OK: the black boxes are gone, translucent text is right. Still wrong: faintly darker rectangles around clock, date and message (3.5 to 6 %), and the whole picture about 4 % too bright at the bottom left, about 10 % too dark at the top right.
+
+**Cause,** from the plug-in's own log of every draw:
+
+- WindowServer redraws only what changed. The first full picture was drawn while programs were still being compiled; until then the plug-in draws with approximations of its own. Those leave out or darken some blend modes ("darken", "lighten", a colour matrix over the background). The clock's rectangle was drawn again later and was then different from what is around it. It was the surroundings that were wrong. With Apple's own programs everywhere, only the rectangles matched the CPU's picture (clock: +0.3, +0.6, -0.6 of 255 on average), the rest did not until it was drawn anew.
+- Pictures below 64x64 that WindowServer draws into had no memory on the GPU. The shadows of short texts are that small (36x12), and their blur was left out.
+
+**Fix:** graphics/metal/0004-windowserver-with-apples-programs.patch. Apple's programs for everything, always wait for them, and GPU memory for every picture that is drawn into. The price is one wait: 70 programs in the first half minute, 3.4 s in all, 29 ms in the middle, the longest 904 ms.
+
+**Result on the real Pi** (the same build with logging, 08bd593d...): no draw refused, none by approximation. Compared with the CPU's picture: 98.5 % of the pixels are at most 3 of 255 apart; everything that is more than 8 apart lies in the clock, the date and the message, and the time was a different one.
+
+| Area, average red, green, blue | GPU before | GPU now | CPU |
+|---|---|---|---|
+| sky, top right | 114.4, 83.9, 176.7 | 126.6, 93.0, 196.4 | 126.1, 92.4, 195.8 |
+| green, bottom left | 131.4, 172.7, 33.8 | 126.5, 166.1, 33.0 | 126.2, 165.9, 32.2 |
+
+The release version (2e9067a3...), run from /tmp: behind 102 of 102, queue, grid_size, mip_views, readers, pressure without a mismatch, picture with its digest 1429ac7e.
