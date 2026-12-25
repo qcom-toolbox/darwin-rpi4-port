@@ -1,0 +1,11 @@
+#!/bin/sh
+# pie-netservice INTERFACE: waits for the interface, then has XNU make a network service for it (DHCP), unless it has
+# one. Without a service XNU leaves an interface switched off. The service stays in XNU's network settings.
+i=${1:?interface} n=0
+while [ $n -lt 60 ]; do
+	n=$((n + 1))
+	/sbin/ifconfig "$i" >/dev/null 2>&1 || { sleep 2; continue; }
+	/usr/sbin/networksetup -listnetworkserviceorder 2>/dev/null | /usr/bin/grep -q "Device: $i)" && { echo "pie-netservice: $i ready"; exit 0; }
+	/usr/sbin/networksetup -detectnewhardware >/dev/null 2>&1; sleep 2
+done
+echo "pie-netservice: no service for $i"; exit 0

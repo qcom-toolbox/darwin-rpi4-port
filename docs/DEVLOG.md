@@ -1413,3 +1413,34 @@ The owner's choice after the desktop: GPU first, then Ethernet and Wi-Fi. Plan, 
 
 **Written to the Pi's drive** (2026-12-24, 22:55, with the owner's go-ahead; only PIBOOT, not yet started on the Pi): american-pie.bin 687c4260..., xnu-u3.bundle 7541f30c... (kernel 344c1fb7...), config.txt 59735aa5... replaced; american-pie-m13.bin and xnu-u3-m13.bundle added: the pair that ran the desktop today. The new names because PIBOOT already had older files called american-pie-old.bin and xnu-u3-old.bundle. All 17 files checked, the five new ones also read without Windows' cache. What was there before is saved on the PC.
 - Windows resets the USB adapter (ASM1153E, UASP) now and then under load: 4 times during this write and check, 118 times since 2026-12-17. Every read-back so far was right.
+
+## 2026-12-25: M15 begins: automatic login, Ethernet, SSH and Wi-Fi for the XNU desktop
+
+The new files start on the Pi (the owner: "it works"); its serial line has carried only noise since about 23:20 on the 24th, so the GPU tests wait for SSH. Wishes: automatic login, Ethernet, Wi-Fi. Plan and sources: docs/M15-network.md. Everything below ran in QEMU, **not yet on the Pi**.
+
+**QEMU's Pi has a network card now:** build/qemu.sh `net_slot` (virtio-mmio at 0xfd590000, SPI 160), device tree by tests/qemu/net-dtb.sh. The driver class is VirtioMMIONet, from the same kext as the Pi's RPiGENET; loading, naming, addresses and everything above are what the Pi will run.
+- Our kextload, started by launchd in XNU 26.5: "result 0x0 (loaded)", en0 appears (raspi4b-20261224T230829Z-2033765.log).
+- **XNU leaves the card switched off, because nothing makes a network service for it.** `networksetup -detectnewhardware`, Apple's own tool, makes one ("Ethernet Adapter (en0)", DHCP). `pie-netservice` does this at boot, only when the interface has none.
+- **After that, all by itself at boot** (raspi4b-20261225T070941Z-1580.log and raspi4b-20261225T073126Z-2781.log): address 10.0.2.15 and DNS by DHCP, IPv6, ping, http and https (200, XNU's own curl), `sshd` switched on in launchd's disabled.plist, login as `pi` with a key made for this test only.
+
+**Automatic login** (tools/mac_autologin.py): the Dock starts with nothing typed (raspi4b-20261224T230829Z-2033765.log, raspi4b-20261225T070941Z-1580.log; in the second also its picture, and Dock and Finder running as `pi`; raspi4b-20261225T073126Z-2781.log, with the final update folder: Dock, wallpaper, both start-up jobs, after 12 minutes on the busy PC). The password file is 0600 root; `pi` cannot read it. It is scrambled, not encrypted: whoever has the drive can read it.
+
+**Wi-Fi driver** (build/wifi.sh: Blueberry Pie's piewifi 8c78e18f, 40 files of OpenBSD, firmware; about 3 MB, downloaded with the owner's go-ahead, all pinned and compared):
+- Builds for our kernel; all kernel symbols found. Its own tests against a simulated chip pass on the PC.
+- Loads in XNU 26.5 on our kernel: PIE80211Family and PIEbwfm "result 0x0 (loaded)", personality for SDIO 02d0:a9a6, the number the real Pi's chip gave (raspi4b-20261225T072749Z-1173.log).
+- `pie-wifi` uses XNU's PBKDF2 instead of OpenSSL's (userland/wifi/openssl/evp.h). Test vector of IEEE 802.11 (SSID "IEEE", passphrase "password"): f42c6fc5...a12e, right.
+- **QEMU has no such chip. Nothing is known yet about whether it connects;** only the Pi can show that.
+
+**Update for the Pi's XNU partition** without writing it anew (build/pi-root-update.ps1, tests/qemu/pi-root-update.sh, userland/update/install.sh): rehearsed from end to end on a copy of the root.
+- XNU in single-user mode installs on an overlay and shuts down ("CPU halted"); 57 places, 7.1 MB changed. The first try ended QEMU before the shutdown was through: `INPUT_END` in run-raspi4b.sh now waits for it.
+- `-Write` on a copy: all places written and read back; the copy is then identical to the overlay (qemu-img compare). A second `-Write` is refused, because the drive is no longer what the copy was.
+- Linux's fsck.hfsplus says "Volume header needs minor repair" of the result, and exactly the same of the untouched root, which XNU's own fsck calls OK. Journal empty, unmounted cleanly, catalogue and block map without complaint.
+
+**The PC was full.** A large build of the owner's ran in the same WSL memory (16 GB) at the same time.
+- Four emulated processors on a host with all cores taken hold each other up at the kernel's ticket locks (all four in hw_lck_ticket_contended). `cpus=1` or `cpus=2` avoids that.
+- At 00:16:58 Linux ended a java process of that build when memory ran out; this QEMU had 1.6 GB and 1.2 GB of swap then. run-raspi4b.sh now does not start with less than MEM_START (4000 MB), ends itself below MEM_STOP (2000 MB), and is the first one Linux ends. It did stop itself once on the 25th, in time.
+- WSL restarted overnight and emptied /tmp. The device trees for these tests are now in out/qemu-dtb. The one made anew has another checksum than the one of the 24th (06a9fa2c, not 86ab1b73); the old file is gone, so the difference is not known.
+
+**Known and unchanged:** applekeystored, kmutil and analyticsd die at the start; opendirectoryd died once in one run and was started again (first seen on the 23rd).
+
+**Regression** with the rebuilt QEMUs (network slot) and the changed run-raspi4b.sh: M1, M8a 9, M8rw 6, M8c 7; M8b 6 when run alone. Before that M8b and M8a each panicked once with a "Ticket spinlock timeout" whose lock was already free: the overloaded PC, known since M13. run-m8-suite.sh now runs in pairs when less than 11 GB of memory is free. The kernel is the same as on the 24th, so U2, U3 and pairtest were not repeated.

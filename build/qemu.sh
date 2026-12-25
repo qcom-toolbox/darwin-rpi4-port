@@ -106,7 +106,29 @@ sub(f, "    BCM2836ControlState *s = opaque;\n\n    if (offset == REG_GPU_ROUTE)
         s->route""")
 PY
 }
-more_ram; no_deadlock; chip_cpu; chip_timer
+# QEMU's raspi4b has no network card (the chip's GENET is not modelled). A slot for QEMU's own card, at an address and
+# interrupt the chip does not use (the chip model gives the interrupt lines to "peripherals"); only a device tree that names it (tests/qemu/net-dtb.sh) makes the kernel look there.
+net_slot() {
+python3 - "$B" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+def sub(a, b):
+    global s
+    assert s.count(a) == 1, a
+    s = s.replace(a, b)
+sub('#include "hw/arm/bcm2838.h"\n', '#include "hw/arm/bcm2838.h"\n#include "hw/core/sysbus.h"\n#include "hw/core/qdev.h"\n#include "hw/core/irq.h"\n')
+sub("    raspi_base_machine_init(machine, &soc->parent_obj);\n", """    raspi_base_machine_init(machine, &soc->parent_obj);
+
+    DeviceState *slot = qdev_new("virtio-mmio");
+    qdev_prop_set_bit(slot, "force-legacy", false);
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(slot), &error_fatal);
+    sysbus_mmio_map_overlap(SYS_BUS_DEVICE(slot), 0, 0xfd590000, 2);
+    sysbus_connect_irq(SYS_BUS_DEVICE(slot), 0, qdev_get_gpio_in(DEVICE(&soc->peripherals), 160));
+""")
+open(p, "w").write(s)
+PY
+}
+more_ram; no_deadlock; chip_cpu; chip_timer; net_slot
 make -j"$(nproc)"
 install -m 755 qemu-system-aarch64 "$PREFIX/bin/qemu-system-aarch64-pi4"
 
@@ -164,7 +186,7 @@ fast_io
 make -j"$(nproc)"
 install -m 755 qemu-system-aarch64 "$PREFIX/bin/qemu-system-aarch64-pi4f"
 restore
-more_ram; no_deadlock; chip_timer; fast_io
+more_ram; no_deadlock; chip_timer; net_slot; fast_io
 
 # A fourth binary for finding problems faster, NOT for acceptance: its A72 also has what Apple's arm64e code
 # uses (PAC, LSE, RCPC, FCMA, JSCVT, FP16, DotProd, crypto), so nothing traps into xnu/a72. PAC stays

@@ -1,0 +1,5 @@
+# In single-user mode on an overlay of the Pi's partition: replay the journal, check, install, leave a clean disk
+/sbin/fsck_hfs -fy /dev/rdisk0s1 2>&1 | tail -4
+/sbin/mount -uw /; mkdir -p /private/tmp/u; /sbin/mount_hfs -o rdonly /dev/disk0s2 /private/tmp/u && sh /private/tmp/u/install.sh
+/sbin/umount /private/tmp/u; rmdir /private/tmp/u; sync; sync; echo end-of-$((40+2))
+/sbin/halt

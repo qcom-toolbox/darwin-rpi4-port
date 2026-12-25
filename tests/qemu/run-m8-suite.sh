@@ -5,7 +5,9 @@ set -uo pipefail
 cd "$(dirname "$0")/../.."
 R=tests/qemu/run-raspi4b.sh
 B=out/m8.bundle
-# The four tests are independent (own QEMU, FIFO and log; the bundle is only read): run together.
+# The four tests are independent (own QEMU, FIFO and log; the bundle is only read): run together, or in pairs when
+# there is not enough memory for four (WSL shares it with everything else, see run-raspi4b.sh).
+PAIRS=; [ "$(awk '/^MemAvailable/ {print int($2 / 1024)}' /proc/meminfo)" -ge 11000 ] || PAIRS=1
 rm -f /tmp/m8-suite-*.result
 run() { # name, then env assignments and run-raspi4b args
 	local name=$1; shift
@@ -16,6 +18,7 @@ run() { # name, then env assignments and run-raspi4b args
 }
 run M8rw INPUT=tests/qemu/M8rw-input.txt INPUT_DELAY=35 INPUT_GAP=8 bash $R tests/qemu/M8rw-expected.txt 110 -- -initrd $B &
 run M8a  bash $R tests/qemu/M8a-expected.txt 45 -- -initrd $B &
+[ -z "$PAIRS" ] || wait
 run M8b  INPUT=tests/qemu/M8b-input.txt INPUT_DELAY=35 INPUT_GAP=6 bash $R tests/qemu/M8b-expected.txt 100 -- -initrd $B &
 run M8c  INPUT=tests/qemu/M8c-input.txt INPUT_DELAY=35 INPUT_GAP=8 bash $R tests/qemu/M8c-expected.txt 140 -- -initrd $B &
 wait

@@ -1,0 +1,14 @@
+#!/bin/sh
+# Loads the Wi-Fi driver at boot (the Pi 4's CYW43455, on the kernel's SDIO bus) and gives it the stored networks.
+# The driver reads its firmware from /usr/share/firmware/brcm. "pie-wifi join NAME" stores a network and asks for its
+# password; from then on "pie-wifi watch" here joins it at every boot, and XNU asks for an address.
+K=/usr/local/lib/kexts
+P=$K/System.kext/PlugIns
+[ -f /usr/share/firmware/brcm/brcmfmac43455-sdio.bin ] || { echo "pie-wifi: no firmware"; exit 0; }
+# Ethernet first, so that it is always en0 and Wi-Fi en1.
+n=0; until /sbin/ifconfig en0 >/dev/null 2>&1 || [ $n -ge 60 ]; do n=$((n + 1)); sleep 2; done
+/usr/local/sbin/pie-kextload -b com.blueberrypieos.driver.bwfm \
+	$P/Libkern.kext $P/Mach.kext $P/BSDKernel.kext $P/IOKit.kext $P/Private.kext \
+	$P/Unsupported.kext $P/PIE.kext $K/IONetworkingFamily.kext $K/PIE80211Family.kext $K/PIEbwfm.kext || exit 0
+/usr/local/libexec/pie-netservice en1 &
+exec /usr/local/sbin/pie-wifi watch

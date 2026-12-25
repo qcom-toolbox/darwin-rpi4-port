@@ -1,0 +1,9 @@
+#!/bin/sh
+# Loads the Ethernet driver at boot (the Pi 4's GENET; virtio-net in QEMU). XNU has its own network family only
+# inside its kernel collection, so ours comes along: out/kexts, made by KEXTS=1 build/xnu-bcm2711.sh.
+K=/usr/local/lib/kexts
+P=$K/System.kext/PlugIns
+/usr/local/sbin/pie-kextload -b com.blueberrypieos.driver.Ethernet \
+	$P/Libkern.kext $P/Mach.kext $P/BSDKernel.kext $P/IOKit.kext $P/Private.kext \
+	$P/Unsupported.kext $P/PIE.kext $K/IONetworkingFamily.kext $K/PIEEthernet.kext || exit 0
+exec /usr/local/libexec/pie-netservice en0

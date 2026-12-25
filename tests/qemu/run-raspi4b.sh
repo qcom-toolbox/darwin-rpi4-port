@@ -39,7 +39,8 @@ echo "# dtb sha256 $(sha256sum "$DTB" | cut -d' ' -f1)" >>"$LOG"
 # INPUT_DELAY seconds after boot.
 #
 # INPUT_WAIT=regex: instead, send each line when the prompt (regex) has appeared once more, at most
-# INPUT_GAP (then default 60) seconds after the line before, and end the run after the last one's prompt.
+# INPUT_GAP (then default 60) seconds after the line before, and end the run after the last one's prompt, or when
+# INPUT_END=regex has appeared after it ("CPU halted": a shutdown is finished).
 prompts() { tr -d '\r' <"$LOG" | grep -aoE -- "$INPUT_WAIT" | wc -l; }
 await() {   # await COUNT SECONDS: until more than COUNT prompts have appeared
 	local t=0
@@ -55,6 +56,7 @@ feed_prompted() {
 		printf '%s\r' "$line"
 		await "$n" "${INPUT_GAP:-60}"
 	done <"$INPUT"
+	if [ -n "${INPUT_END:-}" ]; then n=0; while ! grep -aqE -- "$INPUT_END" "$LOG" && [ $n -lt 120 ]; do sleep 1; n=$((n + 1)); done; sleep 2; fi
 	pkill -f -- "-name $(basename "$FIFO") " || true
 	sleep "$SECONDS_TO_RUN"
 }
@@ -72,18 +74,30 @@ feed() {
 }
 [ -z "${INPUT:-}" ] || echo "# input $INPUT after ${INPUT_DELAY:-20} s" >>"$LOG"
 
+# All WSL distributions share one memory, with whatever else is being built there. So: no start when little is left, this
+# QEMU is the first thing the kernel ends when it runs out (oom_score_adj), and it stops itself before that.
+avail() { awk '/^MemAvailable/ {print int($2 / 1024)}' /proc/meminfo; }
+[ "$(avail)" -ge "${MEM_START:-4000}" ] || { echo "only $(avail) MB of memory left, not starting (MEM_START)" >&2; exit 2; }
+
 # QEMU reads the UART input from a FIFO that feed() writes. Unlike a pipeline, this lets the
 # run end when QEMU ends (timeout), instead of waiting for feed() to finish its sleeps.
 FIFO=$(mktemp -u /tmp/raspi4b-in.XXXXXX)
 mkfifo "$FIFO"
 feed >"$FIFO" &
 FEED=$!
+while sleep 2; do
+	[ "$(avail)" -ge "${MEM_STOP:-2000}" ] && continue
+	echo "# stopped: only $(avail) MB of memory left (MEM_STOP)" >>"$LOG"; pkill -f -- "-name $(basename "$FIFO") " || true; break
+done &
+GUARD=$!
 # timeout stops QEMU; exit status 124 is the normal end of a run.
+echo 1000 2>/dev/null >"/proc/$BASHPID/oom_score_adj" || true
 timeout --foreground "$SECONDS_TO_RUN" "$QEMU" -name "$(basename "$FIFO")" -M raspi4b -display none -serial stdio -monitor none \
     -kernel "$BIN" -dtb "$DTB" "$@" <"$FIFO" >>"$LOG" 2>&1 || true
 pkill -P "$FEED" 2>/dev/null || true
 kill "$FEED" 2>/dev/null || true
 wait "$FEED" 2>/dev/null || true
+kill "$GUARD" 2>/dev/null || true
 rm -f "$FIFO"
 
 grep -v '^# ' "$LOG" || true
