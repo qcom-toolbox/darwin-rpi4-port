@@ -1585,3 +1585,8 @@ So filling the whole screen once takes a sixth of the 16.7 ms of a picture at 60
 - Compare-and-swap: 11,987 traps in 38 minutes; the real Pi with the old kernel counts 649 million in 82. 15,179 loops written. 4158 times there was no gap with room within reach; those places trap as before.
 - `kern.piescreen` gives 3,145,744 bytes there, 1024x768 pixels and a header.
 - SSH did not answer within 25 s, at a load of 90 to 160 on two emulated processors.
+
+**Kernel ef51af9c..., the one meant for the Pi** (bundle f4671357...): M8a 9, M8rw 6, M8b 6, M8c 7 pass; gpuqueue 21 of 21 on the small system. XNU 26.5 in single-user mode with `macgfx=1 v3d=3` (raspi4b-20261225T194544Z-2669.log): gpuqueue 25 of 25, now with a surface of XNU as the GPU's memory, `kern.v3dtest=4` PASS, no panic. M8b, M8c and the XNU run had to be repeated: the memory guard had ended them in favour of the owner's build.
+- Not tested: that a user other than root is still refused. `su` does not work in single-user mode. To be done on the Pi over SSH.
+- Not tested with this kernel: the whole desktop. It ran with 85e97b27..., from which this one differs only in the GPU driver and one added function of the surface driver.
+- **Not on the Pi yet.** The interrupt and real jobs in the queue can only be tested there.
