@@ -1,0 +1,439 @@
+ProjectMalum's compositor for V3D 4.2: the packets it writes itself (renderer/) and the settings for its fixed
+programs (shaders/compile.cpp). -DV3D_VERSION=42; without it everything stays as it was, for 7.1.
+
+--- a/renderer/compute.h
++++ b/renderer/compute.h
+@@ -5,7 +5,7 @@
+ #include <broadcom/common/v3d_csd.h>
+ 
+ // The built-in fill and SAXPY shaders use 64 invocations per group,
+-// in four SIMD16 batches. V3D 7.1.7 expects the actual batch count.
++// in four SIMD16 batches. V3D 7.1.7 expects the actual batch count, 4.2 one less.
+ static inline MalumCsdJob malum_compute_request(uint32_t address, const MalumProgram *shader,
+                                                 uint32_t uniforms, uint32_t groups) {
+     const unsigned workgroup = 64, batches = workgroup / 16;
+@@ -14,9 +14,10 @@
+                               ((batches - 1) << V3D_CSD_CFG3_BATCHES_PER_SG_M1_SHIFT) |
+                               (1u << V3D_CSD_CFG3_WGS_PER_SG_SHIFT) |
+                               (workgroup << V3D_CSD_CFG3_WG_SIZE_SHIFT);
++    if (V3D_VERSION < 71) address |= V3D_CSD_CFG5_PROPAGATE_NANS;
+     if (shader->threads == 4) address |= V3D_CSD_CFG5_THREADING;
+     if (shader->single_seg) address |= V3D_CSD_CFG5_SINGLE_SEG;
+-    return (MalumCsdJob){.cfg = {groups * one, one, one, schedule, groups * batches, address, uniforms}};
++    return (MalumCsdJob){.cfg = {groups * one, one, one, schedule, groups * batches - (V3D_VERSION < 71), address, uniforms}};
+ }
+ 
+ static inline bool malum_compute(MalumRenderer *ctx, bool saxpy, MalumBindings bindings, uint32_t groups,
+--- a/renderer/context.h
++++ b/renderer/context.h
+@@ -30,6 +30,7 @@
+     MalumRenderTarget target;
+     MalumCommandStream binning, rendering;
+     uint32_t indirect_bytes, vertex_bytes;
++    uint32_t attribute_defaults; // V3D 4.2: GPU address of this pass's table, 0 before the first draw
+     uint32_t dependencies[28], dependency_count;
+     uint32_t draws;
+     bool active;
+--- a/renderer/draw.h
++++ b/renderer/draw.h
+@@ -50,13 +50,16 @@
+     return ctx->indirect.cpu + start;
+ }
+ 
++// The clipper counts in 1/64 of a pixel on V3D 7.1 and in 1/256 on 4.2.
++#define MALUM_CLIPPER_STEPS (V3D_VERSION == 42 ? 256.f : 64.f)
++
+ static inline uint32_t malum_uniform_word(const MalumRenderer *ctx, const MalumBindings *b, uint32_t kind,
+                                           uint32_t arg) {
+     switch (kind) {
+     case MALUM_VIEWPORT_X_SCALE:
+-        return fui(64.f * malum_half_width(ctx));
++        return fui(MALUM_CLIPPER_STEPS * malum_half_width(ctx));
+     case MALUM_VIEWPORT_Y_SCALE:
+-        return fui(64.f * -malum_half_height(ctx));
++        return fui(MALUM_CLIPPER_STEPS * -malum_half_height(ctx));
+     case MALUM_VIEWPORT_Z_SCALE:
+         return fui(1.f);
+     case MALUM_VIEWPORT_Z_OFFSET:
+@@ -91,7 +94,7 @@
+ static inline void malum_attributes(uint8_t *out, const MalumDraw *draw, const MalumPipeline *pipe) {
+     const MalumVertexLayout *layout = draw->layout;
+     for (unsigned i = 0; i < layout->count; i++) {
+-        const struct V3D71_GL_SHADER_STATE_ATTRIBUTE_RECORD attr = {
++        const struct MALUM_V3D(GL_SHADER_STATE_ATTRIBUTE_RECORD) attr = {
+             .type = ATTRIBUTE_FLOAT,
+             .vec_size = layout->components[i] % 4, // four floats encode as zero
+             .address = draw->vertex + layout->offset[i],
+@@ -100,11 +103,26 @@
+             .number_of_values_read_by_vertex_shader = pipe->vertex.vattr_sizes[i],
+             .number_of_values_read_by_coordinate_shader = pipe->coordinate.vattr_sizes[i],
+         };
+-        V3D71_GL_SHADER_STATE_ATTRIBUTE_RECORD_pack(NULL, out, &attr);
+-        out += V3D71_GL_SHADER_STATE_ATTRIBUTE_RECORD_length;
++        MALUM_V3D(GL_SHADER_STATE_ATTRIBUTE_RECORD_pack)(NULL, out, &attr);
++        out += MALUM_V3D(GL_SHADER_STATE_ATTRIBUTE_RECORD_length);
+     }
+ }
+ 
++#if V3D_VERSION == 42
++// What a float attribute with fewer than four components is filled up with: 0, 0, 0, 1. V3D 7.1 does that
++// by itself, 4.2 reads it from memory (Mesa: v3dvx_pipeline.c, create_default_attribute_values).
++static inline uint32_t malum_attribute_defaults(MalumRenderer *ctx) {
++    if (!ctx->pass.attribute_defaults) {
++        uint32_t gpu;
++        float *out = (float *)malum_indirect(ctx, 32, 16 * 4 * sizeof(float), &gpu);
++        if (!out) return 0;
++        for (unsigned i = 0; i < 16 * 4; i++) out[i] = i % 4 == 3;
++        ctx->pass.attribute_defaults = gpu;
++    }
++    return ctx->pass.attribute_defaults;
++}
++#endif
++
+ static inline bool malum_shader_state(MalumRenderer *ctx, const MalumDraw *draw, uint32_t *gpu) {
+     const MalumPipeline *p = &malum_pipelines[draw->pipe];
+     const MalumProgram *cs = &p->coordinate, *vs = &p->vertex, *fs = &p->fragment;
+@@ -112,18 +130,36 @@
+     const uint32_t vertex = malum_uniforms(ctx, vs, &draw->bindings);
+     const uint32_t fragment = malum_uniforms(ctx, fs, &draw->bindings);
+     if (!coord || !vertex || !fragment) return false;
++#if V3D_VERSION == 42
++    const uint32_t defaults = malum_attribute_defaults(ctx);
++    if (!defaults) return false;
++#endif
+ 
+-    const unsigned size = V3D71_GL_SHADER_STATE_RECORD_length +
+-                          V3D71_GL_SHADER_STATE_ATTRIBUTE_RECORD_length * draw->layout->count;
++    const unsigned size = MALUM_V3D(GL_SHADER_STATE_RECORD_length) +
++                          MALUM_V3D(GL_SHADER_STATE_ATTRIBUTE_RECORD_length) * draw->layout->count;
+     uint8_t *out = malum_indirect(ctx, 32, size, gpu);
+     if (!out) return false;
++    // 4.2 says with a flag of its own whether inputs and outputs have separate segments, and whether
++    // NaNs stay NaNs. Its input size is 1 when they share one (Mesa: pack_shader_state_record).
++#if V3D_VERSION == 42
++#define MALUM_VPM_INPUT(size) ((size) ? (size) : 1)
++#define MALUM_RECORD_EXTRAS                                                                                  \
++    .coordinate_shader_has_separate_input_and_output_vpm_blocks = cs->vpm_in != 0,                           \
++    .vertex_shader_has_separate_input_and_output_vpm_blocks = vs->vpm_in != 0,                               \
++    .coordinate_shader_propagate_nans = true, .vertex_shader_propagate_nans = true,                          \
++    .fragment_shader_propagate_nans = true, .address_of_default_attribute_values = defaults,
++#else
++#define MALUM_VPM_INPUT(size) (size)
++#define MALUM_RECORD_EXTRAS
+     // On 7.1.10 the old implicit-varying bit inserts a primitive ID,
+     // shifting each interpolated color and texture coordinate by one.
+     _Static_assert(V3D71_GL_SHADER_STATE_RECORD_length == V3D71_GL_SHADER_STATE_RECORD_DRAW_INDEX_length,
+                    "attribute record offset");
++#endif
+ #define MALUM_ENCODE_STATE(type)                                                                             \
+     do {                                                                                                     \
+         const struct type state = {                                                                          \
++            MALUM_RECORD_EXTRAS                                                                              \
+             .enable_clipping = true,                                                                         \
+             .fragment_shader_code_address = ctx->programs.gpuVa + fs->byte_offset,                           \
+             .fragment_shader_uniforms_address = fragment,                                                    \
+@@ -139,7 +175,7 @@
+             .coordinate_shader_uniforms_address = coord,                                                     \
+             .coordinate_shader_4_way_threadable = cs->threads == 4,                                          \
+             .coordinate_shader_start_in_final_thread_section = !!cs->single_seg,                             \
+-            .coordinate_shader_input_vpm_segment_size = cs->vpm_in,                                          \
++            .coordinate_shader_input_vpm_segment_size = MALUM_VPM_INPUT(cs->vpm_in),                         \
+             .coordinate_shader_output_vpm_segment_size = cs->vpm_out,                                        \
+             .min_coord_shader_input_segments_required_in_play = cs->As,                                      \
+             .min_coord_shader_output_segments_required_in_play_in_addition_to_vcm_cache_size = cs->Ve,       \
+@@ -147,27 +183,40 @@
+             .vertex_shader_uniforms_address = vertex,                                                        \
+             .vertex_shader_4_way_threadable = vs->threads == 4,                                              \
+             .vertex_shader_start_in_final_thread_section = !!vs->single_seg,                                 \
+-            .vertex_shader_input_vpm_segment_size = vs->vpm_in,                                              \
++            .vertex_shader_input_vpm_segment_size = MALUM_VPM_INPUT(vs->vpm_in),                             \
+             .vertex_shader_output_vpm_segment_size = vs->vpm_out,                                            \
+             .min_vertex_shader_input_segments_required_in_play = vs->As,                                     \
+             .min_vertex_shader_output_segments_required_in_play_in_addition_to_vcm_cache_size = vs->Ve,      \
+         };                                                                                                   \
+         type##_pack(NULL, out, &state);                                                                      \
+     } while (0)
++#if V3D_VERSION == 42
++    MALUM_ENCODE_STATE(V3D42_GL_SHADER_STATE_RECORD);
++#else
+     if (ctx->draw_index_record)
+         MALUM_ENCODE_STATE(V3D71_GL_SHADER_STATE_RECORD_DRAW_INDEX);
+     else
+         MALUM_ENCODE_STATE(V3D71_GL_SHADER_STATE_RECORD);
++#endif
+ #undef MALUM_ENCODE_STATE
+-    malum_attributes(out + V3D71_GL_SHADER_STATE_RECORD_length, draw, p);
++#undef MALUM_RECORD_EXTRAS
++#undef MALUM_VPM_INPUT
++    malum_attributes(out + MALUM_V3D(GL_SHADER_STATE_RECORD_length), draw, p);
+     return true;
+ }
+ 
++// 4.2 has no such mode, it clips to the planes of CLIPPER_Z_MIN_MAX_CLIPPING_PLANES.
++#if V3D_VERSION == 42
++#define MALUM_CLIP_ZERO_TO_ONE
++#else
++#define MALUM_CLIP_ZERO_TO_ONE .z_clipping_mode = V3D_Z_CLIP_MODE_ZERO_TO_ONE,
++#endif
++
+ static inline void malum_raster_state(MalumCommandStream *commands, const MalumDraw *draw) {
+     MALUM_PACKET(commands, CFG_BITS, .enable_forward_facing_primitive = true,
+                  .enable_reverse_facing_primitive = !draw->cull,
+                  .clockwise_primitives = true, // screen Y points down
+-                 .z_clipping_mode = V3D_Z_CLIP_MODE_ZERO_TO_ONE, .z_updates_enable = draw->write_depth,
++                 MALUM_CLIP_ZERO_TO_ONE .z_updates_enable = draw->write_depth,
+                  .depth_test_function = draw->depth ? V3D_COMPARE_FUNC_LESS : V3D_COMPARE_FUNC_ALWAYS,
+                  .blend_enable = draw->blend != 0);
+     MALUM_PACKET(commands, BLEND_ENABLES, .mask = draw->blend != 0);
+--- a/renderer/packets.h
++++ b/renderer/packets.h
+@@ -4,6 +4,11 @@
+ #include <stdint.h>
+ #include <string.h>
+ 
++// The generation is chosen when building: 71 is the Pi 5's GPU, 42 the Pi 4's.
++#ifndef V3D_VERSION
++#define V3D_VERSION 71
++#endif
++
+ // The plug-in already holds GPU virtual addresses. Mesa's generated encoder
+ // takes a relocation callback even when the addresses are final.
+ #define __gen_user_data void
+@@ -15,7 +20,13 @@
+ #pragma push_macro("assert")
+ #undef assert
+ #define assert(condition) ((void)sizeof(condition))
++#if V3D_VERSION == 42
++#include <v3d_packet_v42_pack.h>
++#define MALUM_V3D(name) V3D42_##name
++#else
+ #include <v3d_packet_v71_pack.h>
++#define MALUM_V3D(name) V3D71_##name
++#endif
+ #pragma pop_macro("assert")
+ 
+ #undef __gen_emit_reloc
+@@ -25,7 +36,7 @@
+ 
+ #define MALUM_PACKET(stream, packet, ...)                                                                    \
+     do {                                                                                                     \
+-        const struct V3D71_##packet value = {V3D71_##packet##_header, __VA_ARGS__};                          \
+-        V3D71_##packet##_pack(NULL, (stream)->cur, &value);                                                  \
+-        (stream)->cur += V3D71_##packet##_length;                                                            \
++        const struct MALUM_V3D(packet) value = {MALUM_V3D(packet##_header), __VA_ARGS__};                    \
++        MALUM_V3D(packet##_pack)(NULL, (stream)->cur, &value);                                               \
++        (stream)->cur += MALUM_V3D(packet##_length);                                                         \
+     } while (0)
+--- a/renderer/pass.h
++++ b/renderer/pass.h
+@@ -28,11 +28,20 @@
+         .clip_window_height_in_pixels = h > ctx->pass.target.height - y ? ctx->pass.target.height - y : h);
+ }
+ 
++// V3D 7.1 is told the tile size. 4.2 derives it from the targets: one of 32 bits per pixel, so 64x64 too.
++#if V3D_VERSION == 42
++#define MALUM_TILE_SIZE .number_of_render_targets = 1, .maximum_bpp_of_all_render_targets = V3D_INTERNAL_BPP_32
++#define MALUM_CLEAR_TILE(stream)                                                                             \
++    MALUM_PACKET(stream, CLEAR_TILE_BUFFERS, .clear_z_stencil_buffer = true, .clear_all_render_targets = true)
++#else
++#define MALUM_TILE_SIZE .log2_tile_width = TILE_WIDTH_64_PIXELS, .log2_tile_height = TILE_HEIGHT_64_PIXELS
++#define MALUM_CLEAR_TILE(stream) MALUM_PACKET(stream, CLEAR_RENDER_TARGETS)
++#endif
++
+ static inline void malum_binning(MalumRenderer *ctx) {
+     MalumCommandStream *s = &ctx->pass.binning;
+     MALUM_PACKET(s, TILE_BINNING_MODE_CFG, .width_in_pixels = ctx->pass.target.width,
+-                 .height_in_pixels = ctx->pass.target.height, .log2_tile_width = TILE_WIDTH_64_PIXELS,
+-                 .log2_tile_height = TILE_HEIGHT_64_PIXELS,
++                 .height_in_pixels = ctx->pass.target.height, MALUM_TILE_SIZE,
+                  .tile_allocation_initial_block_size = TILE_ALLOCATION_INITIAL_BLOCK_SIZE_128B,
+                  .tile_allocation_block_size = TILE_ALLOCATION_BLOCK_SIZE_128B);
+     MALUM_PACKET(s, FLUSH_VCD_CACHE);
+@@ -43,17 +52,23 @@
+     MALUM_PACKET(s, POINT_SIZE, .point_size = 1);
+     MALUM_PACKET(s, LINE_WIDTH, .line_width = 1);
+     malum_clip(ctx, 0, 0, ctx->pass.target.width, ctx->pass.target.height);
++#if V3D_VERSION == 42
++    MALUM_PACKET(s, CLIPPER_XY_SCALING, .viewport_half_width_in_1_256th_of_pixel = 256 * malum_half_width(ctx),
++                 .viewport_half_height_in_1_256th_of_pixel = 256 * -malum_half_height(ctx));
++#else
+     MALUM_PACKET(s, CLIPPER_XY_SCALING, .viewport_half_width_in_1_64th_of_pixel = 64 * malum_half_width(ctx),
+                  .viewport_half_height_in_1_64th_of_pixel = 64 * -malum_half_height(ctx));
++#endif
+     MALUM_PACKET(s, CLIPPER_Z_SCALE_AND_OFFSET, .viewport_z_scale_zc_to_zs = 1);
+     MALUM_PACKET(s, CLIPPER_Z_MIN_MAX_CLIPPING_PLANES, .maximum_zw = 1);
+     MALUM_PACKET(s, VIEWPORT_OFFSET, .fine_x = malum_half_width(ctx), .fine_y = malum_half_height(ctx));
+ }
+ 
+-// V3D 7.1 common target dimensions are 16 bits. Raster tile load/store
+-// packets encode a 20-bit byte stride and a 32-bit GPU address.
++// V3D 7.1 common target dimensions are 16 bits, 4.2's too, but it draws no more than 4096 (V3D_MAX_FRAMEBUFFER_SIZE).
++// Raster tile load/store packets encode a 20-bit byte stride and a 32-bit GPU address.
++enum { MALUM_MAX_TARGET = V3D_VERSION == 42 ? 4096 : 65535 };
+ static inline bool malum_valid_target(MalumRenderTarget t) {
+-    if (!t.address || !t.width || !t.height || t.width > 65535 || t.height > 65535 || t.pitch < 4 * t.width ||
++    if (!t.address || !t.width || !t.height || t.width > MALUM_MAX_TARGET || t.height > MALUM_MAX_TARGET || t.pitch < 4 * t.width ||
+         t.pitch >= (1u << 20) || (t.pitch & 3u))
+         return false;
+     const uint64_t last = t.address + (uint64_t)(t.height - 1) * t.pitch + 4 * t.width - 1;
+@@ -96,13 +111,24 @@
+                  .memory_format = V3D_MEMORY_FORMAT_RASTER,
+                  .output_image_format = V3D_OUTPUT_IMAGE_FORMAT_RGBA8, .height = ctx->pass.target.height,
+                  .height_in_ub_or_stride = ctx->pass.target.pitch, .address = ctx->pass.target.address);
+-    MALUM_PACKET(&tile, CLEAR_RENDER_TARGETS);
++    MALUM_CLEAR_TILE(&tile);
+     MALUM_PACKET(&tile, END_OF_TILE_MARKER);
+     MALUM_PACKET(&tile, RETURN_FROM_SUB_LIST);
+     return malum_stream_end(&tile);
+ }
+ 
+ static inline void malum_target(MalumCommandStream *s, const MalumRenderer *ctx) {
++#if V3D_VERSION == 42
++    MALUM_PACKET(s, TILE_RENDERING_MODE_CFG_COMMON, .image_width_pixels = ctx->pass.target.width,
++                 .image_height_pixels = ctx->pass.target.height, MALUM_TILE_SIZE,
++                 .internal_depth_type = V3D_INTERNAL_TYPE_DEPTH_32F, .early_z_disable = !ctx->pass.target.depth,
++                 .early_z_test_and_update_direction = EARLY_Z_DIRECTION_LT_LE);
++    MALUM_PACKET(s, TILE_RENDERING_MODE_CFG_CLEAR_COLORS_PART1,
++                 .clear_color_low_32_bits = ctx->pass.target.clear);
++    MALUM_PACKET(s, TILE_RENDERING_MODE_CFG_COLOR, .render_target_0_internal_bpp = V3D_INTERNAL_BPP_32,
++                 .render_target_0_internal_type = V3D_INTERNAL_TYPE_8,
++                 .render_target_0_clamp = V3D_RENDER_TARGET_CLAMP_NONE);
++#else
+     MALUM_PACKET(s, TILE_RENDERING_MODE_CFG_COMMON, .image_width_pixels = ctx->pass.target.width,
+                  .image_height_pixels = ctx->pass.target.height, .log2_tile_width = TILE_WIDTH_64_PIXELS,
+                  .log2_tile_height = TILE_HEIGHT_64_PIXELS, .number_of_render_targets = 1,
+@@ -112,6 +138,7 @@
+     MALUM_PACKET(s, TILE_RENDERING_MODE_CFG_RENDER_TARGET_PART1, .internal_bpp = V3D_INTERNAL_BPP_32,
+                  .stride = 32, .internal_type_and_clamping = V3D_RENDER_TARGET_TYPE_CLAMP_8,
+                  .clear_color_low_bits = ctx->pass.target.clear);
++#endif
+     MALUM_PACKET(s, TILE_RENDERING_MODE_CFG_ZS_CLEAR_VALUES, .z_clear_value = 1);
+     MALUM_PACKET(s, TILE_LIST_INITIAL_BLOCK_SIZE,
+                  .size_of_first_block_in_chained_tile_lists = TILE_ALLOCATION_BLOCK_SIZE_128B,
+@@ -123,7 +150,7 @@
+     MALUM_PACKET(s, TILE_COORDINATES);
+     MALUM_PACKET(s, END_OF_LOADS);
+     MALUM_PACKET(s, STORE_TILE_BUFFER_GENERAL, .buffer_to_store = NONE);
+-    if (clear) MALUM_PACKET(s, CLEAR_RENDER_TARGETS);
++    if (clear) MALUM_CLEAR_TILE(s);
+     MALUM_PACKET(s, END_OF_TILE_MARKER);
+ }
+ 
+--- a/renderer/resources.h
++++ b/renderer/resources.h
+@@ -1,6 +1,7 @@
+ #pragma once
+ #include "context.h"
+ #include "programs.h"
++#include "packets.h"
+ 
+ // Scalar methods of the V3D user client. Import and allocation return the
+ // same handle, GPU virtual address and actual buffer size.
+@@ -62,7 +63,7 @@
+ 
+ static inline bool malum_initialize(MalumRenderer *ctx, mach_port_t connection, const MalumGpuInfo *info) {
+     *ctx = (MalumRenderer){.conn = connection};
+-    if (!connection || info->ver != 71 || !info->iprev) return false;
++    if (!connection || info->ver != V3D_VERSION || !info->iprev) return false;
+     // Match Mesa's v3d_device_has_draw_index for the V3D 7.1 family.
+     ctx->draw_index_record = info->iprev >= 10;
+     const struct {
+--- a/renderer/texture.h
++++ b/renderer/texture.h
+@@ -56,6 +56,19 @@
+ 
+ static inline MalumTfuJob malum_transfer(MalumTexture t, uint32_t source, uint32_t destination,
+                                          uint32_t pitch) {
++#if V3D_VERSION == 42
++    // The tiling is part of the destination address. The image has exactly the blocks its height needs.
++    const uint32_t format = t.xor_rows ? V3D33_TFU_IOA_FORMAT_UIF_XOR : V3D33_TFU_IOA_FORMAT_UIF_NO_XOR;
++    return (MalumTfuJob){
++        .iia = source,
++        .ioa = destination | (format << V3D33_TFU_IOA_FORMAT_SHIFT),
++        .iis = pitch & 0xffff,
++        .ios = (t.height << 16) | (t.width & 0xffff),
++        .icfg = (V3D33_TFU_ICFG_FORMAT_RASTER << V3D33_TFU_ICFG_FORMAT_SHIFT) |
++                (TEXTURE_DATA_FORMAT_RGBA8 << V3D33_TFU_ICFG_TTYPE_SHIFT) |
++                ((t.last_level & 15) << V3D33_TFU_ICFG_NUMMM_SHIFT),
++    };
++#else
+     const uint32_t format = t.xor_rows ? V3D71_TFU_IOC_FORMAT_UIF_XOR : V3D71_TFU_IOC_FORMAT_UIF_NO_XOR;
+     return (MalumTfuJob){
+         .iia = source,
+@@ -67,6 +80,7 @@
+         .ioc = (t.rows << V3D71_TFU_IOC_STRIDE_SHIFT) | (format << V3D71_TFU_IOC_FORMAT_SHIFT) |
+                ((t.last_level & 15) << V3D71_TFU_IOC_NUMMM_SHIFT),
+     };
++#endif
+ }
+ 
+ static inline bool malum_upload_texture(mach_port_t connection, MalumTexture t, uint32_t source,
+@@ -86,7 +100,7 @@
+     uint8_t *pair = malum_indirect(ctx, 32, 64, &address);
+     if (!pair) return false;
+ 
+-    const struct V3D71_TEXTURE_SHADER_STATE texture = {
++    const struct MALUM_V3D(TEXTURE_SHADER_STATE) texture = {
+         .texture_type = TEXTURE_DATA_FORMAT_RGBA8,
+         .texture_base_pointer = source,
+         .image_width = t.width,
+@@ -96,13 +110,18 @@
+         .max_level = t.last_level,
+         .level_0_is_strictly_uif = true,
+         .level_0_xor_enable = t.xor_rows,
++#if V3D_VERSION == 42 // no bit for it
++        .swizzle_r = bgra ? SWIZZLE_BLUE : SWIZZLE_RED,
++        .swizzle_b = bgra ? SWIZZLE_RED : SWIZZLE_BLUE,
++#else
+         .r_b_swap = bgra,
+-        .swizzle_a = SWIZZLE_ALPHA,
+         .swizzle_r = SWIZZLE_RED,
+-        .swizzle_g = SWIZZLE_GREEN,
+         .swizzle_b = SWIZZLE_BLUE,
++#endif
++        .swizzle_g = SWIZZLE_GREEN,
++        .swizzle_a = SWIZZLE_ALPHA,
+     };
+-    const struct V3D71_SAMPLER_STATE sampler = {
++    const struct MALUM_V3D(SAMPLER_STATE) sampler = {
+         .wrap_r = V3D_WRAP_MODE_CLAMP,
+         .wrap_s = clamp ? V3D_WRAP_MODE_CLAMP : V3D_WRAP_MODE_REPEAT,
+         .wrap_t = clamp ? V3D_WRAP_MODE_CLAMP : V3D_WRAP_MODE_REPEAT,
+@@ -113,8 +132,8 @@
+         .anisotropy_enable = linear && t.last_level,
+         .maximum_anisotropy = 3,
+     };
+-    V3D71_TEXTURE_SHADER_STATE_pack(NULL, pair, &texture);
+-    V3D71_SAMPLER_STATE_pack(NULL, pair + 32, &sampler);
++    MALUM_V3D(TEXTURE_SHADER_STATE_pack)(NULL, pair, &texture);
++    MALUM_V3D(SAMPLER_STATE_pack)(NULL, pair + 32, &sampler);
+     *image = address;
+     *filter = address + 32;
+     return true;
+--- a/shaders/compile.cpp
++++ b/shaders/compile.cpp
+@@ -179,12 +179,24 @@
+         {"mesh_sampler", "p3d_tmu", "p3d_tmu", Surface::Sampler, true},
+     };
+     v3d_device_info device{};
++#if defined(V3D_VERSION) && V3D_VERSION == 42
++    // The Pi 4's, as its registers say (V3D 4.2.14) and as Mesa's v3d_device_info.c completes them.
++    device.ver = 42;
++    device.rev = 14;
++    device.qpu_count = 8;
++    device.vpm_size = 65536;
++    device.has_accumulators = true;
++    device.clipper_xy_granularity = 256;
++    device.cle_readahead = 256;
++    device.page_size = 4096; // the GPU's; 0 ends this program on a PC, where a division by it is an error
++#else
+     device.ver = 71;
+     device.rev = device.compat_rev = 7;
+     device.qpu_count = 16;
+     device.vpm_size = 16384;
+     device.clipper_xy_granularity = 64;
+     device.cle_readahead = 1024;
++#endif
+     glsl_type_singleton_init_or_ref();
+     const auto *compiler = v3d_compiler_init(&device, 4);
+     if (!compiler) return 1;

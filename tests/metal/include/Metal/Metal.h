@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// The public names of Metal that the tests use, written for this project (there is no Apple SDK here).
+// MTLCreateSystemDefaultDevice() here loads the plug-in named by PIE_METAL_PLUGIN itself: Metal does not know the Pi's
+// GPU yet, that takes a service the kernel does not publish so far.
+#pragma once
+#include <Foundation/Foundation.h>
+#include <IOKit/IOKitLib.h>
+#include <dlfcn.h>
+
+typedef struct { NSUInteger width, height, depth; } MTLSize;
+typedef struct { NSUInteger x, y, z; } MTLOrigin;
+typedef struct { MTLOrigin origin; MTLSize size; } MTLRegion;
+typedef struct { double red, green, blue, alpha; } MTLClearColor;
+static inline MTLSize MTLSizeMake(NSUInteger w, NSUInteger h, NSUInteger d) { return (MTLSize){w, h, d}; }
+static inline MTLRegion MTLRegionMake2D(NSUInteger x, NSUInteger y, NSUInteger w, NSUInteger h) {
+	return (MTLRegion){{x, y, 0}, {w, h, 1}};
+}
+static inline MTLClearColor MTLClearColorMake(double r, double g, double b, double a) { return (MTLClearColor){r, g, b, a}; }
+
+typedef NS_ENUM(NSUInteger, MTLPixelFormat) {
+	MTLPixelFormatInvalid = 0, MTLPixelFormatA8Unorm = 1, MTLPixelFormatR8Unorm = 10, MTLPixelFormatR32Uint = 53,
+	MTLPixelFormatR32Float = 55, MTLPixelFormatRGBA8Unorm = 70, MTLPixelFormatRGBA8Unorm_sRGB = 71, MTLPixelFormatBGRA8Unorm = 80,
+	MTLPixelFormatBGRA8Unorm_sRGB = 81, MTLPixelFormatRGBA16Float = 115, MTLPixelFormatDepth32Float = 252,
+};
+typedef NS_ENUM(NSUInteger, MTLLoadAction) { MTLLoadActionDontCare, MTLLoadActionLoad, MTLLoadActionClear };
+typedef NS_ENUM(NSUInteger, MTLStoreAction) { MTLStoreActionDontCare, MTLStoreActionStore };
+typedef NS_ENUM(NSUInteger, MTLStorageMode) { MTLStorageModeShared, MTLStorageModeManaged, MTLStorageModePrivate, MTLStorageModeMemoryless };
+typedef NS_ENUM(NSUInteger, MTLPrimitiveType) { MTLPrimitiveTypePoint, MTLPrimitiveTypeLine, MTLPrimitiveTypeLineStrip, MTLPrimitiveTypeTriangle,
+	MTLPrimitiveTypeTriangleStrip };
+typedef NS_ENUM(NSUInteger, MTLCommandBufferStatus) { MTLCommandBufferStatusNotEnqueued, MTLCommandBufferStatusEnqueued,
+	MTLCommandBufferStatusCommitted, MTLCommandBufferStatusScheduled, MTLCommandBufferStatusCompleted, MTLCommandBufferStatusError };
+enum { MTLResourceStorageModeShared = 0, MTLResourceStorageModePrivate = 2 << 4 };
+enum { MTLTextureUsageShaderRead = 1, MTLTextureUsageShaderWrite = 2, MTLTextureUsageRenderTarget = 4 };
+typedef NSUInteger MTLResourceOptions, MTLTextureUsage;
+
+@protocol MTLDevice, MTLLibrary, MTLCommandQueue, MTLCommandBuffer;
+@protocol MTLFunction <NSObject>
+@property(readonly) NSString *name;
+@end
+@protocol MTLLibrary <NSObject>
+@property(readonly) NSArray<NSString *> *functionNames;
+- (id<MTLFunction>)newFunctionWithName:(NSString *)name;
+@end
+@protocol MTLBuffer <NSObject>
+@property(readonly) NSUInteger length;
+@property(readonly) void *contents;
+@end
+@protocol MTLTexture <NSObject>
+@property(readonly) NSUInteger width, height;
+- (void)getBytes:(void *)to bytesPerRow:(NSUInteger)row fromRegion:(MTLRegion)region mipmapLevel:(NSUInteger)level;
+- (void)replaceRegion:(MTLRegion)region mipmapLevel:(NSUInteger)level withBytes:(const void *)from bytesPerRow:(NSUInteger)row;
+@end
+@protocol MTLRenderPipelineState <NSObject>
+@end
+@protocol MTLComputePipelineState <NSObject>
+@property(readonly) NSUInteger threadExecutionWidth, maxTotalThreadsPerThreadgroup;
+@end
+
+@interface MTLTextureDescriptor : NSObject
++ (instancetype)texture2DDescriptorWithPixelFormat:(MTLPixelFormat)f width:(NSUInteger)w height:(NSUInteger)h mipmapped:(BOOL)m;
+@property MTLStorageMode storageMode;
+@property MTLTextureUsage usage;
+@property MTLPixelFormat pixelFormat;
+@end
+@interface MTLRenderPipelineColorAttachmentDescriptor : NSObject
+@property MTLPixelFormat pixelFormat;
+@property BOOL blendingEnabled;
+@end
+@interface MTLRenderPipelineColorAttachmentDescriptorArray : NSObject
+- (MTLRenderPipelineColorAttachmentDescriptor *)objectAtIndexedSubscript:(NSUInteger)i;
+@end
+@interface MTLRenderPipelineDescriptor : NSObject
+@property(strong) id<MTLFunction> vertexFunction, fragmentFunction;
+@property(readonly) MTLRenderPipelineColorAttachmentDescriptorArray *colorAttachments;
+@property MTLPixelFormat depthAttachmentPixelFormat;
+@end
+@interface MTLRenderPassColorAttachmentDescriptor : NSObject
+@property(strong) id<MTLTexture> texture;
+@property MTLLoadAction loadAction;
+@property MTLStoreAction storeAction;
+@property MTLClearColor clearColor;
+@end
+@interface MTLRenderPassColorAttachmentDescriptorArray : NSObject
+- (MTLRenderPassColorAttachmentDescriptor *)objectAtIndexedSubscript:(NSUInteger)i;
+@end
+@interface MTLRenderPassDescriptor : NSObject
++ (instancetype)renderPassDescriptor;
+@property(readonly) MTLRenderPassColorAttachmentDescriptorArray *colorAttachments;
+@end
+
+@protocol MTLCommandEncoder <NSObject>
+- (void)endEncoding;
+@end
+@protocol MTLRenderCommandEncoder <MTLCommandEncoder>
+- (void)setRenderPipelineState:(id<MTLRenderPipelineState>)p;
+- (void)setVertexBuffer:(id<MTLBuffer>)b offset:(NSUInteger)o atIndex:(NSUInteger)i;
+- (void)setVertexBytes:(const void *)p length:(NSUInteger)n atIndex:(NSUInteger)i;
+- (void)setFragmentBytes:(const void *)p length:(NSUInteger)n atIndex:(NSUInteger)i;
+- (void)setFragmentTexture:(id<MTLTexture>)t atIndex:(NSUInteger)i;
+- (void)drawPrimitives:(MTLPrimitiveType)t vertexStart:(NSUInteger)s vertexCount:(NSUInteger)n;
+@end
+@protocol MTLComputeCommandEncoder <MTLCommandEncoder>
+- (void)setComputePipelineState:(id<MTLComputePipelineState>)p;
+- (void)setBuffer:(id<MTLBuffer>)b offset:(NSUInteger)o atIndex:(NSUInteger)i;
+- (void)setBytes:(const void *)p length:(NSUInteger)n atIndex:(NSUInteger)i;
+- (void)setTexture:(id<MTLTexture>)t atIndex:(NSUInteger)i;
+- (void)dispatchThreadgroups:(MTLSize)n threadsPerThreadgroup:(MTLSize)t;
+- (void)dispatchThreads:(MTLSize)n threadsPerThreadgroup:(MTLSize)t;
+@end
+@protocol MTLCommandBuffer <NSObject>
+@property(readonly) MTLCommandBufferStatus status;
+@property(readonly) NSError *error;
+@property(readonly) double GPUStartTime, GPUEndTime;
+- (id<MTLRenderCommandEncoder>)renderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)d;
+- (id<MTLComputeCommandEncoder>)computeCommandEncoder;
+- (void)commit;
+- (void)waitUntilCompleted;
+@end
+@protocol MTLCommandQueue <NSObject>
+- (id<MTLCommandBuffer>)commandBuffer;
+@end
+@protocol MTLDevice <NSObject>
+@property(readonly) NSString *name;
+@property(readonly) uint64_t registryID;
+- (id<MTLCommandQueue>)newCommandQueue;
+- (id<MTLBuffer>)newBufferWithLength:(NSUInteger)n options:(MTLResourceOptions)o;
+- (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)d;
+- (id<MTLLibrary>)newLibraryWithSource:(NSString *)s options:(id)o error:(NSError **)e;
+- (id<MTLLibrary>)newLibraryWithURL:(NSURL *)u error:(NSError **)e;
+- (id<MTLRenderPipelineState>)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)d error:(NSError **)e;
+- (id<MTLComputePipelineState>)newComputePipelineStateWithFunction:(id<MTLFunction>)f error:(NSError **)e;
+@end
+
+@interface NSObject (PIEMetalPlugin)
+- (instancetype)initWithAcceleratorPort:(mach_port_t)port;
+@end
+
+static inline id<MTLDevice> MTLCreateSystemDefaultDevice(void) {
+	const char *path = getenv("PIE_METAL_PLUGIN");
+	if (!path) path = "/tmp/t5/MalumV3DMetal.bundle/Contents/MacOS/MalumV3DMetal";
+	if (!dlopen(path, RTLD_NOW | RTLD_LOCAL)) {
+		fprintf(stderr, "plug-in: %s\n", dlerror());
+		return nil;
+	}
+	Class device = objc_getClass("MalumV3DMTLDevice");
+	io_service_t gpu = IOServiceGetMatchingService(0, IOServiceMatching("PIEV3D"));
+	fprintf(stderr, "plug-in loaded, class %s, service %s\n", device ? "there" : "MISSING", gpu ? "there" : "MISSING");
+	return gpu ? (id<MTLDevice>)[[device alloc] initWithAcceleratorPort:gpu] : nil;
+}

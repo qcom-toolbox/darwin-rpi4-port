@@ -89,14 +89,17 @@ static kern_return_t copy(struct buffer *a, struct buffer *b, uint32_t i, uint64
 	return queue(COPY2, &j, sizeof(j), number);
 }
 
+static uint32_t zeros;    /* of the wrong pixels: old zeros from the CPU's cache */
+
 static uint32_t wrong(struct buffer *a, struct buffer *b, uint32_t pieces)
 {
 	uint32_t bad = 0;
+	zeros = 0;
 	call(SYNC, &b->handle, 1, NULL, 0);
 	for (uint32_t i = 0; i < pieces && !dry; i++)
 		for (uint32_t y = 0; y < H; y++)
 			for (uint32_t x = 0; x < W; x++)
-				bad += b->at[i * PIECE / 4 + x / 4 * 16 + y * 4 + x % 4] != a->at[i * PIECE / 4 + y * W + x];
+				if (b->at[i * PIECE / 4 + x / 4 * 16 + y * 4 + x % 4] != a->at[i * PIECE / 4 + y * W + x]) bad++, zeros += !b->at[i * PIECE / 4 + x / 4 * 16 + y * 4 + x % 4];
 	return bad;
 }
 
@@ -164,6 +167,7 @@ static void surface(void)
 	seen.at = base(s);
 	uint32_t bad = wrong(&a, &seen, 16);
 	check(!r && !bad, "16 copies into it, looked at through IOSurface", r, bad);
+	if (bad) printf("  of %u wrong pixels %u are 0\n", bad, zeros);
 	check(!drop(&b), "give it back", 0, 0);
 	uint64_t none = 0x7fffffff, out[3];
 	r = call(IMPORT, &none, 1, out, 3);

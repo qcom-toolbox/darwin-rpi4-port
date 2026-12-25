@@ -602,6 +602,7 @@ PIEV3D::import(task_t task, uint32_t surface, const void *owner)
 	if (memory->prepare() == kIOReturnSuccess) {
 		if (Buffer *b = add(memory, object, owner)) {
 			memory->retain();
+			sync(b);                        // what the CPU has of it must not come down on the GPU's pixels later
 			return b;
 		}
 		memory->complete();
