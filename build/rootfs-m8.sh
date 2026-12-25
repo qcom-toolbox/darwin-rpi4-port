@@ -48,6 +48,7 @@ make -s -C "$REPO/userland/sync"
 make -s -C "$REPO/userland/hello"
 make -s -C "$REPO/userland/sh"
 make -s -C "$REPO/userland/smptest"
+make -s -C "$REPO/userland/gpuqueue"
 make -s -C "$REPO/userland/kextload"
 make -s -C "$REPO/userland/net"
 make -s -C "$REPO/userland/dhcpc"
@@ -108,6 +109,7 @@ fi
 echo "/bin/hello <- userland/hello" >>"$MANIFEST"
 echo "/bin/sh <- userland/sh (shell_cmds @1a96a6fa, NO_HISTORY)" >>"$MANIFEST"
 echo "/bin/smptest <- userland/smptest" >>"$MANIFEST"
+echo "/bin/gpuqueue <- userland/gpuqueue" >>"$MANIFEST"
 echo "/sbin/kextload <- userland/kextload" >>"$MANIFEST"
 for t in ifconfig ping route; do echo "/sbin/$t <- userland/net (network_cmds @22e2d044)" >>"$MANIFEST"; done
 echo "/etc/net-up <- userland/root" >>"$MANIFEST"
@@ -168,7 +170,7 @@ echo "/etc/motd <- userland/root" >>"$MANIFEST"
 for f in "${G3_FILES[@]}"; do FILE_OF[${f#"$G3_TREE"}]=$f; done
 INIT_PROGS=()
 [ "$INIT" = pie ] && INIT_PROGS=("$PORTS_ROOT/sbin/launchd" "$PORTS_ROOT/bin/launchctl" "$REPO/userland/sync/sync")
-closure "${INIT_PROGS[@]}" "${G2_PROGS[@]}" "$REPO/userland/hello/hello" "$REPO/userland/sh/sh" "$REPO/userland/smptest/smptest" "$REPO/userland/kextload/kextload" "$NET_ROOT"/sbin/* "$REPO/userland/dhcpc/obj/dhcpc" "${TOOL_FILES[@]/#/$TOOLS_ROOT}"
+closure "${INIT_PROGS[@]}" "${G2_PROGS[@]}" "$REPO/userland/hello/hello" "$REPO/userland/sh/sh" "$REPO/userland/smptest/smptest" "$REPO/userland/gpuqueue/gpuqueue" "$REPO/userland/kextload/kextload" "$NET_ROOT"/sbin/* "$REPO/userland/dhcpc/obj/dhcpc" "${TOOL_FILES[@]/#/$TOOLS_ROOT}"
 
 rm -f "$IMG"
 truncate -s "$SIZE" "$IMG"
@@ -200,6 +202,7 @@ fi
 add "$REPO/userland/hello/hello" /bin/hello 755
 add "$REPO/userland/sh/sh" /bin/sh 755
 add "$REPO/userland/smptest/smptest" /bin/smptest 755
+add "$REPO/userland/gpuqueue/gpuqueue" /bin/gpuqueue 755
 add "$REPO/userland/kextload/kextload" /sbin/kextload 755
 for t in ifconfig ping route; do add "$NET_ROOT/sbin/$t" "/sbin/$t" 755; done
 add "$REPO/userland/root/etc/net-up" /etc/net-up 755

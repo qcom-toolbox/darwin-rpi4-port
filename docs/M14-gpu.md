@@ -51,10 +51,10 @@ Each step is tested before the next one starts. "Pi" steps need the real board.
 |---|---|---|
 | G1 | Power, identity, address translation, copies (kernel). **Passed on the Pi, 2026-12-25** | Pi: `sysctl kern.v3dtest=1`, `=2` |
 | G2 | A forbidden memory access is stopped, the GPU is reset and works again. **Passed on the Pi, 2026-12-25** | Pi: `sysctl kern.v3dtest=3` |
-| G3 | Jobs from programs (`userland/gpurun`): a copy, a cleared picture (**both pass on the Pi, 2026-12-25**), a small compute program | QEMU: calls and memory without a GPU (`v3d=2`). Pi: gpurun scripts |
+| G3 | Jobs from programs (`userland/gpurun`): a copy, a cleared picture (**both pass on the Pi, 2026-12-25**), small compute programs (**pass on the Pi, 2026-12-25, in ProjectMalum's own test**) | QEMU: calls and memory without a GPU (`v3d=2`). Pi: gpurun scripts, `v3dtest` |
 | G4 | A triangle: vertex and fragment programs compiled on the PC by Mesa for 4.2. **Passed on the Pi, 2026-12-25: triangle, depth, texture, no pixel wrong** | Pi: gpurun script, picture compared |
-| G5 | The queue of the Pi 5 driver: waiting by interrupt, several clients, surfaces, buffers without a fixed number | QEMU: calls. Pi: many jobs, timing |
-| G6 | Mesa 26.3.2 and LLVM built for XNU; (Mesa: builds, 2026-12-25) the plug-in with 4.2's packets | PC: every shader of the desktop compiles for 4.2 |
+| G5 | The queue of the Pi 5 driver: waiting by interrupt, several clients, surfaces, buffers without a fixed number. **Written, its calls pass in QEMU (2026-12-25); not on the Pi yet**. Open: several clients without root | QEMU: `gpuqueue dry` with `v3d=3`. Pi: `gpuqueue`, `sysctl kern.v3dtest=4` |
+| G6 | Mesa 26.3.2 and LLVM built for XNU; (Mesa: **runs on the Pi, 2026-12-25**; LLVM: source not downloaded) the plug-in with 4.2's packets | PC: the desktop's shaders compile for 4.2 (**251 of 271, 2026-12-25**, `graphics/build.sh air`) |
 | G7 | The plug-in in a test program | Pi: clear, triangle, texture, blur, compute through Metal |
 | G8 | WindowServer on the GPU; `wsnogpu` stays as the way back | Pi: desktop, processor load before and after |
 | G9 | Programs, then speed | Pi |

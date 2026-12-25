@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-2-Clause
 # M14: Mesa's shader compiler and ProjectMalum's graphics layer for the Pi 4's GPU (V3D 4.2).
-#   wsl -d Ubuntu-26.04 -u root -- bash graphics/build.sh [pc|mac]...      default: both
+#   wsl -d Ubuntu-26.04 -u root -- bash graphics/build.sh [pc|mac|air]...      default: pc mac
 # pc: runs on this PC, for tests (tests/v3d42). mac: static libraries for XNU on the Pi.
+# air: the translator from Apple's shader format (AIR) and tests/v3d42/survey.c, on this PC, after pc. Needs LLVM.
 # Needs: refs/Cam396_ProjectMalum (MIT); mesa-26.3.2.tar.xz (MESA=...), checksum below as in ProjectMalum's
 # mesa/build.sh; meson, ninja, python3-mako; for mac Blueberry Pie's toolchain.
 set -euo pipefail
@@ -64,9 +65,35 @@ native() {
 		-framework IOKit -framework CoreFoundation -lz -lc++ -o "$B/v3dtest"
 	ls -la "$B/v3dtest"
 }
+# The survey of compiled shader libraries, for V3D 4.2 and, to compare, for the Pi 5's 7.1: $B/survey42, $B/survey71.
+air() {
+	local L=${LLVM:-llvm-config-21} run=$B/malum/malum-air2v3d/runtime metal=$B/malum/malum-metal/compositor I libs='' v o f p pids
+	mkdir -p "$run" "$metal"
+	cp "$malum"/../malum-air2v3d/runtime/*.[ch]* "$run/"; cp "$malum"/compositor/*.h "$metal/"
+	sed -i 's/\r$//' "$run"/*.[ch]* "$metal"/*.h
+	for p in "$here"/air/*.patch; do patch -d "$run" -p1 -s <"$p"; done
+	I="-I$run -I$metal -I$("$L" --includedir) -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS"
+	for p in $parts; do [ ! -f "$B/pc/$p" ] || libs="$libs $B/pc/$p"; done
+	# shellcheck disable=SC2086
+	g++ -O2 -std=c++17 -fno-rtti -fno-exceptions -DNDEBUG -D_GNU_SOURCE $I -c "$run/air2nir_passes.cpp" -o "$B/air2nir_passes.o"
+	for v in 42 71; do
+		o=$B/air.o$v pids=; mkdir -p "$o"
+		for f in "$layer"/mfv3d_{job,shader,offline,device}.c "$run"/air{2nir,_stitch,_reflect}.c "$here/../tests/v3d42/survey.c"; do
+			# shellcheck disable=SC2046,SC2086
+			$(sed "s/V3D_VERSION=42/V3D_VERSION=$v/" "$B/pc.cc") $I -c "$f" -o "$o/$(basename "$f" .c).o" & pids="$pids $!"
+		done
+		for p in $pids; do wait "$p"; done
+		# shellcheck disable=SC2046,SC2086
+		g++ -o "$B/survey$v" "$o"/*.o "$B/air2nir_passes.o" -Wl,--start-group $libs -Wl,--end-group -L"$("$L" --libdir)" \
+			$("$L" --link-static --libs core bitreader ipo instcombine scalaropts transformutils analysis target) \
+			-l:libzstd.so.1 -lxml2 -lz -lpthread -ldl -lm
+	done
+	ls -la "$B"/survey42 "$B"/survey71
+}
 export PIE_SDKROOT=${PIE_SDKROOT:-$TC/sdk/MacOSX.platform/Developer/SDKs/MacOSX.sdk}
 [ $# -gt 0 ] || set -- pc mac
 for t; do
+	[ "$t" != air ] || { air; continue; }
 	extra=(); export CFLAGS=-I$compat CXXFLAGS=-I$compat
 	[ "$t" = pc ] || { extra=(--cross-file "$B/mac.cross"); unset CFLAGS CXXFLAGS; }
 	[ -f "$B/$t/build.ninja" ] || meson setup "$B/$t" "$B/mesa" "${extra[@]}" --wrap-mode=nodownload -Dbuildtype=release \

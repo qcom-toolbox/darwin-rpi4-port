@@ -43,6 +43,7 @@
 /userland/gfxtest/wlist
 /userland/gfxtest/tbd/
 /userland/gpurun/gpurun
+/userland/gpuqueue/gpuqueue
 /userland/wsnogpu/*.dylib
 __pycache__/
 # the test account of the GUI image (tools/mac_user.py writes it when it is missing)

@@ -1537,3 +1537,51 @@ tests/v3d42 compiles shaders with Mesa 26.3.2 on the PC, writes the command list
 | tiled texture, every pixel another value, magnified | 0 of 16384 | 38 us |
 
 **Mesa's shader compiler builds for XNU** on this PC (Blueberry Pie's toolchain and headers, 428 of 428 parts; graphics/build.sh). Not run yet.
+
+## 2026-12-25, night: programs of the GPU compiled on the Pi, the desktop's own shaders, a job queue
+
+**ProjectMalum's test of its graphics layer, built for XNU, on the real Pi** (kernel 6f4179fd..., as root, tests/hw/logs/run-20261225T184651.log): 12 of 13 tests pass, one is skipped (it needs a file made on a Mac). Mesa's compiler runs there, inside XNU. Every pixel and value is compared by the test. First compute programs on this GPU.
+
+| Test | Time |
+|---|---|
+| clear, 1920x1080 | 1569 us |
+| rectangle; one colour; texture coordinates; texture, 1920x1080 | 2.83 to 2.84 ms |
+| depth buffer; index list with hidden sides | 85, 70 us |
+| two passes with stored depth; shadow map | 116 + 190, 63 + 117 us |
+| compute: sum of two lists, 4096 threads; shared memory with a barrier | 18, 13 us |
+
+So filling the whole screen once takes a sixth of the 16.7 ms of a picture at 60 Hz. The wall time is 0.3 to 1 ms longer than the job: the driver looks for the end by polling, and cleans caches.
+
+**XNU's own shaders for this GPU** (tests/v3d42/survey.c, on the PC). Metal's libraries hold LLVM bitcode ("AIR"). ProjectMalum's translator and Mesa's compiler make a program for V3D of each function; nothing is run. `graphics/build.sh air` builds the tool, for 4.2 and, to compare, for the Pi 5's 7.1. With one set of guessed bindings and without function constants, so a real pipeline can differ:
+
+| Library | Compile for 4.2 | for 7.1 | Reasons on both |
+|---|---|---|---|
+| SkyLight (WindowServer) | 31 of 31 | 31 | |
+| QuartzCore (Core Animation) | 166 of 180 | 170 | 8 read formats of the guessed bindings, 2 write textures from fragment functions |
+| RenderBox (SwiftUI) | 54 of 60 | 54 | 4 need a linked function, 2 write textures |
+| MPSImage | 1817 of 1837 | 1832 | |
+
+- Only 4.2 fails at QuartzCore's compute_apl_fast, tile_average_luma_quad, tile_downsample_4 and _8 and at 12 of MPSImage: they use SHUFFLE or BALLOT, which cannot be encoded for 4.2 (looked at for the 12 and for two of the 4). 3 more of MPSImage ran out of the 20 s given to each. Not solved.
+- Programs are 7 to 20 % longer on 4.2.
+- LLVM 21 is enough for the translator (graphics/air/0001-llvm-21.patch); ProjectMalum uses 23.
+
+**The job queue (G5)** in xnu/graphics/PIEV3D.cpp, after ProjectMalum's v3d_jobs.h:
+- A thread of the driver runs up to 256 waiting jobs, one after the other. Programs queue a job (calls 12, 13, 22 and their quiet twins 28 to 31), get its number, and wait for it (14) or ask (15), also why it failed.
+- The end of a job comes by interrupt (SPI 74). For the first 40 us the driver looks itself, then it sleeps, and looks once a millisecond should no interrupt come.
+- 16,383 buffers instead of 256, of up to 512 MB, without an address in the kernel (which has room for 96 MB). A buffer that is given back stays until the last job sent before is over.
+- A surface of XNU can be the GPU's memory (8), so it can draw into what the display shows.
+- When binning needs more memory than the job brought, it gets up to 8 MB from the driver.
+- Found by reading before the first run: the thread looked buffers up by number while their program could already have given them back, which would have crashed the kernel; and the interrupt was on before the GPU's own mask was set, which could have kept a processor in the handler for ever.
+- `v3d=3` is a new dry run in which every job is done at once, so that the queue can be tested in QEMU.
+- Still only for root: all programs share one address space on the GPU.
+
+**In QEMU, without a GPU** (`v3d=3`, a device tree with the v3d node on, tests/qemu/G5-input.txt; kernel 7cfde8a2..., raspi4b-20261225T192232Z-938.log). This tests the queue's own logic and the calls, nothing about the GPU or its interrupt:
+- The driver's own test (`kern.v3dtest=4`), twice: 200 jobs, one of them bad; each with the result it should have; a buffer given back early stays until the last job; a job taken back does not run. PASS.
+- userland/gpuqueue: 21 checks, 0 failed: 1024 copies, waiting, wrong numbers, a job that fails and why, a render and a compute job, 3000 buffers twice, one of 200 MB, four threads, a program that ends with its jobs still waiting. Surfaces were skipped, that small system has no service for them.
+- `kern.v3dtest=2` fails there as it must: nobody copies the pixels, and the test sees it.
+- M8a 9, M8b 6, M8rw 6, M8c 7 pass with kernel 7cfde8a2.... After that only the time limits changed (all 2 s: the copy unit needs up to 0.4 s for a texture of 64 MB, the limit was 0.2 s): kernel ef51af9c....
+
+**XNU 26.5 with the atomics kernel** (85e97b27..., raspi4b-20261225T183956Z-977.log, exact A72, two processors, 38 minutes): the desktop with Dock, menu bar and widgets, then Safari with its start page. No panic, no new crash (applekeystored, kmutil and analyticsd die as before).
+- Compare-and-swap: 11,987 traps in 38 minutes; the real Pi with the old kernel counts 649 million in 82. 15,179 loops written. 4158 times there was no gap with room within reach; those places trap as before.
+- `kern.piescreen` gives 3,145,744 bytes there, 1024x768 pixels and a header.
+- SSH did not answer within 25 s, at a load of 90 to 160 on two emulated processors.

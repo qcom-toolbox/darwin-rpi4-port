@@ -958,6 +958,14 @@ PIESurfaceDrop(PIESurfaceView &v)
 	v = {};
 }
 
+OSObject *
+PIESurfaceCopy(task_t task, uint32_t id, IOMemoryDescriptor **pixels)
+{
+	PIESurface *s = copySurface(task, id, true);
+	*pixels = s ? s->pixels : nullptr;
+	return s;
+}
+
 int32_t
 PIESurfaceBusy(const PIESurfaceView &v)
 {

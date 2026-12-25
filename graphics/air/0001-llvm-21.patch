@@ -1,0 +1,27 @@
+Lets the translator build with LLVM up to 21 too: there, one opcode stands for both kinds of branches.
+For ProjectMalum's malum-air2v3d/runtime (commit f216287), MIT licence, Copyright (c) 2026 cam396 and contributors.
+
+--- a/air2nir.c
++++ b/air2nir.c
+@@ -3,6 +3,11 @@
+  * AIR 2.9 bitcode as-is) and Mesa's nir_builder. */
+ #include "air2nir.h"
+ 
++#include <llvm/Config/llvm-config.h>
++#if LLVM_VERSION_MAJOR <= 21        /* one opcode for both kinds of branches */
++#define LLVMCondBr LLVMBr
++#endif
++
+ #include <stdarg.h>
+ #include <stdio.h>
+ #include <string.h>
+@@ -5428,7 +5433,9 @@
+         case LLVMUnreachable:
+             if (multi) nir_goto(b, impl->end_block);
+             break;
++#if LLVM_VERSION_MAJOR > 21
+         case LLVMUncondBr:
++#endif
+         case LLVMCondBr: {
+             if (!multi) {
+                 fail(c, "internal: branch in a single-block function");

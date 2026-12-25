@@ -8,9 +8,10 @@ There is no Vulkan in between.
 
 | | |
 |---|---|
-| `build.sh` | builds Mesa's compiler and the graphics layer, for this PC and for XNU; for XNU also the test program `v3dtest` |
+| `build.sh` | builds Mesa's compiler and the graphics layer, for this PC and for XNU; for XNU also the test program `v3dtest`; with `air` the survey of Apple's shader libraries (tests/v3d42/survey.c), on the PC |
+| `air/*.patch` | a change to its translator from Apple's shader format (`malum-air2v3d/runtime`): 0001 builds with LLVM 21 |
 | `v3d/*.patch` | changes to ProjectMalum's layer `malum-metal/v3d` (commit f216287), made for the Pi 5's V3D 7.1: 0001 the Pi 4's V3D 4.2, 0002 the connection to PIEV3D |
-| `hostcompat/` | stand-ins for two headers of XNU, so that the layer compiles on the PC |
+| `hostcompat/` | stand-ins for three headers of XNU, so that layer and translator compile on the PC |
 
 Tests: `tests/v3d42` (pictures made by the GPU, compared pixel by pixel).
 

@@ -1,0 +1,6 @@
+# M14 G5: the GPU driver's job queue without a GPU (boot argument v3d=3, a device tree with the v3d node on)
+gpuqueue kernel 1 | tail -1 | tr a-z A-Z
+gpuqueue kernel 4
+gpuqueue dry
+gpuqueue kernel 4 | tail -1 | tr a-z A-Z
+gpuqueue kernel 2 | tail -2
