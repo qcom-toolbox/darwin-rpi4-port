@@ -3,6 +3,7 @@
 # M14, G6 and G7: ProjectMalum's Metal plug-in for the Pi 4's GPU (V3D 4.2), built on Linux, and programs that test it.
 #   wsl -d Ubuntu-26.04 -u root -- bash graphics/metal/build.sh [llvm|plugin|tests]...      default: plugin tests
 # llvm: LLVM's libraries for XNU (3 minutes), once. Before plugin: graphics/build.sh (Mesa for this PC and for XNU).
+# The plug-in's file has two parts: for ordinary programs (arm64) and for Apple's own, such as WindowServer (arm64e).
 # Needs: llvm-project-23.1.7.src.tar.xz (LLVM_SRC=...), ld64.lld and clang 21 of this PC, Blueberry Pie's toolchain.
 # Results: $B/metal/MalumV3DMetal.bundle and $B/metal/tests. On the Pi, as root: PIE_METAL_PLUGIN=.../MacOS/MalumV3DMetal ./queue
 set -euo pipefail
@@ -77,9 +78,10 @@ plugin() {
 	for p in $pids; do wait "$p"; done
 	cp "$P/Info.plist" "$bundle/"
 	# shellcheck disable=SC2046,SC2016
-	$link -bundle -dead_strip -exported_symbol '_OBJC_CLASS_$_MalumV3DMTLDevice' -o "$bundle/MacOS/MalumV3DMetal" "$O"/*.o \
+	$link -bundle -dead_strip -exported_symbol '_OBJC_CLASS_$_MalumV3DMTLDevice' -o "$P/MalumV3DMetal" "$O"/*.o \
 		$(of mac) "$L"/mac/lib/libLLVM*.a "$P"/plugin.tbd/*.tbd -framework IOKit -framework CoreFoundation -lz -lc++ -lSystem
-	ls -la "$bundle/MacOS/MalumV3DMetal"
+	python3 "$here/universal.py" "$P/MalumV3DMetal" "$P/MalumV3DMetal.both" && mv "$P/MalumV3DMetal.both" "$bundle/MacOS/MalumV3DMetal"
+	chmod 755 "$bundle/MacOS/MalumV3DMetal"; ls -la "$bundle/MacOS/MalumV3DMetal"
 }
 
 # ProjectMalum's tests for the real GPU and picture.m, with the headers in tests/metal/include in place of Apple's.

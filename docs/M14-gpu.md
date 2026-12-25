@@ -56,8 +56,29 @@ Each step is tested before the next one starts. "Pi" steps need the real board.
 | G5 | The queue of the Pi 5 driver: waiting by interrupt, several clients, surfaces, buffers without a fixed number. **Works on the Pi, 2026-12-25, except a surface the CPU has just written; corrected in kernel 3deca0cd..., which is not on the Pi yet**. Open: several clients without root | QEMU: `gpuqueue dry` with `v3d=3`. Pi: `gpuqueue`, `sysctl kern.v3dtest=4` |
 | G6 | Mesa 26.3.2 and LLVM built for XNU; the plug-in with 4.2's packets. **Built and running on the Pi, 2026-12-25** | PC: the desktop's shaders compile for 4.2 (**251 of 271, 2026-12-25**, `graphics/build.sh air`) |
 | G7 | The plug-in in a test program. **Passed on the Pi, 2026-12-25: 6 of 7 tests of ProjectMalum and a picture; the 7th needs instructions that 4.2 does not have** | Pi: clear, triangle, texture, blur, compute through Metal |
-| G8 | WindowServer on the GPU; `wsnogpu` stays as the way back | Pi: desktop, processor load before and after |
+| G8 | WindowServer on the GPU; `wsnogpu` stays as the way back. **Runs in QEMU with the driver's dry run, 2026-12-25, which draws nothing. Not on the Pi yet** | Pi: desktop, processor load before and after |
 | G9 | Programs, then speed | Pi |
+
+## How XNU gets to the GPU (G8)
+
+What Metal of XNU 26.5 asks for was found by reading and by trying; the names of the properties are those of ProjectMalum's
+kernel service.
+
+1. With the boot argument `macgpu=1` (or `sysctl kern.macgpu=1`) the driver's service, which is an `IOAccelerator` for the
+   kernel, names its plug-in: `MetalPluginName`, `MetalPluginClassName`.
+2. Metal looks for that bundle in /Library/GPUBundles and /System/Library/Extensions and asks the kernel whether anybody
+   but the system may write to it. xnu/sandbox/kern_nosandbox.c now says no for folders in /System/Library/Extensions that
+   belong to root and that nobody else may write to. It only answers; it does not prevent writing.
+3. Metal loads the plug-in and gives it the service. WindowServer is an arm64e program, so the file has two parts
+   (graphics/metal/universal.py).
+4. The plug-in opens the driver. Root and WindowServer may, others only with `macgpu=2`.
+5. WindowServer draws each picture into a surface of half floats. The plug-in has the GPU convert it into a buffer in the
+   screen's format and tells the driver (call 20). The display driver copies from there, only the lines that changed. For a
+   surface already in that format it takes the surface itself. The CPU's caches are dropped before.
+
+**The way back to the CPU:** `userland/wsnogpu`, which is loaded into WindowServer, asks the kernel. The answer is "CPU"
+without `macgpu`, without the plug-in, when the GPU cannot be switched on, and at the fourth start in a row of which none
+lasted ten minutes. By hand, as root: `sysctl kern.macgpu=0; killall WindowServer` (this ends the login session).
 
 ## The driver's rules
 
@@ -69,8 +90,10 @@ Each step is tested before the next one starts. "Pi" steps need the real board.
   then the first register.
 - The GPU does not see the CPU's caches: buffers are written back before a job and dropped from the caches after it.
 - One page stays free behind each buffer, so that a job which runs over the end is stopped there.
-- Only root can open it for now: all programs share one address space on the GPU.
-- The calls are numbered and laid out as in ProjectMalum's `malum-kext/v3d_jobs.h`, for its plug-in later.
+- Only root can open it, and WindowServer with `macgpu=1`: all programs share one address space on the GPU, so one could read
+  what another has drawn. `macgpu=2` or `v3dopen=1` lets every program in.
+- The calls are numbered and laid out as in ProjectMalum's `malum-kext/v3d_jobs.h`, for its plug-in.
+- The copy unit of V3D 4.2 writes textures only. A job that wants plain rows, as the plug-in sends them on a Pi 5, is refused.
 
 ## Testing without moving the drive
 

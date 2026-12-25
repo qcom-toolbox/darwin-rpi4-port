@@ -169,20 +169,20 @@ rowOf(const PIESurfaceView &s, uint32_t row)
 
 // One line of a layer's surface, scaled to its place on the screen.
 static void
-fetch(uint32_t *out, const Layer &l, const uint8_t *in)
+fetch(uint32_t *out, const Layer &l, uint32_t format, const uint8_t *in)
 {
-	if (l.surface.format == kBGRA && l.from.w == l.to.w) {
+	if (format == kBGRA && l.from.w == l.to.w) {
 		bcopy(in + 4 * uint64_t(l.from.x), out, size_t(l.to.w) * 4);
 		return;
 	}
 	for (int32_t x = 0; x < l.to.w; x++) {
 		uint32_t sx = l.from.x + (l.from.w == l.to.w ? x : int32_t(int64_t(x) * l.from.w / l.to.w)), c;
-		if (l.surface.format == kHalf) {
+		if (format == kHalf) {
 			const uint16_t *h = reinterpret_cast<const uint16_t *>(in) + 4 * sx;
 			c = half8(h[3]) << 24 | half8(h[0]) << 16 | half8(h[1]) << 8 | half8(h[2]);
 		} else {
 			c = reinterpret_cast<const uint32_t *>(in)[sx];
-			if (l.surface.format != kBGRA) {
+			if (format != kBGRA) {
 				c = 0xff000000 | (c >> 22 & 255) << 16 | (c >> 12 & 255) << 8 | (c >> 2 & 255);
 			}
 		}
@@ -449,17 +449,20 @@ IOMobileFramebufferUserClient::swap(const uint8_t *in)
 			bool buffer = isBuffer(n.surface) && n.from.w == int32_t(display->width) && n.from.h == int32_t(display->height) &&
 			    !memcmp(&n.from, &n.to, sizeof(n.to));
 			int32_t first = n.to.h, end = 0;
-			if (buffer) {
+			// The GPU puts whole pictures together itself, and may have left one in the display's format.
+			PIESurfaceView picture = n.surface;
+			bool gpu = PIEGPUPicture(n.surface, picture);
+			if (buffer && !gpu) {
 				completeBuffer(slot, n.surface, l.surface);
 			}
 			// For the full-screen buffers also the lines as they came: most have not changed, which is seen
 			// at once then, without converting their colours.
-			size_t rowBytes = size_t(n.surface.width) * (n.surface.format == kHalf ? 8 : 4);
+			size_t rowBytes = size_t(picture.width) * (picture.format == kHalf ? 8 : 4);
 			uint8_t *raw = buffer && !(rowBytes & 7) ? rawCopy(slot, rowBytes * n.surface.height) : nullptr;
-			bool rawSame = raw && same && slot.rawFormat == n.surface.format;
+			bool rawSame = raw && same && slot.rawFormat == picture.format;
 			for (int32_t y = 0; y < n.to.h; y++) {
 				uint32_t *out = slot.copy + size_t(y) * n.to.w;
-				const uint8_t *in = rowOf(n.surface, n.from.y + uint32_t(int64_t(y) * n.from.h / n.to.h));
+				const uint8_t *in = rowOf(picture, n.from.y + uint32_t(int64_t(y) * n.from.h / n.to.h));
 				if (raw) {
 					uint8_t *kept = raw + size_t(y) * rowBytes;
 					if (rawSame && sameBytes(kept, in, rowBytes)) {
@@ -468,7 +471,7 @@ IOMobileFramebufferUserClient::swap(const uint8_t *in)
 					bcopy(in, kept, rowBytes);
 					in = kept;
 				}
-				fetch(line, n, in);
+				fetch(line, n, picture.format, in);
 				if (!same || memcmp(out, line, size_t(n.to.w) * 4)) {
 					bcopy(line, out, size_t(n.to.w) * 4);
 					changed(n.to.y + y, n.to.y + y + 1);
@@ -476,8 +479,10 @@ IOMobileFramebufferUserClient::swap(const uint8_t *in)
 					end = y + 1;
 				}
 			}
-			slot.rawFormat = raw ? n.surface.format : 0;
-			if (buffer) {
+			slot.rawFormat = raw ? picture.format : 0;
+			if (gpu) {
+				picture.object->release();
+			} else if (buffer) {
 				carryOver(slot, n.surface, first, end);
 			}
 		}

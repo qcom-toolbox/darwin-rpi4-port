@@ -7,6 +7,12 @@
 // Nothing here touches the GPU until it is asked to: with the boot argument v3d=1, by a program that opens the service, or
 // by "sysctl kern.v3dtest=N". v3d=2 and 3 are dry runs without a GPU, for QEMU: the registers are plain memory. With 2
 // every job runs into its time limit, with 3 every job is done at once, except a copy to nowhere, which fails.
+//
+// macgpu=1 announces the GPU to XNU's Metal, which then loads ProjectMalum's plug-in; WindowServer and root may use it,
+// with macgpu=2 every program. All programs share one address space on the GPU: one can read what another has drawn, as on
+// Linux. "sysctl kern.macgpu=0" gives WindowServer back to the CPU at its next start, and so do
+// three starts in a row that did not last ten minutes.
+#include <IOKit/IOBSD.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IOKitKeys.h>
 #include <IOKit/IOLib.h>
@@ -15,6 +21,8 @@
 #include <kern/sched_prim.h>
 #include <kern/thread.h>
 #include <pexpert/pexpert.h>
+#include <sys/kauth.h>
+#include <sys/proc.h>
 #include <sys/sysctl.h>
 #include "PIEMacSurface.h"
 #include "RPiPlatform.h"
@@ -58,7 +66,8 @@ static constexpr uint32_t kFirmwareClock = 5;           // the firmware's number
 // The calls and their records, as in ProjectMalum's v3d_jobs.h.
 enum {
 	kGetInfo = 0, kCreateBuffer = 2, kReleaseBuffer = 3, kSubmitCopy = 4, kSubmitRender = 5, kSubmitCompute = 6, kSyncBuffer = 7,
-	kImportSurface = 8, kQueueRender = 12, kQueueCopy = 13, kWaitJob = 14, kAskQueue = 15, kQueueCompute = 22,
+	kImportSurface = 8, kQueueRender = 12, kQueueCopy = 13, kWaitJob = 14, kAskQueue = 15, kDisplaySwaps = 19,
+	kSetPicture = 20, kQueueCompute = 22,
 	// The same calls again, under numbers that the sandbox of Safari's GPU process lets pass without a line in the log.
 	kQuietRender = 28, kQuietCopy = 29, kQuietRelease = 30, kQuietCompute = 31,
 };
@@ -131,7 +140,20 @@ struct Outcome {
 	IOReturn    result;
 };
 
-class PIEV3D final : public IOService {
+// Metal asks for services of this class (IOGraphicsFamily's, which this system does not have) and reads their properties.
+class IOAccelerator : public IOService {
+	OSDeclareDefaultStructors(IOAccelerator)
+};
+
+// The picture of a surface that WindowServer has converted to the display's format, in a buffer of its own.
+struct Picture {
+	Buffer      *buffer;
+	IOMemoryMap *map;
+	uint32_t     surface, pitch;
+	uint64_t     used;
+};
+
+class PIEV3D final : public IOAccelerator {
 	OSDeclareFinalStructors(PIEV3D)
 public:
 	bool start(IOService *provider) override;
@@ -151,6 +173,9 @@ public:
 	void leave(const void *owner);
 	void info(GPUInfo &i);
 	IOReturn test(int which);
+	void announce();
+	IOReturn setPicture(uint32_t surface, Buffer *b, uint32_t pitch);
+	bool picture(const PIESurfaceView &surface, PIESurfaceView &out);
 	const Outcome &outcome(uint64_t number) { return outcomes[number % kOutcomes]; }
 	enum { kHandles = 16384, kQueue = 256, kOutcomes = 1024 };
 	IOLock  *lock;
@@ -198,6 +223,7 @@ private:
 	IOBufferMemoryDescriptor *tableMemory, *scratch, *dryRegisters;
 	Buffer     **handles, *first, *gone, **goneEnd, *spare;
 	uint32_t     lastHandle, spareUsed;
+	Picture      pictures[6];
 	Job         *jobs;
 	Outcome     *outcomes;
 	Job         *running;                           // the one the GPU is at
@@ -228,11 +254,21 @@ private:
 	bool    shut;
 };
 
-OSDefineMetaClassAndFinalStructors(PIEV3D, IOService)
+OSDefineMetaClassAndStructors(IOAccelerator, IOService)
+OSDefineMetaClassAndFinalStructors(PIEV3D, IOAccelerator)
 OSDefineMetaClassAndFinalStructors(PIEV3DUserClient, IOUserClient)
 
 static PIEV3D *gGPU;
 static uint32_t v3d_mode, v3d_open;                     // the boot arguments v3d, and v3dopen=1: not only for root
+static int      macgpu, macgpuStarts;                   // the boot argument; WindowServer's starts in a row with the GPU
+static uint64_t macgpuLast;
+enum { kMacgpuStarts = 3, kMacgpuCalm = 600 * 1000 * 1000 };       // microseconds
+
+static bool
+isWindowServer(task_t task)
+{
+	return !strcmp(proc_best_name(current_proc()), "WindowServer") && IOTaskHasEntitlement(task, "com.apple.private.kernel.work-interval");
+}
 
 static bool
 dry()
@@ -344,9 +380,16 @@ PIEV3D::mapAll()
 		pm = base;
 		asb = base + 0x1000;
 		hub = base + 0x2000;
-		write(hub, kHubIdent1, 0x124);          // version 4.2, one core; the rest is made up too
 		core = base + 0x8000;
-		write(core, kIdent1, 0x420);
+		const uint32_t hubs[4] = { 0x42554856, 0x000e1124, 0x00000100, 0x00000e00 };   // what a real Pi 4 says
+		const uint32_t cores[3] = { 0x04443356, 0x81001422, 0x40078121 };
+		for (unsigned i = 0; i < 4; i++) {
+			write(hub, kHubIdent0 + i * 4, hubs[i]);
+		}
+		for (unsigned i = 0; i < 3; i++) {
+			write(core, kIdent0 + i * 4, cores[i]);
+		}
+		write(hub, kMMUDebug, 0x550);
 		return true;
 	}
 	pm = maps[0]->getVirtualAddress();
@@ -476,10 +519,11 @@ PIEV3D::flushPages()
 bool
 PIEV3D::start(IOService *provider)
 {
-	if (!IOService::start(provider)) {
+	if (!IOAccelerator::start(provider)) {
 		return false;
 	}
 	device = provider;
+	PE_parse_boot_argn("macgpu", &macgpu, sizeof(macgpu));
 	PE_parse_boot_argn("v3d", &v3d_mode, sizeof(v3d_mode));
 	PE_parse_boot_argn("v3dopen", &v3d_open, sizeof(v3d_open));
 	lock = IOLockAlloc();
@@ -506,6 +550,9 @@ PIEV3D::start(IOService *provider)
 	}
 	thread_deallocate(thread);
 	gGPU = this;
+	if (macgpu) {
+		announce();
+	}
 	registerService();
 	IOLog("PIEV3D: ready, the GPU itself is not touched yet\n");
 	if (v3d_mode == 1) {
@@ -623,6 +670,12 @@ void
 PIEV3D::release(Buffer *b)
 {
 	handles[b->handle] = nullptr;
+	for (auto &p : pictures) {
+		if (p.buffer == b) {
+			OSSafeReleaseNULL(p.map);
+			p = {};
+		}
+	}
 	b->last = submitted;
 	b->later = nullptr;
 	*goneEnd = b;
@@ -1311,13 +1364,127 @@ v3dreport(struct sysctl_oid *oid, void *arg1, int arg2, struct sysctl_req *req)
 }
 SYSCTL_PROC(_kern, OID_AUTO, v3d, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, nullptr, 0, v3dreport, "A", "what the last GPU test said");
 
+#pragma mark XNU
+
+// What Metal, and those that list the graphics cards, look for.
+void
+PIEV3D::announce()
+{
+	setProperty("MetalPluginName", "MalumV3DMetal");
+	setProperty("MetalPluginClassName", "MalumV3DMTLDevice");
+	setProperty("IOMatchCategory", "IOAccelerator");
+	setProperty("model", "Broadcom VideoCore VI (V3D 4.2)");
+	setProperty("IOAccelRevision", 2, 32);
+	setProperty("IOAcceleratorTypes", 1, 32);
+	setProperty("GPUCoreCount", 8, 32);
+	setProperty("gpu-core-count", 8, 32);
+}
+
+// 0: WindowServer draws with the CPU (userland/wsnogpu asks). Its own question counts as a start.
+static int
+macgpuSwitch(struct sysctl_oid *oid, void *arg1, int arg2, struct sysctl_req *req)
+{
+	int value = gGPU ? macgpu : 0, changed = 0;
+	if (value && !req->newptr && req->oldptr && isWindowServer(current_task())) {
+		IOLockLock(gGPU->lock);
+		IOReturn ret = gGPU->powerOn();
+		if (now() - macgpuLast > kMacgpuCalm) {
+			macgpuStarts = 0;
+		}
+		macgpuLast = now();
+		IOLockUnlock(gGPU->lock);
+		if (ret != kIOReturnSuccess || __atomic_add_fetch(&macgpuStarts, 1, __ATOMIC_RELAXED) > kMacgpuStarts) {
+			value = 0;
+		}
+		IOLog("PIEV3D: WindowServer's start %d: it draws with the %s\n", macgpuStarts, value ? "GPU" : "CPU");
+	}
+	int error = sysctl_io_number(req, value, sizeof(value), &value, &changed);
+	if (error || !changed) {
+		return error;
+	}
+	if (!gGPU || value < 0 || value > 2) {
+		return EINVAL;
+	}
+	macgpu = value;
+	macgpuStarts = 0;
+	if (value) {
+		gGPU->announce();
+	}
+	return 0;
+}
+SYSCTL_PROC(_kern, OID_AUTO, macgpu, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, nullptr, 0, macgpuSwitch, "I",
+    "XNU on the GPU: 0 no, 1 WindowServer, 2 every program");
+
+// WindowServer draws half floats; its plug-in converts each finished picture for the display into a buffer.
+IOReturn
+PIEV3D::setPicture(uint32_t surface, Buffer *b, uint32_t pitch)
+{
+	Picture *place = pictures;
+	for (auto &p : pictures) {
+		if (p.surface == surface) {
+			place = &p;
+			break;
+		}
+		place = p.used < place->used ? &p : place;
+	}
+	if (place->buffer != b) {
+		OSSafeReleaseNULL(place->map);
+		*place = {};
+		place->map = b->memory->map(kIOMapCopybackCache);
+		if (!place->map) {
+			return kIOReturnNoMemory;
+		}
+		place->buffer = b;
+	}
+	place->surface = surface;
+	place->pitch = pitch;
+	place->used = submitted + 1;
+	return kIOReturnSuccess;
+}
+
+bool
+PIEV3D::picture(const PIESurfaceView &s, PIESurfaceView &out)
+{
+	for (auto &p : pictures) {
+		if (s.format == 'RGhA' && p.surface == s.id && p.map && p.pitch >= uint64_t(s.width) * 4 && uint64_t(p.pitch) * s.height <= p.map->getLength()) {
+			sync(p.buffer);
+			p.map->retain();
+			out = {p.map, reinterpret_cast<const uint8_t *>(p.map->getVirtualAddress()), p.map->getLength(), s.id, s.width, s.height,
+			       p.pitch, 0, 4, 'BGRA', 0};
+			return true;
+		}
+	}
+	for (Buffer *b = first; b; b = b->next) {
+		if (b->surface == s.object) {
+			sync(b);
+			s.object->retain();
+			out = s;
+			return true;
+		}
+	}
+	return false;
+}
+
+bool
+PIEGPUPicture(const PIESurfaceView &surface, PIESurfaceView &picture)
+{
+	if (!gGPU || !gGPU->on) {
+		return false;
+	}
+	IOLockLock(gGPU->lock);
+	bool found = gGPU->picture(surface, picture);
+	IOLockUnlock(gGPU->lock);
+	return found;
+}
+
 #pragma mark Programs
 
 IOReturn
 PIEV3D::newUserClient(task_t task, void *security, UInt32 type, OSDictionary *properties, IOUserClient **handler)
 {
-	// All programs share one GPU address space, so for now only root may use it.
-	if (!v3d_open && IOUserClient::clientHasPrivilege(security, kIOClientPrivilegeAdministrator) != kIOReturnSuccess) {
+	// All programs share one GPU address space, so without macgpu=2 only root and WindowServer may use it.
+	if (!v3d_open && macgpu < 2 && IOUserClient::clientHasPrivilege(security, kIOClientPrivilegeAdministrator) != kIOReturnSuccess &&
+	    !(macgpu && isWindowServer(task))) {
 		return kIOReturnNotPrivileged;
 	}
 	IOLockLock(lock);
@@ -1474,7 +1641,10 @@ PIEV3DUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments *a
 		break;
 	case kSubmitCopy:
 		if (a->structureInput && a->structureInputSize == sizeof(CopyJob)) {
-			ret = gpu->run(Job::kCopy, a->structureInput, sizeof(CopyJob), this, &us);
+			// The copy unit of V3D 4.2 writes textures only. Programs for later ones ask for plain rows, with format 0 here.
+			uint32_t to = static_cast<const CopyJob *>(a->structureInput)->ioa;
+			ret = to && (to >> 3 & 7) < 3 ? kIOReturnUnsupported :
+			    gpu->run(Job::kCopy, a->structureInput, sizeof(CopyJob), this, &us);
 		}
 		break;
 	case kSubmitRender:
@@ -1506,6 +1676,18 @@ PIEV3DUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments *a
 		if (in && (a->scalarInputCount == 2 || (a->scalarInputCount == 3 && in[2] <= 1))) {
 			ret = gpu->waitFor(in[0], in[1], a->scalarInputCount == 3 && in[2] == 1, this);
 			answer(a, 0);
+		}
+		break;
+	case kDisplaySwaps:                             // version 2 -> displays: finished pictures go to IOMobileFramebuffer
+		if (in && a->scalarInputCount == 1 && in[0] == 2 && a->scalarOutput && a->scalarOutputCount == 1) {
+			ret = macgpu ? kIOReturnSuccess : kIOReturnUnsupported;
+			a->scalarOutput[0] = 2;
+		}
+		break;
+	case kSetPicture:                               // number of a surface, handle, bytes in a row: the same picture as BGRA
+		if (in && a->scalarInputCount == 3 && in[0] && in[0] <= UINT32_MAX && in[1] <= UINT32_MAX && in[2] <= 65536 && !(in[2] & 3)) {
+			Buffer *b = gpu->find(uint32_t(in[1]), this);
+			ret = b ? gpu->setPicture(uint32_t(in[0]), b, uint32_t(in[2])) : kIOReturnNotFound;
 		}
 		break;
 	case kAskQueue:

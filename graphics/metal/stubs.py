@@ -38,6 +38,6 @@ stub(t / "objc.tbd", OBJC, "_objc_msgSend _objc_getClass _object_getClassName _o
      "_objc_retainAutoreleasedReturnValue _objc_unsafeClaimAutoreleasedReturnValue _objc_claimAutoreleasedReturnValue "
      "_objc_storeStrong _objc_autoreleasePoolPush _objc_autoreleasePoolPop _objc_retainBlock", "NSObject")
 stub(t / "Foundation.tbd", F % ("Foundation", "C", "Foundation"), "_NSLog _NSClassFromString", "NSString NSMutableString NSError NSArray NSURL")
-stub(t / "CoreFoundation.tbd", CF, "___CFConstantStringClassReference _CFRelease")
+stub(t / "CoreFoundation.tbd", CF, "___CFConstantStringClassReference _CFRelease _CFArrayGetCount _CFArrayGetValueAtIndex")
 stub(t / "Metal.tbd", F % ("Metal", "A", "Metal"), "", "MTLTextureDescriptor MTLRenderPipelineDescriptor MTLRenderPassDescriptor "
      "MTLCompileOptions MTLSamplerDescriptor MTLDepthStencilDescriptor")

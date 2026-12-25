@@ -189,15 +189,21 @@ sb_extension_consume(user_addr_t arg)
  * 0x20000000 rootless_check_trusted() asks whether SIP protects a file, as "may anyone write its data?".
  * SF_RESTRICTED is what marks such files, so "denied" (1) is the true answer for a file that has it.
  * Only the answer: writing to the file is not prevented here.
+ * With a storage class the question is "may anyone but the owner of that class?". Metal asks so about the folder of a GPU
+ * driver's plug-in, before it loads it ("KernelExtensionManagement"). Yes, denied, for a folder in
+ * /System/Library/Extensions that belongs to root and that nobody else may write to.
  */
 #define SB_CHECK_ROOTLESS 0x20000000ULL
+#define SB_EXTENSIONS "/System/Library/Extensions/"
 
 static int
 sb_check(user_addr_t arg)
 {
 	uint64_t a[8], denied = 1;
-	char op[24], *path;
+	char op[24], class[32] = "", *path;
 	size_t len;
+	int plen = MAXPATHLEN;
+	bool protected;
 	struct vnode_attr va;
 	vnode_t vp = NULLVP;
 	int error = copyin(arg, a, 6 * sizeof(a[0]));
@@ -214,8 +220,9 @@ sb_check(user_addr_t arg)
 	if (error || !(a[5] & SB_CHECK_ROOTLESS)) {
 		return 0;
 	}
-	/* a[7] is a storage class: only files of that class would count, and none has one here. */
-	if (copyin(arg, a, sizeof(a)) != 0 || a[7] != 0 ||
+	if (copyin(arg, a, sizeof(a)) != 0 ||
+	    (a[7] != 0 && (copyinstr(CAST_USER_ADDR_T(a[7]), class, sizeof(class), &len) != 0 ||
+	    strcmp(class, "KernelExtensionManagement") != 0)) ||
 	    copyinstr(CAST_USER_ADDR_T(a[2]), op, sizeof(op), &len) != 0 || strcmp(op, "file-write-data") != 0) {
 		return 0;
 	}
@@ -240,9 +247,20 @@ sb_check(user_addr_t arg)
 	}
 	VATTR_INIT(&va);
 	VATTR_WANTED(&va, va_flags);
+	VATTR_WANTED(&va, va_uid);
+	VATTR_WANTED(&va, va_mode);
 	error = vnode_getattr(vp, &va, vfs_context_current());
+	if (class[0] != 0) {
+		path = zalloc_flags(ZV_NAMEI, Z_WAITOK | Z_ZERO);
+		protected = error == 0 && vn_getpath(vp, path, &plen) == 0 &&
+		    strncmp(path, SB_EXTENSIONS, sizeof(SB_EXTENSIONS) - 1) == 0 && vnode_isdir(vp) &&
+		    va.va_uid == 0 && !(va.va_mode & (S_IWGRP | S_IWOTH));
+		zfree(ZV_NAMEI, path);
+	} else {
+		protected = error == 0 && VATTR_IS_SUPPORTED(&va, va_flags) && (va.va_flags & SF_RESTRICTED);
+	}
 	vnode_put(vp);
-	if (error == 0 && VATTR_IS_SUPPORTED(&va, va_flags) && (va.va_flags & SF_RESTRICTED)) {
+	if (protected) {
 		error = copyout(&denied, CAST_USER_ADDR_T(a[0]), sizeof(denied));
 	}
 	return error;

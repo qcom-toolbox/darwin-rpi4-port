@@ -34,7 +34,7 @@ obj/ci.dylib: Makefile
 	$(MARK) $@
 obj/sys.dylib: Makefile
 	mkdir -p obj
-	printf 'void write(void) {}\nvoid dladdr(void) {}\nchar binder __asm("dyld_stub_binder");\n' >obj/sys.c
+	printf 'void write(void) {}\nvoid access(void) {}\nvoid sysctlbyname(void) {}\nvoid dladdr(void) {}\nchar binder __asm("dyld_stub_binder");\n' >obj/sys.c
 	$(STUB) -install_name $(LIBC) -o $@ obj/sys.c
 	$(MARK) $@
 

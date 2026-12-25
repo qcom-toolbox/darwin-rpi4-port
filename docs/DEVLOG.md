@@ -1629,3 +1629,39 @@ So filling the whole screen once takes a sixth of the 16.7 ms of a picture at 60
 **Not done:** XNU does not use the plug-in yet, so the desktop and Safari still draw with the CPU. For that the kernel has to announce the GPU to Metal, the plug-in needs a second half for arm64e programs, and the display has to take the finished pictures (G8). The queue is still only for root.
 
 **The Pi's clock was 42 hours behind after the restart.** It has no battery clock, and XNU's time service had not set it 24 minutes after the start, though `sntp time.apple.com` gets an answer. Not solved. Websites' certificates can fail because of it.
+
+## 2026-12-25, night: WindowServer starts on the GPU driver (in QEMU)
+
+G8, prepared. docs/M14-gpu.md describes how XNU gets to the GPU and the way back. New:
+- **Kernel dbee9722...:** the GPU's service is an `IOAccelerator` and names the plug-in with `macgpu=1`; WindowServer may open it; calls 19 (finished pictures go to the display driver) and 20 (a buffer with the picture in the screen's format); the display driver shows what the GPU drew, after dropping the CPU's caches; the question whether a plug-in's folder is protected is answered; copies to plain rows, which V3D 4.2 cannot do, are refused. Without `macgpu` everything stays as it was.
+- **Plug-in:** a second part for arm64e programs (graphics/metal/universal.py: 10,426 pointers in the other format, new signature), patch 0003 against plain copies.
+- **`userland/wsnogpu`** asks the kernel instead of always choosing the software compositor.
+- xnu/patches 0007, 0011 and 0014 held older versions of our own files; a new tree would have been built from those. They are up to date again, and all 19 patches count as applied.
+
+**In QEMU** (the exact A72; the GPU driver's dry run, in which every job is done at once and nothing is drawn):
+
+| Test | Result |
+|---|---|
+| M8a, M8rw, M8b, M8c, gpuqueue | 9, 6, 6, 7, 21 pass |
+| Metal finds the GPU by itself, XNU single-user (tests/metal/device.m) | "Metal knows 1 GPUs", "Broadcom VideoCore VI (V3D 4.2.14)", PASS |
+| `sysctl kern.macgpu`: 7 / 0 / 1 | refused / taken / taken |
+| the same program as user `pi` / as root, with `macgpu=1` | no GPU / GPU |
+| WindowServer with `macgpu=1` (kernel 565d3596...) | up for 20 minutes, through the automatic login to the Dock; black picture with the pointer, as it must be when nothing draws (raspi4b-20261225T213706Z-14504.log) |
+| WindowServer killed three times, about a minute after each start (same kernel) | started again with the GPU twice, **the fourth start draws with the CPU** (raspi4b-20261225T215806Z-27402.log) |
+| the same files without `macgpu` (same kernel) | the desktop with Dock and menu bar after 15 minutes, drawn by the CPU as before (raspi4b-20261225T214358Z-18788.log) |
+
+dbee9722... differs from 565d3596... in one condition: a converted picture is used only for a surface of half floats, so that a reused surface number cannot bring up an old picture. The first line of the table is from dbee9722..., XNU has not run with it.
+
+**Not tested: whether the pictures are right.** QEMU has no V3D. That needs the Pi.
+
+Two mistakes on the way: the dry run said nothing in its identity registers, so first the plug-in refused the GPU (revision 0), then Mesa ("V3D 0.0 not supported"). It now has the numbers of a real Pi 4.
+
+**Before, on the real Pi** (kernel ef51af9c..., the CPU draws; processor time of WindowServer for the same steps, started over SSH):
+
+| Step | Processor time | in |
+|---|---|---|
+| idle | 0.22 s | 10.9 s |
+| Calculator and TextEdit open | 12.28 s | 14.4 s |
+| idle with both | 0.93 s | 11.0 s |
+| ten times from one to the other | 5.93 s | 16.4 s |
+| both closed | 2.37 s | 5.4 s |

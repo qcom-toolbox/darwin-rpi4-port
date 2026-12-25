@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // The public names of Metal that the tests use, written for this project (there is no Apple SDK here).
-// MTLCreateSystemDefaultDevice() here loads the plug-in named by PIE_METAL_PLUGIN itself: Metal does not know the Pi's
-// GPU yet, that takes a service the kernel does not publish so far.
+// MTLCreateSystemDefaultDevice() here is Metal's own (that needs the boot argument macgpu and the plug-in in its place),
+// or with PIE_METAL_PLUGIN=file it loads that plug-in itself, to try one.
 #pragma once
 #include <Foundation/Foundation.h>
 #include <IOKit/IOKitLib.h>
@@ -197,7 +197,11 @@ typedef NS_ENUM(NSUInteger, MTLCompareFunction) { MTLCompareFunctionNever, MTLCo
 
 static inline id<MTLDevice> MTLCreateSystemDefaultDevice(void) {
 	const char *path = getenv("PIE_METAL_PLUGIN");
-	if (!path) path = "/tmp/t5/MalumV3DMetal.bundle/Contents/MacOS/MalumV3DMetal";
+	if (!path) {
+		CFArrayRef all = ((CFArrayRef (*)(void))dlsym(RTLD_DEFAULT, "MTLCopyAllDevices"))();
+		fprintf(stderr, "Metal knows %ld GPUs\n", all ? (long)CFArrayGetCount(all) : 0L);
+		return all && CFArrayGetCount(all) ? (__bridge id<MTLDevice>)CFArrayGetValueAtIndex(all, 0) : nil;
+	}
 	if (!dlopen(path, RTLD_NOW | RTLD_LOCAL)) {
 		fprintf(stderr, "plug-in: %s\n", dlerror());
 		return nil;

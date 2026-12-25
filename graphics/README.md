@@ -12,12 +12,13 @@ There is no Vulkan in between.
 | `air/*.patch` | a change to its translator from Apple's shader format (`malum-air2v3d/runtime`): 0001 builds with LLVM 21 |
 | `v3d/*.patch` | changes to ProjectMalum's layer `malum-metal/v3d` (commit f216287), made for the Pi 5's V3D 7.1: 0001 the Pi 4's V3D 4.2, 0002 the connection to PIEV3D |
 | `metal/build.sh` | the Metal plug-in for XNU (`plugin`), its test programs (`tests`), once before that LLVM's libraries (`llvm`) |
-| `metal/*.patch` | changes to ProjectMalum's plug-in `malum-metal`: 0001 what it sends to the GPU, for 4.2; 0002 its name and largest picture |
+| `metal/*.patch` | changes to ProjectMalum's plug-in `malum-metal`: 0001 what it sends to the GPU, for 4.2; 0002 its name and largest picture; 0003 no plain copies with the copy unit |
+| `metal/universal.py` | makes the plug-in's file for ordinary programs (arm64) also one for Apple's own (arm64e) |
 | `metal/stubs.py`, `programs.py`, `programs.sha256` | stand-ins for Apple's SDK when linking; the plug-in's fixed GPU programs and their checksums |
 | `hostcompat/` | stand-ins for three headers of XNU, so that layer and translator compile on the PC |
 
-Tests: `tests/v3d42` (pictures made by the GPU, compared pixel by pixel); `tests/metal` (`picture.m` through Metal, and small headers
-with the public names of Foundation and Metal, written for these tests).
+Tests: `tests/v3d42` (pictures made by the GPU, compared pixel by pixel); `tests/metal` (`picture.m` through Metal, `device.m`: does Metal find
+the GPU by itself?, and small headers with the public names of Foundation and Metal, written for these tests).
 
 ## Whose work this is
 

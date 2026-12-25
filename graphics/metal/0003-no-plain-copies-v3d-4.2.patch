@@ -1,0 +1,36 @@
+The copy unit of V3D 4.2 writes tiled images only, no plain rows: such copies are done another way.
+
+--- a/transfer.h
++++ b/transfer.h
+@@ -111,6 +111,9 @@
+ static inline int malum_tfu_copy_plan(MalumTfuImage src, MalumTfuImage dst, size_t width, size_t height,
+                                       MalumTfuCopy *out) {
+     uint32_t in, to;
++#if defined(V3D_VERSION) && V3D_VERSION < 71
++    return 0; /* its TFU writes tiled images only */
++#endif
+     if (!width || !height || width > 0xffff || height > 0xffff || !malum_tfu_side(src, width, height, &in) ||
+         !malum_tfu_side(dst, width, height, &to))
+         return 0;
+--- a/plugin/blit_encoder.inc
++++ b/plugin/blit_encoder.inc
+@@ -115,7 +115,7 @@
+                                : (pixels >= 256 && (pixels % 256) == 0) ? 256u
+                                                                         : 64u;
+             const uint32_t h = pixels / w;
+-            const BOOL tfuTakes = (srcOff & 3u) == 0 && (dstOff & 3u) == 0 && (size & 3u) == 0 &&
++            const BOOL tfuTakes = V3D_VERSION >= 71 && (srcOff & 3u) == 0 && (dstOff & 3u) == 0 && (size & 3u) == 0 &&
+                                   size >= 1024 && h > 0 && h <= 16384 && (uint64_t)w * h == pixels;
+             rv_set_cleaning();
+             /* The kernel copy below cleans what it uses itself, right before its job ("cleanonce": here as well, all
+--- a/plugin/command_buffer.inc
++++ b/plugin/command_buffer.inc
+@@ -1306,7 +1306,7 @@
+             if (gpuStage) tfuSrc = gpuStage;
+             if (!tfuSrc && (_presentTex->_pixelFormat == 80u || _presentTex->_pixelFormat == 81u))
+                 tfuSrc = _presentTex;
+-            if (gDisplay.gpuVa && tfuSrc && tfuSrc->_width == gDisplay.mode.width &&
++            if (V3D_VERSION >= 71 && gDisplay.gpuVa && tfuSrc && tfuSrc->_width == gDisplay.mode.width &&
+                 tfuSrc->_height == gDisplay.mode.height && (tfuSrc->_pitch & 3u) == 0 &&
+                 (gDisplay.mode.pitch & 3u) == 0) {
+                 uint32_t srcVa = malum_tex_ensure_gpu_va(tfuSrc);
