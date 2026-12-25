@@ -1496,3 +1496,44 @@ One run each, on a quiet Pi. The copy through the tile memory is four to six tim
 **`sudo`:** the unpacked system has no file with a setuid or setgid bit; 7-Zip dropped them. Apple's image has 20. Not repaired yet: it is a security setting, the owner decides.
 
 **Kernel 6f4179fd... (patches 0015, 0016, 0017):** M8a 9, M8rw 6, M8b 6, M8c 7 pass; before it, b2092e6b... (without the profiler) passed the same. Desktop in QEMU: login, Dock, SSH, Safari's window; userland/jittest right in both ways, through the kernel now; the address space from 0x1000000000 on is free. Profiler: 16384 notes in the busy desktop, evaluated on the PC. **Not on the Pi yet.**
+
+## 2026-12-25, evening: the first triangle; half a billion missing instructions
+
+**Boot files over the network** (the owner's go-ahead for this one write): kernel 6f4179fd..., config.txt with `force_turbo=1`, the previous system as fallback. userland/fatput wrote them on the running Pi and read them back; restart, back after 2 minutes. `sudo` repaired with the owner's go-ahead: 20 files have the mode of Apple's image again.
+
+**On the Pi with that kernel** (19:04 to 19:15):
+
+| | before | now |
+|---|---|---|
+| processor clock (cpubench) | 597 MHz | 1495 MHz |
+| system call | 2.62 us | 1.07 us |
+| `/usr/bin/true` | 0.21 to 0.25 s | 0.07 to 0.11 s |
+| jittest, 64,000 calls to new code | 57,873 ran old code, 680 died | all right |
+| render jobs of gpurun | 123, 14, 235 us, 2.7, 3.8 ms | 54, 10, 102 us, 1.45, 1.44 ms |
+
+Safari starts without any switches; its processes stay alive, and at 10:10:46 to 10:11:29 Pi time it reports the graphics process connected, the first non-empty layout and didFinishLoadForFrame for example.com. Whether the page is to be seen has not been looked at yet.
+
+**Why the start is so slow:** a profile of it (kern.pieprof, 6 s, no idle time) has 64 % in the kernel, and nearly all of that below the handler for missing instructions. `sysctl kern.a72` after 8 minutes: compare-and-swap 249 million, atomic addition and the like 63 million, authenticated calls and returns 88 million, PACIA and PACGA 46 million, cryptography 41 million. Each is a trap of about a microsecond. XNU 26 uses the atomic instructions of ARMv8.1 everywhere, in malloc, in the locks, in retain and release; the Cortex-A72 is an ARMv8.0.
+
+**Atomics in the program** (patch 0018, xnu/a72/a72_lse.c, a72_stub.h). An atomic instruction has no single replacement, it needs a loop. There is room for the loops: between the 3646 libraries of the shared cache are 7.5 MB of zeros, 3595 gaps within reach. At the first trap of an address the kernel writes the loop into the nearest gap and puts a branch to it in the instruction's place.
+- The scratch registers are saved below the 128 bytes that a program may use under its stack pointer.
+- A thread that is interrupted in a restartable part of the program is not affected: those parts are left alone.
+- Only the shared cache whose identity is known, no other program, nothing in DriverKit. `a72_lse=0` in the boot arguments turns it off.
+- PACGA became `LSL Xd, Xn, #32`; the kernel's own version of it had to become the same, for values made by one and checked by the other.
+- tests/a72stub: 20,000 random cases against QEMU's own atomics, all kinds, sizes and orderings: the same. Eight threads on one counter: 480,000 of 480,000.
+- **Kernel 85e97b27...**: M8a 9, M8rw 6, M8b 6, M8c 7 pass, on the exact A72 of QEMU. XNU 26.5 there after 11 minutes, WindowServer and loginwindow running: 2088 traps for compare-and-swap, 52,100 for additions, 2193 loops written, none without room (raspi4b-20261225T182415Z-983.log). That run ended there: QEMU made room for the owner's build. **Not on the Pi yet.**
+- What is left: calls and returns with authentication, 7 million each in those 11 minutes, in programs outside the shared cache, and cryptography.
+
+**A picture of the Pi's screen over the network** (patch 0019, `sysctl kern.piescreen`, root only; tools/piescreen.py). `screencapture` does not work without Metal. Not tried yet.
+
+**The first triangle (G4).** graphics/v3d/0001-v3d-4.2.patch changes ProjectMalum's graphics layer (MIT), which was written for the Pi 5's V3D 7.1, so that it also builds for the Pi 4's 4.2, after Mesa's Vulkan driver, which knows both. The differences: how the size of a tile is told, one packet for all colour targets instead of one each, clear colours apart, clearing the tile memory, red and blue swapped in the texture's description, inputs and outputs of vertex programs, default values of attributes in memory, 256ths instead of 64ths of a pixel, the copy unit. Not there on 4.2: depth clamp, depth bounds, 16-bit arithmetic, more than 4 colour targets.
+
+tests/v3d42 compiles shaders with Mesa 26.3.2 on the PC, writes the command lists, and makes scripts for gpurun of them. On the Pi, each at the first try, compared with pictures worked out pixel by pixel:
+
+| Picture, 128x128 | Pixels that differ | Time |
+|---|---|---|
+| triangle, colours running between the corners | 0 of 16384 | 27 us |
+| two triangles through each other, depth buffer | 0 of 16384 | 30 us |
+| tiled texture, every pixel another value, magnified | 0 of 16384 | 38 us |
+
+**Mesa's shader compiler builds for XNU** on this PC (Blueberry Pie's toolchain and headers, 428 of 428 parts; graphics/build.sh). Not run yet.

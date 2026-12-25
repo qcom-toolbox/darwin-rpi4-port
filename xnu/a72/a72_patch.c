@@ -29,6 +29,7 @@
 #include <arm64/a72_equivalent.h>
 
 bool a72_patch(arm_saved_state_t *ss, uint32_t w);
+extern bool a72_lse_patch(arm_saved_state_t *ss, uint32_t w);
 int a72_report(char *buf, size_t size);
 
 static TUNABLE(uint32_t, a72_patch_mode, "a72_patch", 1);
@@ -83,7 +84,8 @@ a72_patch(arm_saved_state_t *ss, uint32_t w)
 	n = a72_equivalent(w);
 	if (n == 0) {
 		if (!a72_is_replacement(w)) {
-			return false;
+			return a72_patch_mode == 1 && (os_atomic_load(&a72_crypto_checked, relaxed) || !a72_in_corecrypto(pc)) &&
+			       a72_lse_patch(ss, w);            /* an atomic: a72_lse.c */
 		}
 		os_atomic_inc(&a72_patched[1], relaxed);        /* replaced since this CPU trapped: run it */
 		return true;
@@ -128,7 +130,7 @@ a72_patch(arm_saved_state_t *ss, uint32_t w)
 struct sweet_lse_site { uint64_t pc, count; };
 #define SWEET_LSE_SITES 512
 extern struct sweet_lse_site sweet_lse_sites[SWEET_LSE_SITES];
-extern uint64_t sweet_a64e_counts[8], sweet_lse_counts[4], a72_ext_counts[4];
+extern uint64_t sweet_a64e_counts[8], sweet_lse_counts[4], a72_ext_counts[4], a72_lse_counts[4];
 
 int
 a72_report(char *buf, size_t size)
@@ -140,6 +142,9 @@ a72_report(char *buf, size_t size)
 	    "cas %llu casp %llu ldop %llu ldapr %llu\ncrypto %llu fp16 %llu fcmla %llu unknown %llu\n",
 	    a72_patched[0], a72_patched[1], a72_patched[2], a72_patched[3], c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7],
 	    l[0], l[1], l[2], l[3], x[0], x[1], x[2], x[3]);
+
+	n += scnprintf(buf + n, size - (size_t)n, "atomics: stubs %llu again %llu no-room %llu not-now %llu\n",
+	    a72_lse_counts[0], a72_lse_counts[1], a72_lse_counts[2], a72_lse_counts[3]);
 
 	for (int k = 0; k < 24; k++) {
 		int best = -1;

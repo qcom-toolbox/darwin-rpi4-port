@@ -45,6 +45,9 @@ a72_equivalent(uint32_t w)
 	if ((w & 0xFFFF8000) == 0xDAC10000 && ((w >> 10) & 0x3f) <= 17) {
 		return A72_NOP;                                 /* PACIA..AUTDZB, XPACI, XPACD */
 	}
+	if ((w & 0xFFE0FC00) == 0x9AC03000) {                   /* PACGA -> LSL Xd, Xn, #32: a72_a64e.c does the same */
+		return 0xD3607C00 | rn << 5 | rt;
+	}
 	if ((w & 0xFFFFF0FF) == 0xD503405F || (w & 0xFFFFFFE0) == 0xD51B42A0) {
 		return A72_NOP;                                 /* MSR DIT */
 	}
@@ -76,6 +79,7 @@ a72_is_replacement(uint32_t w)
 	       (w & 0xFFE00400) == 0xF8400000 ||                /* LDUR */
 	       (w & 0xFFE00C00) == 0xF8400C00 ||                /* LDR, pre-index */
 	       (w & 0xFFFFFFE0) == 0xD2800000 ||                /* MOVZ Xt, #0 */
+	       (w & 0xFFFFFC00) == 0xD3607C00 ||                /* LSL #32 */
 	       (w & 0x3FBFFC00) == 0x089FFC00;                  /* LDAR, STLR */
 }
 

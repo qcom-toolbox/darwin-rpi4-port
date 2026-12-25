@@ -82,7 +82,7 @@ same size there. Boot argument a72_patch=0 turns it off. sysctl kern.a72 shows w
  	proc_transstart(p, 1, 0);
 --- /dev/null
 +++ b/xnu/osfmk/arm64/a72_patch.c
-@@ -0,0 +1,160 @@
+@@ -0,0 +1,165 @@
 +/*
 + * SPDX-License-Identifier: BSD-2-Clause
 + * darwin-rpi4 M13 (U4, first step): replaces instructions the Cortex-A72 lacks instead of emulating them.
@@ -114,6 +114,7 @@ same size there. Boot argument a72_patch=0 turns it off. sysctl kern.a72 shows w
 +#include <arm64/a72_equivalent.h>
 +
 +bool a72_patch(arm_saved_state_t *ss, uint32_t w);
++extern bool a72_lse_patch(arm_saved_state_t *ss, uint32_t w);
 +int a72_report(char *buf, size_t size);
 +
 +static TUNABLE(uint32_t, a72_patch_mode, "a72_patch", 1);
@@ -168,7 +169,8 @@ same size there. Boot argument a72_patch=0 turns it off. sysctl kern.a72 shows w
 +	n = a72_equivalent(w);
 +	if (n == 0) {
 +		if (!a72_is_replacement(w)) {
-+			return false;
++			return a72_patch_mode == 1 && (os_atomic_load(&a72_crypto_checked, relaxed) || !a72_in_corecrypto(pc)) &&
++			       a72_lse_patch(ss, w);            /* an atomic: a72_lse.c */
 +		}
 +		os_atomic_inc(&a72_patched[1], relaxed);        /* replaced since this CPU trapped: run it */
 +		return true;
@@ -213,7 +215,7 @@ same size there. Boot argument a72_patch=0 turns it off. sysctl kern.a72 shows w
 +struct sweet_lse_site { uint64_t pc, count; };
 +#define SWEET_LSE_SITES 512
 +extern struct sweet_lse_site sweet_lse_sites[SWEET_LSE_SITES];
-+extern uint64_t sweet_a64e_counts[8], sweet_lse_counts[4], a72_ext_counts[4];
++extern uint64_t sweet_a64e_counts[8], sweet_lse_counts[4], a72_ext_counts[4], a72_lse_counts[4];
 +
 +int
 +a72_report(char *buf, size_t size)
@@ -225,6 +227,9 @@ same size there. Boot argument a72_patch=0 turns it off. sysctl kern.a72 shows w
 +	    "cas %llu casp %llu ldop %llu ldapr %llu\ncrypto %llu fp16 %llu fcmla %llu unknown %llu\n",
 +	    a72_patched[0], a72_patched[1], a72_patched[2], a72_patched[3], c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7],
 +	    l[0], l[1], l[2], l[3], x[0], x[1], x[2], x[3]);
++
++	n += scnprintf(buf + n, size - (size_t)n, "atomics: stubs %llu again %llu no-room %llu not-now %llu\n",
++	    a72_lse_counts[0], a72_lse_counts[1], a72_lse_counts[2], a72_lse_counts[3]);
 +
 +	for (int k = 0; k < 24; k++) {
 +		int best = -1;
@@ -245,7 +250,7 @@ same size there. Boot argument a72_patch=0 turns it off. sysctl kern.a72 shows w
 +#endif /* BCM2711 */
 --- /dev/null
 +++ b/xnu/osfmk/arm64/a72_equivalent.h
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,110 @@
 +/*
 + * SPDX-License-Identifier: BSD-2-Clause
 + * darwin-rpi4: instructions the Cortex-A72 lacks that have an equivalent of the same size. No key signs
@@ -293,6 +298,9 @@ same size there. Boot argument a72_patch=0 turns it off. sysctl kern.a72 shows w
 +	if ((w & 0xFFFF8000) == 0xDAC10000 && ((w >> 10) & 0x3f) <= 17) {
 +		return A72_NOP;                                 /* PACIA..AUTDZB, XPACI, XPACD */
 +	}
++	if ((w & 0xFFE0FC00) == 0x9AC03000) {                   /* PACGA -> LSL Xd, Xn, #32: a72_a64e.c does the same */
++		return 0xD3607C00 | rn << 5 | rt;
++	}
 +	if ((w & 0xFFFFF0FF) == 0xD503405F || (w & 0xFFFFFFE0) == 0xD51B42A0) {
 +		return A72_NOP;                                 /* MSR DIT */
 +	}
@@ -324,6 +332,7 @@ same size there. Boot argument a72_patch=0 turns it off. sysctl kern.a72 shows w
 +	       (w & 0xFFE00400) == 0xF8400000 ||                /* LDUR */
 +	       (w & 0xFFE00C00) == 0xF8400C00 ||                /* LDR, pre-index */
 +	       (w & 0xFFFFFFE0) == 0xD2800000 ||                /* MOVZ Xt, #0 */
++	       (w & 0xFFFFFC00) == 0xD3607C00 ||                /* LSL #32 */
 +	       (w & 0x3FBFFC00) == 0x089FFC00;                  /* LDAR, STLR */
 +}
 +

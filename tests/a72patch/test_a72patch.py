@@ -62,6 +62,7 @@ for _ in range(150):
         if n != a:
             pairs.append((f"ldra{k} {a}, [{n}, #{off}]!", f"ldr {a}, [{n}, #{off}]!" if -256 <= off <= 255 else None))
     n = xs()
+    pairs += [(f"pacga {a}, {b}, {c}", f"lsl {a}, {b}, #32") for b, c in [(x(), xs())]]
     pairs += [(f"xpaci {a}", "nop"), (f"xpacd {a}", "nop"), (f"msr dit, {a}", "nop"), (f"mrs {a}, dit", f"mov {a}, #0")]
     w = "w" + a[1:]
     for s, r in ("", a), ("", w), ("b", w), ("h", w):
@@ -69,7 +70,7 @@ for _ in range(150):
                   (f"stlur{s} {r}, [{n}]", f"stlr{s} {r}, [{n}]"),
                   (f"ldapur{s} {r}, [{n}, #{rnd.randrange(1, 256)}]", None), (f"stlur{s} {r}, [{n}, #-{rnd.randrange(1, 256)}]", None)]
     # what must stay an emulation, or needs none
-    pairs += [(t, None) for t in (f"ldadd {a}, {b}, [{n}]", f"casal {a}, {b}, [{n}]", f"swpal {a}, {b}, [{n}]", f"pacga {a}, {b}, {n}",
+    pairs += [(t, None) for t in (f"ldadd {a}, {b}, [{n}]", f"casal {a}, {b}, [{n}]", f"swpal {a}, {b}, [{n}]",
                                   f"ldr {a}, [{n}, #16]", f"add {a}, {b}, #4", "pacibsp", "xpaclri", f"ldapursw {a}, [{n}]",
                                   f"ldaddal {w}, {w}, [{n}]", f"br {a}", "ret", "nop", "dmb ish")]
 before = assemble([p[0] for p in pairs])
@@ -92,7 +93,7 @@ rnd.shuffle(hit); hit = hit[:30000]
 r = subprocess.run(MC + ["-disassemble"], input="\n".join(" ".join("0x%02x" % b for b in w.to_bytes(4, "little")) for w in hit),
                    capture_output=True, text=True)
 names = [l.split()[0] for l in r.stdout.splitlines() if l.strip() and not l.strip().startswith(".")]
-allowed = re.compile(r"(reta[ab]|bl?ra[ab]z?|ldra[ab]|(pac|aut)[id]z?[ab]|xpac[id]|sb|msr|mrs|ldapu?r[bh]?|stlur[bh]?)$")
+allowed = re.compile(r"(reta[ab]|bl?ra[ab]z?|ldra[ab]|(pac|aut)[id]z?[ab]|xpac[id]|pacga|sb|msr|mrs|ldapu?r[bh]?|stlur[bh]?)$")
 odd = sorted({n for n in names if not allowed.match(n)})
 undefined = r.stderr.count("invalid instruction encoding")
 ok = not odd and len(names) + undefined == len(hit)

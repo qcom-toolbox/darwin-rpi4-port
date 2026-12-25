@@ -41,7 +41,7 @@ diff -ruN a/xnu/bsd/dev/arm/kern_machdep.c b/xnu/bsd/dev/arm/kern_machdep.c
 diff -ruN a/xnu/osfmk/arm64/a72_a64e.c b/xnu/osfmk/arm64/a72_a64e.c
 --- a/xnu/osfmk/arm64/a72_a64e.c	1970-01-01 01:00:00.000000000 +0100
 +++ b/xnu/osfmk/arm64/a72_a64e.c	2026-12-22 20:24:42.570242307 +0100
-@@ -0,0 +1,822 @@
+@@ -0,0 +1,819 @@
 +/*
 + * darwin-rpi4 M12 port: from starbite (github.com/starbite-project/starbite, xnu/series-12377
 + * patches 0319, 0333, 0342-0344, 0350-0352, 0355; MIT: starbite's files without a header are MIT),
@@ -61,7 +61,7 @@ diff -ruN a/xnu/osfmk/arm64/a72_a64e.c b/xnu/osfmk/arm64/a72_a64e.c
 + *   PAC*, AUT*, XPAC* (register forms)    -> no change to the register
 + *   RETAA/RETAB, BRA*, BLRA*              -> RET / BR / BLR
 + *   LDRAA/LDRAB                           -> LDR (offset and pre-index forms)
-+ *   PACGA                                 -> deterministic 32-bit hash << 32
++ *   PACGA                                 -> deterministic: Xn << 32
 + *   FJCVTZS                               -> JavaScript ToInt32, Z = exact
 + *   FCADD (vector, H/S/D)                 -> lane-wise FADD/FSUB, user FPCR
 + *
@@ -146,14 +146,11 @@ diff -ruN a/xnu/osfmk/arm64/a72_a64e.c b/xnu/osfmk/arm64/a72_a64e.c
 +	}
 +}
 +
++/* Any function will do that is the same everywhere: a72_equivalent.h puts LSL Xd, Xn, #32 in the place of PACGA. */
 +static uint64_t
-+pacga_hash(uint64_t a, uint64_t b)
++pacga_hash(uint64_t a, __unused uint64_t b)
 +{
-+	uint64_t h = a * 0x9e3779b97f4a7c15ULL ^ (b + 0x632be59bd9b4e019ULL);
-+	h ^= h >> 31;
-+	h *= 0xbf58476d1ce4e5b9ULL;
-+	h ^= h >> 29;
-+	return h & 0xffffffff00000000ULL;
++	return a << 32;
 +}
 +
 +/* JavaScript ToInt32 of an IEEE double, integer arithmetic only. */

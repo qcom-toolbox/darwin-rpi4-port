@@ -156,11 +156,12 @@ int main(int argc, char **argv)
 	if (!at) stop("no such file");
 	uint32_t first = get(e + 20, 2) << 16 | get(e + 26, 2), size = get(e + 28, 4), steps = 0;
 	if (!put) {
-		uint8_t *d = malloc(cluster);
-		for (uint32_t c = first; size; c = next(c)) {
+		uint8_t *d = malloc(1 << 20);
+		for (uint32_t c = first, run; size; c = next(c + run - 1)) {
 			if (!valid(c)) stop("the file ends too early");
-			uint32_t n = size < cluster ? size : cluster;
-			transfer(0, d, cluster, place(c));
+			for (run = 1; next(c + run - 1) == c + run && (run + 1) * cluster <= 1 << 20 && run * cluster < size; run++) { }
+			uint32_t n = size < run * cluster ? size : run * cluster;
+			transfer(0, d, run * cluster, place(c));
 			if (fwrite(d, 1, n, stdout) != n) stop("output");
 			size -= n;
 		}
