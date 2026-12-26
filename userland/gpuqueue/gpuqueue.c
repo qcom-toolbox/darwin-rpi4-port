@@ -1,13 +1,17 @@
 /* SPDX-License-Identifier: BSD-2-Clause
  * M14, G5: tests the GPU driver's job queue (xnu/graphics/PIEV3D.cpp) from a program: many jobs at once, waiting, jobs that
  * fail, buffers given back while they are in use, many and large buffers, programs that go away in the middle, threads, and
- * surfaces of XNU (IOSurface) as the GPU's memory.
+ * surfaces of XNU (IOSurface) as the GPU's memory, and the memory that the display reads (with kern.macflip=1; nothing of it
+ * is shown).
  *   gpuqueue [dry]     dry: the driver runs with v3d=3, without a GPU, so there are no pixels to compare
+ *   gpuqueue screens [dry]     only the part about the display's memory
+ *   gpuqueue flip N    sets kern.macflip (for systems without sysctl) and prints kern.macflip_info
  *   gpuqueue kernel N  runs the driver's own test N (sysctl kern.v3dtest) and prints what it says (kern.v3d)
  * The exit status is the number of failed checks. */
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 #include <dlfcn.h>
+#include <errno.h>
 #include <mach/mach.h>
 #include <mach/mach_time.h>
 #include <pthread.h>
@@ -18,7 +22,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-enum { CREATE = 2, RELEASE = 3, SYNC = 7, IMPORT = 8, RENDER2 = 12, COPY2 = 13, WAIT = 14, QUERY = 15, COMPUTE2 = 22, QUIET_RELEASE = 30 };
+enum { CREATE = 2, RELEASE = 3, SYNC = 7, IMPORT = 8, DISPLAY = 9, RENDER2 = 12, COPY2 = 13, WAIT = 14, QUERY = 15, DIRECT = 21, COMPUTE2 = 22, QUIET_RELEASE = 30 };
 enum { W = 64, H = 4, PIECE = W * H * 4 };
 struct copy2 { uint32_t icfg, iia, iis, ica, iua, ioa, ios, ioc, coef[4], flags, count, buffers[64]; };
 struct render2 { uint32_t job[7], flags, count, buffers[64]; };
@@ -175,6 +179,56 @@ static void surface(void)
 	drop(&a);
 }
 
+/* The memory that the display reads: the GPU copies into a picture that is not on the screen, and it is given back undrawn. */
+static void screens(void)
+{
+	enum { TAKE = 3, GIVE = 1, GIVE_UP = 2, WHICH = 4, SCREEN = 0xFB00, SURFACE = 0x7ffffff0 };
+	uint64_t zero = 0, d[5] = {0}, out[4] = {0}, number = 0;
+	kern_return_t r = call(DISPLAY, &zero, 1, d, 5);
+	if (r) {
+		printf("SKIP: the display's memory (0x%x), kern.macflip is not 1\n", r);
+		return;
+	}
+	check(d[1] && d[2] && d[3] >= d[1] * 4 && d[4] == d[2] * d[3], "size of the display", d[1], d[2]);
+	uint64_t which[3] = {WHICH, SURFACE, 0}, take[6] = {TAKE, SURFACE, d[1], d[2], d[3], 0};
+	r = call(DIRECT, which, 3, out, 1);
+	check(!r && !out[0], "which display", r, out[0]);
+	take[4] = d[3] + 4;
+	r = call(DIRECT, take, 6, out, 4);
+	check(r == kIOReturnUnsupported, "a picture of the wrong size", r, 0);
+	take[4] = d[3];
+	for (int i = 0; i < 100 && (r = call(DIRECT, take, 6, out, 4)) == kIOReturnBusy; i++) usleep(20000);
+	check(!r && (out[0] & 0xff) < 3 && out[1] && out[2] == d[4], "take a picture", r, out[0]);
+	if (r) return;
+	uint64_t index = out[0] & 0xff, give[5] = {GIVE_UP, SURFACE, index, 0, 0};
+	struct buffer a, b = {out[3], out[1], out[2], NULL};
+	mach_vm_address_t at = 0, beyond = 0;
+	mach_vm_size_t mapped = 0;
+	r = IOConnectMapMemory64(gpu, SCREEN + (uint32_t)index, mach_task_self(), &at, &mapped, kIOMapAnywhere);
+	check(!r && mapped >= d[4], "the program sees it", r, mapped);
+	kern_return_t r2 = make(&a, CREATE, 256 * PIECE);
+	b.at = (uint32_t *)at;
+	if (!r && !r2) {
+		int bad = 0;
+		fill(&a, 99);
+		for (uint32_t i = 0; i < 256; i++) bad += copy(&a, &b, i, &number) != 0;
+		r = wait_for(number, 5000000);
+		uint32_t pixels = wrong(&a, &b, 256);
+		check(!bad && !r && !pixels, "256 copies into it", r, pixels);
+		drop(&a);
+	}
+	check(IOConnectMapMemory64(gpu, SCREEN + 3, mach_task_self(), &beyond, &mapped, kIOMapAnywhere) != 0, "a fourth picture", 0, 0);
+	give[0] = GIVE;
+	give[3] = number + 1000000;
+	r = call(DIRECT, give, 5, NULL, 0);
+	check(r == kIOReturnBadArgument, "drawn by a job that was never sent", r, 0);
+	give[0] = GIVE_UP;
+	give[3] = 0;
+	r = call(DIRECT, give, 5, NULL, 0);
+	check(!r, "give it back undrawn", r, 0);
+	IOConnectUnmapMemory64(gpu, SCREEN + (uint32_t)index, mach_task_self(), at);
+}
+
 int main(int argc, char **argv)
 {
 	if (argc > 2 && !strcmp(argv[1], "kernel")) {
@@ -186,10 +240,26 @@ int main(int argc, char **argv)
 		printf("%s\nkernel test %d: %s\n", text, which, r ? "FAIL" : "PASS");
 		return r != 0;
 	}
-	dry = argc > 1 && !strcmp(argv[1], "dry");
+	if (argc > 2 && !strcmp(argv[1], "flip")) {
+		static char text[8192];
+		int mode = atoi(argv[2]), now = -1;
+		size_t size = sizeof(text) - 1, ints = sizeof(now);
+		int r = sysctlbyname("kern.macflip", &now, &ints, &mode, sizeof(mode));
+		printf("kern.macflip: %d -> %d: %s\n", now, mode, r ? strerror(errno) : "PASS");
+		if (!sysctlbyname("kern.macflip_info", text, &size, NULL, 0)) printf("%s\n", text);
+		return r != 0;
+	}
+	const int only = argc > 1 && !strcmp(argv[1], "screens");
+	dry = argc > 1 + only && !strcmp(argv[1 + only], "dry");
 	kern_return_t r = open_gpu();
 	check(!r, "open", r, 0);
 	if (r) return failed;
+	if (only) {
+		screens();
+		IOServiceClose(gpu);
+		printf("gpuqueue: %s, %d failed\n", failed ? "FAIL" : "PASS", failed);
+		return failed;
+	}
 
 	struct buffer a, b;
 	uint64_t number = 0, first = 0, q[10] = {0};
@@ -315,6 +385,7 @@ int main(int argc, char **argv)
 	printf("  %llu jobs of %llu were waiting when it ended, the wait for the last one says 0x%x\n", waiting, q[1] - before, r);
 
 	surface();
+	screens();
 	check(!drop(&a) && !drop(&b), "give back the rest", 0, 0);
 	IOServiceClose(gpu);
 	printf("gpuqueue: %s, %d failed\n", failed ? "FAIL" : "PASS", failed);

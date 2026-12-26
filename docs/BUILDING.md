@@ -38,7 +38,7 @@ KEXTS=1 bash build/xnu-bcm2711.sh   # XNU 12377.121.6 with Blueberry Pie's and o
 ```
 
 `xnu/patches` holds everything the kernel gets from us. The files in `xnu/a72`, `xnu/graphics` and `xnu/sandbox` are the readable
-sources of the parts that are whole new files; the patches contain copies of them. After a change there the patch has to be made anew.
+sources of the parts that are whole new files; the patches contain copies of them. After a change there: `python3 -I tools/xnu_patches.py`.
 
 ## 3. Darwin: shell and tools in a RAM disk
 

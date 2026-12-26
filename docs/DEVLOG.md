@@ -1859,3 +1859,49 @@ pass, `dsipanel-test` fails as in the original. `check_repo.sh` was also tried o
 
 **Not tested:** docs/BUILDING.md from an empty system to the end. Kernel, Darwin root and Metal plug-in were not built again; in their scripts
 only comments and the default paths changed.
+
+## 2026-12-26, evening: Direct display connected to the GPU driver and the display driver; tried in QEMU only
+
+**Nothing of this has run on the Pi.** It needs a new kernel there and a restart.
+
+**What it is:** the GPU writes WindowServer's finished picture into memory that the display hardware (HVS) reads by itself, and the pointer is a
+second layer of that hardware. Until now each frame was compared with a kept copy and copied into the firmware's framebuffer (39 % of
+WindowServer's processor time in the small animation).
+
+- `xnu/graphics/PIEMacScanout.cpp`: three pictures and four pointers in American Pi(e)'s 96 MB at 0x800000, and our own display lists from word
+  3584 of the list memory. The firmware's list and framebuffer stay as they are; switching off puts its list back in use. A picture is
+  shown only when the GPU has finished it, and handed out again only when no list in use names it. The registers were compared with Linux's
+  vc4 driver.
+- `PIEV3D.cpp`: the calls of the Metal plug-in for this (9 and 21, memory types 0xFB00 to 0xFB02), for WindowServer and root only.
+- `PIEMacDisplay.cpp`: no copy if the frame is one whole picture and the pointer; everything else goes the old way.
+- `kern.macflip`, also a boot argument: 0 nothing (as before, the default), 1 pictures and pointer, 2 only the pointer. `kern.macflip_info`
+  (root) shows the registers and lists. `macflipdry=1`: plain memory in place of the registers, for QEMU, which has no HVS.
+- `kern.piescreen` reads what the list in use names, as the hardware does, so that screenshots stay true.
+- `tools/xnu_patches.py` puts the sources in `xnu/` into the patches again; `tools/check_repo.sh` compares them.
+
+**Test on the PC, `tests/scanout/run.sh`: PASS.** PIEMacScanout.cpp with a made-up GPU, display and WindowServer in random order: 217141 frames,
+90044 pictures without a copy, 3031 failed jobs, 36001 changes of the pointer. Checked in each frame: no torn picture, nothing changed while
+it is on the screen, the picture that was asked for; also the dark screen, the firmware taking the screen back, and switching off. Eleven
+mistakes planted on purpose were all found.
+
+**In QEMU** (no HVS and no V3D there: the registers are plain memory, GPU jobs are done at once and draw nothing):
+
+| Test | Result |
+|---|---|
+| kernel 1924de4b...: M8a, M8rw, M8b, M8c | 9, 6, 6, 7 pass |
+| the same, small system: `gpuqueue screens`, new (tests/qemu/G9-input.txt, G9-expected.txt): take a picture, see it, 256 copies into it, give it back; wrong size, wrong number, wrong job refused; `kern.macflip` 0, 1, 2, 7 | 10 of 10 (raspi4b-20261226T192543Z-65137.log) |
+| XNU, the CPU draws, `macflip=2` (kernel 744b8a3b...) | the pointer is in our list and not in the framebuffer; after `kern.macflip=0` it is in the framebuffer again (raspi4b-20261226T184037Z-3862.log) |
+| XNU, dry GPU, `macflip=1` (kernel d3ba0f91...) | 24 minutes through the login to Dock and Finder, no panic, but **not one picture went the direct way**: the five whole pictures right after switching on were still copied, and no others came (raspi4b-20261226T185338Z-21645.log) |
+
+Why no picture goes the direct way there (kernel 006e1ae1..., which prints the first calls about the display;
+raspi4b-20261226T193714Z-83559.log): the plug-in asks for the display's size, gets it and maps the memory. After that it neither asks for a
+direct picture (call 21) nor hands over a converted one (call 20, the way used until now). So with a GPU that draws nothing, WindowServer
+does not come as far as the conversion. **That WindowServer's pictures reach the screen this way can only be tested on the Pi.**
+
+Found by these runs and corrected: `macflip=1` after `macflip=0` was refused in the dry mode; the boot argument was only obeyed at
+WindowServer's first frame, now when it opens the display; `kern.macflip_info` counts pictures handed out and given back.
+
+**A cube on the Pi** (kernel dbee9722..., as before; asked for by the owner): tests/metal/cube.m, six Core Animation layers in space, in a
+window. WindowServer turns and draws them, so the GPU does; the program itself has nothing to do. Right in the two pictures of the screen
+that show it, no failed job. **21.2 frames per second** over 3.1 s, longest gap 170 ms, WindowServer 72 % of a processor; the owner was moving windows at
+the time. A comparison for direct display later.

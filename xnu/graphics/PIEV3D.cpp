@@ -66,10 +66,12 @@ static constexpr uint32_t kFirmwareClock = 5;           // the firmware's number
 // The calls and their records, as in ProjectMalum's v3d_jobs.h.
 enum {
 	kGetInfo = 0, kCreateBuffer = 2, kReleaseBuffer = 3, kSubmitCopy = 4, kSubmitRender = 5, kSubmitCompute = 6, kSyncBuffer = 7,
-	kImportSurface = 8, kQueueRender = 12, kQueueCopy = 13, kWaitJob = 14, kAskQueue = 15, kDisplaySwaps = 19,
-	kSetPicture = 20, kQueueCompute = 22,
+	kImportSurface = 8, kDisplaySize = 9, kQueueRender = 12, kQueueCopy = 13, kWaitJob = 14, kAskQueue = 15, kDisplaySwaps = 19,
+	kSetPicture = 20, kDirect = 21, kQueueCompute = 22,
 	// The same calls again, under numbers that the sandbox of Safari's GPU process lets pass without a line in the log.
 	kQuietRender = 28, kQuietCopy = 29, kQuietRelease = 30, kQuietCompute = 31,
+	// Memory types: what the display reads (PIEMacScanout.cpp).
+	kScreenMemory = 0xFB00, kScreens = 3,
 };
 struct GPUInfo {
 	uint32_t hubIdent[4], ident[3], version, revision, qpus, vaBits, paBits, board, armHz[3], v3dHz[3], temperature, throttled;
@@ -115,6 +117,7 @@ struct Buffer {
 	const void         *owner;
 	uint64_t            last;                       // given back: the job after which it can go
 	uint32_t            handle, page, pages;        // where the GPU sees it, in GPU pages
+	bool                uncached;                   // never in the CPU's caches
 	uint32_t address() const { return page * kGPUPage; }
 	void *bytes() const { return static_cast<IOBufferMemoryDescriptor *>(memory)->getBytesNoCopy(); }
 };
@@ -162,6 +165,7 @@ public:
 	IOReturn powerOn();
 	Buffer *create(uint64_t size, const void *owner);
 	Buffer *import(task_t task, uint32_t surface, const void *owner);
+	Buffer *add(IOMemoryDescriptor *memory, OSObject *surface, const void *owner);
 	Buffer *find(uint32_t handle, const void *owner);
 	void release(Buffer *b);
 	bool sync(Buffer *b, uint64_t from = 0, uint64_t bytes = 0);
@@ -197,7 +201,6 @@ private:
 	bool flushPages();
 	void powerOff();
 	void recover(const char *what);
-	Buffer *add(IOMemoryDescriptor *memory, OSObject *surface, const void *owner);
 	void remove(Buffer *b);
 	void removeGone();
 	static void interrupt(OSObject *target, void *, IOService *, int);
@@ -248,10 +251,14 @@ public:
 	}
 private:
 	void answer(IOExternalMethodArguments *a, uint64_t number);
+	bool maySeeScreen();
+	Buffer *screen(unsigned index);
+	IOReturn direct(IOExternalMethodArguments *a);
 	template <typename Record> IOReturn queue(IOExternalMethodArguments *a, Job::Kind kind, uint32_t flags, uint32_t count, const uint32_t *buffers);
-	PIEV3D *gpu;
-	task_t  task;
-	bool    shut;
+	PIEV3D  *gpu;
+	task_t   task;
+	uint32_t screens[kScreens];                     // the handles
+	bool     shut;
 };
 
 OSDefineMetaClassAndStructors(IOAccelerator, IOService)
@@ -597,7 +604,7 @@ PIEV3D::add(IOMemoryDescriptor *memory, OSObject *surface, const void *owner)
 		}
 	}
 	auto *b = IOMallocType(Buffer);
-	*b = Buffer{*at, at, nullptr, memory, surface, owner, 0, handle, page, pages};
+	*b = Buffer{*at, at, nullptr, memory, surface, owner, 0, handle, page, pages, false};
 	if (*at) {
 		(*at)->link = &b->next;
 	}
@@ -732,6 +739,9 @@ PIEV3D::sync(Buffer *b, uint64_t from, uint64_t bytes)
 		bytes += offset & 63;                   // whole cache lines
 		offset &= ~63ull;
 		size = MIN((bytes + 63) & ~63ull, size - offset);
+	}
+	if (b->uncached) {
+		return true;
 	}
 	b->memory->performOperation(kIOMemoryIncoherentIOFlush, offset, size);
 	return true;
@@ -1005,6 +1015,7 @@ PIEV3D::work(void *self, wait_result_t)
 			}
 			g->running = nullptr;
 		}
+		PIEScanoutJobDone(number, o.result == kIOReturnSuccess);
 		g->completed = number;
 		g->removeGone();
 		IOLockWakeup(g->lock, &g->completed, false);
@@ -1524,6 +1535,9 @@ PIEV3DUserClient::clientClose()
 {
 	IOLockLock(gpu->lock);
 	shut = true;
+	if (screens[0] | screens[1] | screens[2]) {
+		PIEScanoutLeave();
+	}
 	gpu->leave(this);
 	IOLockUnlock(gpu->lock);
 	terminate();
@@ -1540,8 +1554,126 @@ PIEV3DUserClient::clientMemoryForType(UInt32 type, IOOptionBits *options, IOMemo
 		*memory = b->memory;
 		*options = kIOMapCopybackCache;
 	}
+	IOMemoryDescriptor *m = !shut && type - kScreenMemory < kScreens && maySeeScreen() ? PIEScanoutMemory(type - kScreenMemory) : nullptr;
+	if (m) {
+		m->retain();
+		*memory = m;
+		*options = kIOMapWriteCombineCache;
+	}
 	IOLockUnlock(gpu->lock);
-	return b ? kIOReturnSuccess : kIOReturnNotFound;
+	return b || m ? kIOReturnSuccess : kIOReturnNotFound;
+}
+
+// The first calls about the display, to see how far a program comes with it.
+static void
+tellDisplayCall(uint32_t selector, const IOExternalMethodArguments *a, IOReturn ret)
+{
+	static uint32_t told[32];
+	const uint64_t *in = a->scalarInput, *out = a->scalarOutput;
+	const uint32_t ins = in ? a->scalarInputCount : 0, outs = out ? a->scalarOutputCount : 0;
+	if ((selector == kDisplaySize || selector == kDisplaySwaps || selector == kSetPicture || selector == kDirect) && told[selector]++ < 10) {
+		IOLog("PIEV3D: pid %d: call %u (%llu, %llu, %llu, %llu, %llu): 0x%x (%llx, %llx, %llx, %llx)\n", proc_selfpid(), selector,
+		    ins > 0 ? in[0] : 0, ins > 1 ? in[1] : 0, ins > 2 ? in[2] : 0, ins > 3 ? in[3] : 0, ins > 4 ? in[4] : 0, ret,
+		    outs > 0 ? out[0] : 0, outs > 1 ? out[1] : 0, outs > 2 ? out[2] : 0, outs > 3 ? out[3] : 0);
+	}
+}
+
+// What everybody sees is not for every program to read or to paint.
+bool
+PIEV3DUserClient::maySeeScreen()
+{
+	return isWindowServer(task) || kauth_cred_issuser(kauth_cred_get());
+}
+
+// The display's memory, with an address for the GPU. Each program has its own handle for it, which goes when the program does.
+Buffer *
+PIEV3DUserClient::screen(unsigned index)
+{
+	IOMemoryDescriptor *m = PIEScanoutMemory(index);
+	Buffer *b = m ? gpu->find(screens[index], this) : nullptr;
+	if (!m || (b && b->memory == m)) {
+		return b;
+	}
+	if (m->prepare() != kIOReturnSuccess) {
+		return nullptr;
+	}
+	b = gpu->add(m, nullptr, this);
+	if (!b) {
+		m->complete();
+		return nullptr;
+	}
+	m->retain();
+	b->uncached = true;
+	screens[index] = b->handle;
+	return b;
+}
+
+// The GPU writes a finished picture where the display reads it. First number: 3: memory for the next picture of a surface (and its
+// width, height, bytes per row; the display) -> number, address for the GPU, bytes, handle; 1: it is drawn, or will be when a job
+// is over; 2: it will not be; 4: the display for a surface, 2 for none. (0 is 3 for drivers that know only two such memories.)
+IOReturn
+PIEV3DUserClient::direct(IOExternalMethodArguments *a)
+{
+	const uint64_t *in = a->scalarInput;
+	uint64_t *out = a->scalarOutput;
+	const uint32_t count = a->scalarInputCount;
+	uint32_t width, height, pitch, index;
+	if (!in || count < 3 || count > 6 || (in[1] | in[2]) > UINT32_MAX) {
+		return kIOReturnBadArgument;
+	}
+	if (!maySeeScreen()) {
+		return kIOReturnNotPrivileged;
+	}
+	const uint32_t surface = uint32_t(in[1]);
+	const bool possible = PIEScanoutSize(width, height, pitch);
+	switch (in[0]) {
+	case 1:
+	case 2: {
+		const uint64_t job = in[0] == 1 && count > 3 ? in[3] : 0;
+		if (job > gpu->submitted || (count > 4 && in[4])) {
+			return kIOReturnBadArgument;
+		}
+		const bool over = gpu->completed >= job;
+		const Outcome &o = gpu->outcome(job);
+		const bool good = in[0] == 1 && (!job || !over || (o.number == job && o.result == kIOReturnSuccess));
+		return PIEScanoutGive(surface, uint32_t(in[2]), good, job, over) ? kIOReturnSuccess : kIOReturnUnsupported;
+	}
+	case 3: {
+		bool lost = false;
+		if (count < 5 || (in[3] | in[4]) > UINT32_MAX || !out || a->scalarOutputCount < 4) {
+			return kIOReturnBadArgument;
+		}
+		if (!possible || (count > 5 && in[5])) {
+			return kIOReturnUnsupported;
+		}
+		if (uint64_t job = PIEScanoutPending()) {
+			gpu->waitFor(job, 100000, false, this);         // lets go of the lock meanwhile
+		}
+		IOReturn ret = shut ? kIOReturnNotOpen : PIEScanoutTake(surface, uint32_t(in[2]), uint32_t(in[3]), uint32_t(in[4]), index, lost);
+		if (ret != kIOReturnSuccess) {
+			return ret;
+		}
+		Buffer *b = screen(index);
+		if (!b) {
+			PIEScanoutGive(surface, index, false, 0, true);
+			return kIOReturnNoMemory;
+		}
+		out[0] = index | (lost ? 0x100 : 0);
+		out[1] = b->address();
+		out[2] = uint64_t(pitch) * height;
+		out[3] = b->handle;
+		a->scalarOutputCount = 4;
+		return kIOReturnSuccess;
+	}
+	case 4:
+		if (!out || !a->scalarOutputCount) {
+			return kIOReturnBadArgument;
+		}
+		out[0] = possible ? 0 : 2;
+		a->scalarOutputCount = 1;
+		return kIOReturnSuccess;
+	}
+	return kIOReturnUnsupported;
 }
 
 // What the queue looks like now; for one job of its own also why it failed.
@@ -1678,6 +1810,18 @@ PIEV3DUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments *a
 			answer(a, 0);
 		}
 		break;
+	case kDisplaySize:                              // display -> 1, width, height, bytes in a row, bytes: of what the GPU may write to
+		if (in && a->scalarInputCount == 1 && a->scalarOutput && a->scalarOutputCount >= 5) {
+			uint32_t width, height, pitch;
+			ret = PIEScanoutSize(width, height, pitch) && !in[0] ? kIOReturnSuccess : kIOReturnUnsupported;
+			const uint64_t v[5] = {1, width, height, pitch, uint64_t(pitch) * height};
+			memcpy(a->scalarOutput, v, sizeof(v));
+			a->scalarOutputCount = 5;
+		}
+		break;
+	case kDirect:
+		ret = direct(a);
+		break;
 	case kDisplaySwaps:                             // version 2 -> displays: finished pictures go to IOMobileFramebuffer
 		if (in && a->scalarInputCount == 1 && in[0] == 2 && a->scalarOutput && a->scalarOutputCount == 1) {
 			ret = macgpu ? kIOReturnSuccess : kIOReturnUnsupported;
@@ -1687,6 +1831,7 @@ PIEV3DUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments *a
 	case kSetPicture:                               // number of a surface, handle, bytes in a row: the same picture as BGRA
 		if (in && a->scalarInputCount == 3 && in[0] && in[0] <= UINT32_MAX && in[1] <= UINT32_MAX && in[2] <= 65536 && !(in[2] & 3)) {
 			Buffer *b = gpu->find(uint32_t(in[1]), this);
+			PIEScanoutForget(uint32_t(in[0]));
 			ret = b ? gpu->setPicture(uint32_t(in[0]), b, uint32_t(in[2])) : kIOReturnNotFound;
 		}
 		break;
@@ -1701,6 +1846,7 @@ PIEV3DUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments *a
 		a->scalarOutput[0] = us;
 		a->scalarOutputCount = 1;
 	}
+	tellDisplayCall(selector, a, ret);
 	IOLockUnlock(gpu->lock);
 	return ret;
 }

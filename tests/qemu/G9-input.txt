@@ -1,0 +1,14 @@
+# M14 G9: the memory that the display reads, without a GPU and without display hardware (boot arguments
+# macgfx=1 v3d=3 macflipdry=1, a device tree with the v3d node on):
+#   DTB=tests/qemu/dtb/bcm2711-rpi-4-b-v3d.dtb INPUT=tests/qemu/G9-input.txt INPUT_WAIT="darwin-rpi4# " INPUT_GAP=70 \
+#     tests/qemu/run-raspi4b.sh tests/qemu/G9-expected.txt 105 -- -initrd out/m8.bundle -append "macgfx=1 v3d=3 macflipdry=1"
+gpuqueue screens dry
+gpuqueue flip 1 | tail -14
+gpuqueue screens dry
+gpuqueue screens dry | tail -1
+gpuqueue flip 2 | tail -3
+gpuqueue screens dry
+gpuqueue flip 0 | tail -4
+gpuqueue flip 1 | tail -3
+gpuqueue flip 7 | head -1
+gpuqueue flip 0 | tail -4

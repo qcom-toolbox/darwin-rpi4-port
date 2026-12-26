@@ -23,7 +23,7 @@ bash tests/qemu/run-raspi4b.sh           # after a change to the bootloader
 bash tests/qemu/run-m8-suite.sh          # after a change to the kernel or to Darwin's programs
 ```
 
-Small parts have their own tests on the PC: `tests/a72patch`, `tests/a72stub`, `tests/lwcr`, `tests/v3d42`, and `make test` in
+Small parts have their own tests on the PC: `tests/a72patch`, `tests/a72stub`, `tests/lwcr`, `tests/scanout`, `tests/v3d42`, and `make test` in
 `userland/fatput` and `userland/growfs`. In `bootloader/american-pie`, `dsipanel-test` fails in the original pieboot 0.1.4 too; it is
 about displays of other boards.
 

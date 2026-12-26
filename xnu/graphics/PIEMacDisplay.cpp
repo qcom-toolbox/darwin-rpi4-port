@@ -15,7 +15,7 @@
 #include <sys/sysctl.h>
 #include "PIEMacSurface.h"
 
-static constexpr unsigned kLayers = 4, kBuffers = 4;
+static constexpr unsigned kLayers = 4, kBuffers = 4, kPointer = 1;
 static constexpr uint32_t kSwapSize = 0x588;
 static constexpr uint32_t kBGRA = 'BGRA', kHalf = 'RGhA', kX2R10 = 'l10r', kX2R10b = 'w30r';
 enum { oTicket = 0x98, oSurface = 0x9c, oSource = 0xac, oDest = 0x10c, oUpdated = 0x14c, oDisabled = 0x150, oTransform = 0x15c };
@@ -32,7 +32,8 @@ struct Layer {
 struct Slot {
 	Layer          now;
 	const void    *client;                          // the connection that set it last
-	uint32_t      *copy;                            // its pixels (to.w x to.h) when it was handed over
+	uint32_t      *copy;                            // its pixels when it was handed over
+	Rect           copied;                          // and where they belong; w 0: there are none
 	uint8_t       *raw;                             // of a full-screen buffer also the bytes as they came
 	size_t         rawSize;
 	uint32_t       rawFormat;
@@ -47,9 +48,15 @@ class IOMobileFramebuffer final : public IOService {
 public:
 	bool start(IOService *provider) override;
 	IOReturn newUserClient(task_t, void *, UInt32, OSDictionary *, IOUserClient **) override;
-	void show(int32_t from, int32_t to);            // with the lock held
+	// With the lock held:
+	void takeScreen();
+	void show(int32_t from, int32_t to);
+	void fetchBack();
+	void showPointer(bool changed);
+	bool flip(int mode);
 	uint32_t width, height, pitch, id;
-	bool     on;
+	int      flipWanted;                            // boot argument macflip: when the first program opens the display
+	bool     on, ownPointer;                        // the pointer is a layer of the display hardware
 	IOLock  *lock;                                  // one call at a time, from all connections
 	Slot     slots[kLayers];
 private:
@@ -57,8 +64,10 @@ private:
 	IOMemoryMap        *mapping;
 	uint8_t            *screen;
 	uint32_t           *line;
-	bool                taken;
+	bool                taken, painted;
 };
+
+static IOMobileFramebuffer *gDisplay;
 
 class IOMobileFramebufferUserClient final : public IOUserClient {
 	OSDeclareDefaultStructors(IOMobileFramebufferUserClient)
@@ -74,6 +83,7 @@ private:
 	size_t copySize() { return size_t(display->width) * display->height * 4; }
 	void leave();
 	bool isBuffer(const PIESurfaceView &s);
+	bool isWhole(const Rect &r) { return !r.x && !r.y && r.w == int32_t(display->width) && r.h == int32_t(display->height); }
 	task_t               owner;
 	IOMobileFramebuffer *display;
 	uint32_t             ticket, done, shown;
@@ -106,6 +116,9 @@ IOMobileFramebuffer::start(IOService *provider)
 	}
 	screen = reinterpret_cast<uint8_t *>(mapping->getVirtualAddress());
 	on = true;
+	PIEScanoutInit(width, height, pitch, v.v_baseAddr & ~3ul, screen);
+	PE_parse_boot_argn("macflip", &flipWanted, sizeof(flipWanted));
+	gDisplay = this;
 	// The framework first counts the display nodes of the device tree, and waits for that many of these services.
 	IORegistryEntry *io = IORegistryEntry::fromPath("/arm-io", gIODTPlane), *node = OSTypeAlloc(IORegistryEntry);
 	static const char type[] = "display-subsystem";
@@ -209,11 +222,21 @@ blend(uint32_t *out, const uint32_t *in, int32_t count)
 }
 
 void
-IOMobileFramebuffer::show(int32_t from, int32_t to)
+IOMobileFramebuffer::takeScreen()
 {
 	if (!taken) {
 		taken = true;
 		getPlatform()->setConsoleInfo(nullptr, kPEReleaseScreen);      // the text console stops drawing (serial goes on)
+	}
+}
+
+// Puts lines of the screen together from the copies of the layers, in the firmware's framebuffer.
+void
+IOMobileFramebuffer::show(int32_t from, int32_t to)
+{
+	takeScreen();
+	if (!painted) {
+		painted = true;
 		from = 0;
 		to = int32_t(height);
 	}
@@ -222,16 +245,81 @@ IOMobileFramebuffer::show(int32_t from, int32_t to)
 			line[x] = 0xff000000;
 		}
 		for (unsigned i = 0; on && i < kLayers; i++) {
-			const Layer &l = slots[i].now;
-			int32_t r = y - l.to.y;
-			if (l.surface.object && r >= 0 && r < l.to.h) {
-				blend(line + l.to.x, slots[i].copy + size_t(r) * l.to.w, l.to.w);
+			const Rect &at = slots[i].copied;
+			int32_t r = y - at.y;
+			if (at.w > 0 && r >= 0 && r < at.h && !(i == kPointer && ownPointer)) {
+				blend(line + at.x, slots[i].copy + size_t(r) * at.w, at.w);
 			}
 		}
 		bcopy(line, screen + uint64_t(y) * pitch, width * 4);
 	}
 	OSSynchronizeIO();
 }
+
+// The picture that went to the screen without a copy, for when this driver puts the layers together again.
+void
+IOMobileFramebuffer::fetchBack()
+{
+	Slot &s = slots[0];
+	const uint8_t *picture = static_cast<const uint8_t *>(PIEScanoutPicture());
+	if (!picture || !s.now.surface.object || (!s.copy && !(s.copy = static_cast<uint32_t *>(IOMallocData(size_t(width) * height * 4))))) {
+		return;
+	}
+	for (uint32_t y = 0; y < height; y++) {
+		bcopy(picture + uint64_t(y) * pitch, s.copy + size_t(y) * width, width * 4);
+	}
+	s.copied = {0, 0, int32_t(width), int32_t(height)};
+	s.rawFormat = 0;
+}
+
+void
+IOMobileFramebuffer::showPointer(bool changed)
+{
+	const Slot &p = slots[kPointer];
+	PIEScanoutPointer(changed ? p.copy : nullptr, p.copied.x, p.copied.y, p.copied.w, p.copied.h);
+}
+
+// 1: finished pictures and the pointer go to the screen without a copy; 2: only the pointer; 0: neither.
+bool
+IOMobileFramebuffer::flip(int mode)
+{
+	if (mode && !PIEScanoutSwitch(mode)) {
+		return false;
+	}
+	if (mode && !ownPointer) {
+		ownPointer = true;
+		showPointer(true);
+		if (painted) {
+			show(0, int32_t(height));       // without the pointer
+		}
+	} else if (!mode && ownPointer) {
+		ownPointer = false;
+		fetchBack();
+		show(0, int32_t(height));
+		PIEScanoutSwitch(0);
+	}
+	return true;
+}
+
+static int
+macflipSwitch(struct sysctl_oid *oid, void *arg1, int arg2, struct sysctl_req *req)
+{
+	int value = PIEScanoutMode(), changed = 0;
+	int error = sysctl_io_number(req, value, sizeof(value), &value, &changed);
+	if (error || !changed) {
+		return error;
+	}
+	if (!gDisplay || value < 0 || value > 2) {
+		return EINVAL;
+	}
+	IOLockLock(gDisplay->lock);
+	gDisplay->flipWanted = 0;
+	bool ok = gDisplay->flip(value);
+	IOLockUnlock(gDisplay->lock);
+	return ok ? 0 : ENOTSUP;
+}
+SYSCTL_PROC(_kern, OID_AUTO, macflip, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, nullptr, 0, macflipSwitch, "I",
+    "straight from memory to the screen: 0 nothing, 1 finished pictures and the pointer, 2 only the pointer");
 
 bool
 IOMobileFramebufferUserClient::initWithTask(task_t task, void *security, UInt32 type, OSDictionary *properties)
@@ -269,6 +357,10 @@ IOMobileFramebufferUserClient::leave()
 			PIESurfaceDrop(s.now.surface);
 			forgetBuffers(s);
 			s.client = nullptr;
+			s.copied = {};
+			if (&s == &display->slots[kPointer] && display->ownPointer) {
+				display->showPointer(false);
+			}
 		}
 	}
 }
@@ -427,6 +519,20 @@ IOMobileFramebufferUserClient::swap(const uint8_t *in)
 	// changed are drawn again.
 	int32_t from = int32_t(display->height), to = 0;
 	auto changed = [&](int32_t y0, int32_t y1) { from = y0 < from ? y0 : from; to = y1 > to ? y1 : to; };
+	// Without a copy (PIEMacScanout.cpp) only if there is nothing but the picture and the pointer.
+	const bool newPicture = (updated | disabled) & 1;
+	bool compose = false, others = false, direct;
+	for (unsigned i = 1; i < kLayers; i++) {
+		const Layer &l = (updated | disabled) >> i & 1 ? next[i] : display->slots[i].now;
+		others = others || (l.surface.object && !(i == kPointer && display->ownPointer));
+	}
+	direct = newPicture ? !others && isBuffer(next[0].surface) && isWhole(next[0].from) && isWhole(next[0].to) &&
+	    PIEScanoutSwap(next[0].surface.id) : !others && PIEScanoutPicture();
+	if (!newPicture && others && PIEScanoutPicture()) {
+		display->fetchBack();
+		changed(0, int32_t(display->height));
+		compose = true;
+	}
 	for (unsigned i = 0; i < kLayers; i++) {
 		if (!((updated | disabled) >> i & 1)) {
 			continue;
@@ -438,16 +544,25 @@ IOMobileFramebufferUserClient::swap(const uint8_t *in)
 			slot.client = this;
 			slot.rawFormat = 0;
 		}
-		bool same = l.surface.object && n.surface.object && !memcmp(&l.to, &n.to, sizeof(l.to));
-		if (!same && l.surface.object) {
-			changed(l.to.y, l.to.y + l.to.h);
+		const bool pointer = i == kPointer && display->ownPointer;
+		if (i == 0 && direct) {
+			display->takeScreen();
+			PIESurfaceDrop(l.surface);
+			l = n;                          // the copy stays what it is, and so does the firmware's framebuffer
+			continue;
 		}
+		compose = compose || i == 0 || (!pointer && (n.surface.object || slot.copied.w > 0));
 		if (n.surface.object && !slot.copy && !(slot.copy = static_cast<uint32_t *>(IOMallocData(copySize())))) {
 			PIESurfaceDrop(n.surface);
 		}
+		bool same = n.surface.object && slot.copied.w > 0 && (pointer ? slot.copied.w == n.to.w && slot.copied.h == n.to.h :
+		    !memcmp(&slot.copied, &n.to, sizeof(n.to)));
+		bool newPixels = !same;
+		if (!same && slot.copied.w > 0 && !pointer) {
+			changed(slot.copied.y, slot.copied.y + slot.copied.h);
+		}
 		if (n.surface.object) {
-			bool buffer = isBuffer(n.surface) && n.from.w == int32_t(display->width) && n.from.h == int32_t(display->height) &&
-			    !memcmp(&n.from, &n.to, sizeof(n.to));
+			bool buffer = isBuffer(n.surface) && isWhole(n.from) && isWhole(n.to);
 			int32_t first = n.to.h, end = 0;
 			// The GPU puts whole pictures together itself, and may have left one in the display's format.
 			PIESurfaceView picture = n.surface;
@@ -474,7 +589,10 @@ IOMobileFramebufferUserClient::swap(const uint8_t *in)
 				fetch(line, n, picture.format, in);
 				if (!same || memcmp(out, line, size_t(n.to.w) * 4)) {
 					bcopy(line, out, size_t(n.to.w) * 4);
-					changed(n.to.y + y, n.to.y + y + 1);
+					newPixels = true;
+					if (!pointer) {
+						changed(n.to.y + y, n.to.y + y + 1);
+					}
 					first = y < first ? y : first;
 					end = y + 1;
 				}
@@ -488,8 +606,17 @@ IOMobileFramebufferUserClient::swap(const uint8_t *in)
 		}
 		PIESurfaceDrop(l.surface);
 		l = n;
+		slot.copied = n.surface.object ? n.to : Rect{};
+		if (pointer) {
+			display->showPointer(newPixels);
+		}
 	}
-	display->show(from, to);
+	if (compose) {
+		display->show(from, to);
+		if (!direct) {
+			PIEScanoutFirmware();
+		}
+	}
 	if (gLogFrames) {
 		clock_sec_t sec;
 		clock_usec_t us;
@@ -550,6 +677,7 @@ IOMobileFramebufferUserClient::method(uint32_t selector, IOExternalMethodArgumen
 		}
 		display->on = in[0];
 		display->show(0, int32_t(display->height));
+		PIEScanoutBlank(!display->on);
 		return kIOReturnSuccess;
 	case 18:                                        // the main display
 		if (no < 1) {
@@ -630,6 +758,12 @@ IOMobileFramebuffer::newUserClient(task_t task, void *security, UInt32 type, OSD
 		return kIOReturnNotReady;
 	}
 	IOLog("PIEDisplay: opened by pid %d, type %u\n", proc_selfpid(), unsigned(type));
+	IOLockLock(lock);
+	if (int mode = flipWanted) {
+		flipWanted = 0;
+		IOLog("PIEDisplay: macflip=%d: %s\n", mode, mode > 0 && mode < 3 && flip(mode) ? "on" : "NOT POSSIBLE");
+	}
+	IOLockUnlock(lock);
 	*handler = c;
 	return kIOReturnSuccess;
 }

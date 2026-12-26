@@ -1,0 +1,11 @@
+# M14 G9 on QEMU raspi4b, out/m8.bundle, with G9-input.txt
+SKIP: the display's memory (0xe00002c7), kern.macflip is not 1
+kern.macflip: 0 -> 1: PASS
+PASS: size of the display (0x280, 0x1e0)
+PASS: take a picture
+PASS: 256 copies into it (0x0, 0x0)
+PASS: drawn by a job that was never sent
+PASS: give it back undrawn (0x0, 0x0)
+handed out 2, given back undrawn 2
+kern.macflip: 1 -> 7: Invalid argument
+our place: 0 of 256 words are not 0

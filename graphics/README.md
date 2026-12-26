@@ -18,7 +18,7 @@ There is no Vulkan in between.
 | `hostcompat/` | stand-ins for three headers of XNU, so that layer and translator compile on the PC |
 
 Tests: `tests/v3d42` (pictures made by the GPU, compared pixel by pixel); `tests/metal` (`picture.m` through Metal, `device.m`: does Metal find
-the GPU by itself?, and small headers with the public names of Foundation and Metal, written for these tests).
+the GPU by itself?, `cube.m`: a cube to look at, and small headers with the public names of Foundation and Metal, written for these tests).
 
 ## Whose work this is
 

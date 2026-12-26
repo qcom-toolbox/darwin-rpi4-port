@@ -27,8 +27,9 @@ import ast, sys
 for name in sys.stdin.read().split():
     try: ast.parse(open(name, encoding="utf-8").read(), name)
     except SyntaxError as e: print(e)' | check "Python programs parse"
+	python3 -I tools/xnu_patches.py --check | grep ' differs$' | check "the patches in xnu/patches hold the sources in xnu/"
 else
-	echo "--    Python programs: not checked, no python3 here"
+	echo "--    Python programs and patches: not checked, no python3 here"
 fi
 git ls-files '*.md' | while read -r f; do
 	grep -oE '\]\([^)#[:space:]]+' "$f" | cut -c3- | grep -vE '^(https?|mailto):' | while read -r l; do

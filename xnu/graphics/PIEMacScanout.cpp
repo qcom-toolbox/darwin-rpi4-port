@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Finished pictures reach the screen without being copied: the GPU writes them where the Pi 4's display hardware (HVS 5, the
 // "hardware video scaler") reads them, and the pointer is a layer of its own there. Off until asked for: boot argument or
-// sysctl kern.macflip. NOT FINISHED: not in the build, never compiled or run; what is missing is in docs/DEVLOG.md, 2026-12-26, 02:40.
+// sysctl kern.macflip. Without a Pi's display hardware, in QEMU, macflipdry=1 has the lists written into plain memory, and
+// kern.piescreen shows what they say.
 //
 // The HVS puts each line of the screen together from a list of layers, in a memory of its own. The firmware has made one
 // for its framebuffer. This code leaves that one alone and writes others behind it: the firmware's own entry with another
@@ -40,10 +41,12 @@ struct List {
 
 struct Scanout {
 	IOLock               *lock;
-	bool                  on, direct, lost, dry;
+	bool                  on, direct, lost, dry, blank;
 	volatile uint32_t    *hvs;
 	uint32_t              channel, firmware, layer[kLayerWords], before[kLists * kWords];
 	uint32_t              width, height, pitch;
+	uint64_t              framebuffer;              // the firmware's
+	const uint8_t        *framebufferBytes;
 	uint64_t              pool, screenBytes, bus;   // bus: what the HVS adds to an address
 	IOMemoryDescriptor   *memory[kScreens];
 	IOMemoryMap          *maps[kScreens], *pointerMap;
@@ -58,7 +61,7 @@ struct Scanout {
 	bool                  asked, over;              // WindowServer wants it on the screen; the GPU is done with it
 	uint32_t              surface, index;
 	uint64_t              job, since;
-	uint64_t              flips, moves, late, dropped, failed, taken;
+	uint64_t              handed, undrawn, flips, moves, late, dropped, failed, taken;
 } s;
 
 uint32_t
@@ -91,7 +94,8 @@ oursAt(uint32_t word)
 struct Busy {
 	uint32_t lists, screens, pointers;
 	Busy() : lists(0), screens(0), pointers(0) {
-		for (uint32_t reg : {uint32_t(kActive), uint32_t(kHead), uint32_t(kActive)}) {          // twice: it may change in between
+		static const uint32_t registers[] = {kActive, kHead, kActive};                          // twice: it may change in between
+		for (uint32_t reg : registers) {
 			int l = oursAt(listAt(reg));
 			if (l >= 0) {
 				lists |= 1u << l;
@@ -101,6 +105,17 @@ struct Busy {
 		}
 	}
 };
+
+void
+nextList(uint32_t word)         // from the next frame on
+{
+	__builtin_arm_dsb(0xf);                         // the picture, the list, then its number
+	s.hvs[(kHead + 4 * s.channel) / 4] = word;
+	__builtin_arm_dsb(0xf);
+	if (s.dry) {
+		s.hvs[(kActive + 4 * s.channel) / 4] = word;
+	}
+}
 
 // Shows s.screen and s.pointer from the next frame on.
 void
@@ -114,11 +129,12 @@ arm()
 	}
 	memcpy(words, s.layer, sizeof(s.layer));
 	words[4] = words[6] = kContext;
-	if (s.screen >= 0) {
+	const bool ours = s.screen >= 0 && !s.blank;    // else the firmware's framebuffer, which is black then
+	if (ours) {
 		words[5] = uint32_t(s.bus + s.pool + uint64_t(s.screen) * s.screenBytes);
 		words[7] = (words[7] & ~0xffffu) | s.pitch;
 	}
-	if (s.pointer >= 0) {
+	if (s.pointer >= 0 && !s.blank) {
 		uint32_t *p = words + count;
 		p[0] = s.layer[0];                      // same format, not scaled
 		p[1] = s.layer[1] + (uint32_t(s.y) << 16 | uint32_t(s.x));
@@ -138,12 +154,7 @@ arm()
 		s.taken++;                              // at first; later: the firmware had something to show
 	}
 	s.lists[l] = {s.screen, s.pointer};
-	__builtin_arm_dsb(0xf);                         // the picture, the list, then its number
-	s.hvs[(kHead + 4 * s.channel) / 4] = kOurs + uint32_t(l) * kWords;
-	__builtin_arm_dsb(0xf);
-	if (s.dry) {
-		s.hvs[(kActive + 4 * s.channel) / 4] = kOurs + uint32_t(l) * kWords;
-	}
+	nextList(kOurs + uint32_t(l) * kWords);
 }
 
 // The picture on its way is asked for, and the GPU is done with it.
@@ -158,10 +169,10 @@ showGiven()
 }
 
 bool
-isLayer(const uint32_t *w, uint32_t width, uint32_t height, uint64_t framebuffer)
+isLayer(const uint32_t *w)      // the firmware's framebuffer, not scaled
 {
 	return (w[0] & (kEnd | kValid | kUnity | kFormat)) == (kValid | kUnity | kRGBA8888) && (w[0] >> 24 & 63) == kLayerWords &&
-	    (w[3] & 0x1fff) == width && (w[3] >> 16 & 0x1fff) == height && !((w[5] ^ framebuffer) & 0x3fffffff);
+	    (w[3] & 0x1fff) == s.width && (w[3] >> 16 & 0x1fff) == s.height && !((w[5] ^ s.framebuffer) & 0x3fffffff);
 }
 
 // The registers. Reading them is all this does.
@@ -190,7 +201,7 @@ map()
 
 // The output that shows the firmware's framebuffer, and the entry for it.
 bool
-findLayer(uint64_t framebuffer)
+findLayer()
 {
 	for (uint32_t c = 0; c < kChannels; c++) {
 		if ((read(kControl + c * kChannelStride) & (kEnabled | kReset)) != kEnabled) {
@@ -202,7 +213,7 @@ findLayer(uint64_t framebuffer)
 			for (uint32_t k = 0; k < kLayerWords; k++) {
 				w[k] = read(kList + 4 * (at + k));
 			}
-			if (isLayer(w, s.width, s.height, framebuffer) && (first + 64 <= kOurs || first >= kOurs + kLists * kWords)) {
+			if (isLayer(w) && (first + 64 <= kOurs || first >= kOurs + kLists * kWords)) {
 				s.channel = c;
 				s.firmware = first;
 				memcpy(s.layer, w, sizeof(w));
@@ -239,6 +250,10 @@ prepareMemory()
 	}
 	s.pool = range[0];
 	for (unsigned i = 0; i < kScreens; i++) {
+		if (s.maps[i]) {
+			continue;
+		}
+		OSSafeReleaseNULL(s.memory[i]);
 		s.memory[i] = IOMemoryDescriptor::withPhysicalAddress(s.pool + i * s.screenBytes, s.screenBytes, kIODirectionInOut);
 		s.maps[i] = s.memory[i] && s.memory[i]->prepare() == kIOReturnSuccess ? s.memory[i]->map(kIOMapWriteCombineCache) : nullptr;
 		if (!s.maps[i]) {
@@ -260,9 +275,11 @@ struct Locked {
 } // namespace
 
 void
-PIEScanoutInit(uint32_t width, uint32_t height, uint32_t pitch)
+PIEScanoutInit(uint32_t width, uint32_t height, uint32_t pitch, uint64_t physical, const void *framebuffer)
 {
 	s.lock = IOLockAlloc();
+	s.framebuffer = physical;
+	s.framebufferBytes = static_cast<const uint8_t *>(framebuffer);
 	s.width = width;
 	s.height = height;
 	s.pitch = pitch;
@@ -271,7 +288,7 @@ PIEScanoutInit(uint32_t width, uint32_t height, uint32_t pitch)
 
 // mode 1: finished pictures and the pointer; 2: only the pointer; 0: back to what the firmware shows.
 bool
-PIEScanoutSwitch(int mode, uint64_t framebuffer)
+PIEScanoutSwitch(int mode)
 {
 	Locked l;
 	if (mode && !s.on) {
@@ -281,14 +298,15 @@ PIEScanoutSwitch(int mode, uint64_t framebuffer)
 		}
 		if (s.dry && !read(kControl)) {
 			const uint32_t layer[] = {kValid | kLayerWords << 24 | 2 << 13 | kUnity | kRGBA8888, 0, kEnd >> 1 | 0xfff0, s.height << 16 | s.width,
-			    kContext, uint32_t(framebuffer) | 0xc0000000, kContext, s.pitch, kEnd};
+			    kContext, uint32_t(s.framebuffer) | 0xc0000000, kContext, s.pitch, kEnd};
 			for (uint32_t i = 0; i < 9; i++) {
 				s.hvs[kList / 4 + 64 + i] = layer[i];
 			}
-			s.hvs[kHead / 4] = s.hvs[kActive / 4] = 64;
+			s.hvs[kHead / 4] = 64;
+			s.hvs[kActive / 4] = 64;
 			s.hvs[kControl / 4] = kEnabled;
 		}
-		if (!findLayer(framebuffer)) {
+		if (!findLayer()) {
 			IOLog("PIEScanout: the framebuffer is not a plain layer of the display: sysctl kern.macflip_info\n");
 			return false;
 		}
@@ -308,9 +326,8 @@ PIEScanoutSwitch(int mode, uint64_t framebuffer)
 	} else if (!mode && s.on) {
 		s.on = false;
 		s.state = kNothing;
-		s.hvs[(kHead + 4 * s.channel) / 4] = s.firmware;
-		__builtin_arm_dsb(0xf);
-		for (unsigned i = 0; i < 100 && oursAt(listAt(kActive)) >= 0 && !s.dry; i++) {
+		nextList(s.firmware);
+		for (unsigned i = 0; i < 100 && oursAt(listAt(kActive)) >= 0; i++) {
 			IOSleep(1);
 		}
 		for (uint32_t i = 0; i < kLists * kWords; i++) {
@@ -321,13 +338,32 @@ PIEScanoutSwitch(int mode, uint64_t framebuffer)
 	return true;
 }
 
-bool
-PIEScanoutOn(bool *direct)
+int
+PIEScanoutMode()
 {
-	if (direct) {
-		*direct = s.on && s.direct;
+	return !s.on ? 0 : s.direct ? 1 : 2;
+}
+
+bool
+PIEScanoutSize(uint32_t &width, uint32_t &height, uint32_t &pitch)
+{
+	width = s.width;
+	height = s.height;
+	pitch = s.pitch;
+	return s.on && s.direct;
+}
+
+// The screen is to be dark: the display has painted the firmware's framebuffer black.
+void
+PIEScanoutBlank(bool blank)
+{
+	Locked l;
+	if (s.blank != blank) {
+		s.blank = blank;
+		if (s.on) {
+			arm();
+		}
 	}
-	return s.on;
 }
 
 IOMemoryDescriptor *
@@ -344,7 +380,7 @@ PIEScanoutPicture()
 	return i >= 0 ? reinterpret_cast<const void *>(s.maps[i]->getVirtualAddress()) : nullptr;
 }
 
-#pragma mark For the GPU's driver
+#pragma mark For the driver of the GPU
 
 // The job that has to be over before there is room for the next picture; 0: none.
 uint64_t
@@ -387,6 +423,7 @@ PIEScanoutTake(uint32_t surface, uint32_t width, uint32_t height, uint32_t pitch
 	s.job = 0;
 	lost = s.lost;
 	s.lost = false;
+	s.handed++;
 	return kIOReturnSuccess;
 }
 
@@ -400,6 +437,7 @@ PIEScanoutGive(uint32_t surface, unsigned index, bool drawn, uint64_t job, bool 
 			s.state = kNothing;
 		}
 		s.lost = true;
+		s.undrawn++;
 		return !drawn;
 	}
 	s.state = kGiven;
@@ -540,35 +578,99 @@ PIEScanoutPointer(const uint32_t *pixels, int32_t x, int32_t y, int32_t w, int32
 
 #pragma mark What it looks like
 
+namespace {
+
+struct Text {
+	static constexpr size_t kSize = 6000;
+	char   *bytes;
+	size_t  used;
+	__printflike(2, 3) void say(const char *format, ...) {
+		va_list list;
+		va_start(list, format);
+		used += size_t(vscnprintf(bytes + used, kSize - used, format, list));
+		va_end(list);
+	}
+};
+
+const uint8_t *
+bytesAt(uint32_t bus)
+{
+	const uint64_t at = bus & 0x3fffffff, bytes = uint64_t(s.pitch) * s.height;
+	if (at - (s.framebuffer & 0x3fffffff) < bytes) {
+		return s.framebufferBytes + (at - (s.framebuffer & 0x3fffffff));
+	}
+	for (unsigned i = 0; i < kScreens; i++) {
+		if (at - (s.pool + i * s.screenBytes) < bytes) {
+			return reinterpret_cast<const uint8_t *>(s.maps[i]->getVirtualAddress()) + (at - (s.pool + i * s.screenBytes));
+		}
+	}
+	const uint64_t pointers = s.pool + kScreens * s.screenBytes;
+	return at - pointers < kPointers * kPointerBytes ? reinterpret_cast<const uint8_t *>(s.pointerMap->getVirtualAddress()) + (at - pointers) : nullptr;
+}
+
+} // namespace
+
+// It does what the hardware does: goes through the list that is in use. So a wrong list makes a wrong screenshot.
+bool
+PIEScreenRow(uint32_t row, uint32_t *pixels)
+{
+	if (!s.on || row >= s.height) {
+		return false;
+	}
+	Locked l;
+	uint32_t at = s.on ? listAt(kActive) : kListWords;
+	bzero(pixels, size_t(s.width) * 4);
+	for (unsigned i = 0; i < 4 && at + kLayerWords < kListWords; i++, at += kLayerWords) {
+		uint32_t w[kLayerWords];
+		for (uint32_t k = 0; k < kLayerWords; k++) {
+			w[k] = read(kList + 4 * (at + k));
+		}
+		if (w[0] & kEnd || (w[0] >> 24 & 63) != kLayerWords) {
+			break;
+		}
+		const uint32_t x = w[1] & 0x3fff, y = w[1] >> 16 & 0xfff, high = w[3] >> 16 & 0x1fff;
+		const uint32_t wide = x < s.width ? MIN(w[3] & 0x1fff, s.width - x) : 0;
+		const uint8_t *from = bytesAt(w[5]);
+		if (!from || row < y || row - y >= high) {
+			continue;
+		}
+		const uint32_t *in = reinterpret_cast<const uint32_t *>(from + uint64_t(row - y) * (w[7] & 0xffff));
+		for (uint32_t k = 0; k < wide; k++) {
+			const uint32_t c = in[k], left = w[2] >> 30 ? 0 : 255 - (c >> 24), old = pixels[x + k];
+			uint32_t sum = 0xff000000;
+			for (unsigned b = 0; b < 24; b += 8) {
+				sum |= MIN((c >> b & 255) + ((old >> b & 255) * left + 127) / 255, 255u) << b;
+			}
+			pixels[x + k] = sum;
+		}
+	}
+	return true;
+}
+
 static int
 macflipInfo SYSCTL_HANDLER_ARGS
 {
 	if (proc_suser(req->p)) {
 		return EPERM;
 	}
-	const size_t size = 6000;
-	size_t n = 0;
-	char *text = static_cast<char *>(IOMallocZeroData(size));
-	if (!text || !s.lock) {
+	Text t = {s.lock ? static_cast<char *>(IOMallocZeroData(Text::kSize)) : nullptr, 0};
+	if (!t.bytes) {
 		return ENXIO;
 	}
-	auto say = [&](const char *format, auto... values) {
-		n += n < size ? size_t(scnprintf(text + n, size - n, format, values...)) : 0;
-	};
 	IOLockLock(s.lock);
 	if (map()) {
 		for (uint32_t r = 0; r < 0x80; r += 4) {
-			say("%s%08x", r % 32 ? " " : r ? "\n" : "", read(r));
+			t.say("%s%08x", r % 32 ? " " : r ? "\n" : "", read(r));
 		}
 		for (uint32_t c = 0; c < kChannels; c++) {
 			uint32_t at = read(kActive + 4 * c) & (kListWords - 1);
-			say("\noutput %u: control %08x, status %08x, list at %u, next %u", c, read(kControl + c * kChannelStride), read(kStatus + c * kChannelStride),
+			t.say("\noutput %u: control %08x, status %08x, list at %u, next %u", c, read(kControl + c * kChannelStride), read(kStatus + c * kChannelStride),
 			    at, read(kHead + 4 * c) & (kListWords - 1));
 			for (unsigned i = 0; i < 6 && at + 32 < kListWords && read(kControl + c * kChannelStride) & kEnabled; i++) {
 				uint32_t w = read(kList + 4 * at), words = w & kEnd ? 1 : w >> 24 & 63;
-				say("\n ");
+				t.say("\n ");
 				for (uint32_t k = 0; k < words && k < 32; k++) {
-					say(" %08x", read(kList + 4 * (at + k)));
+					t.say(" %08x", read(kList + 4 * (at + k)));
 				}
 				if (w & kEnd || !words) {
 					break;
@@ -580,13 +682,13 @@ macflipInfo SYSCTL_HANDLER_ARGS
 		for (uint32_t i = 0; i < kLists * kWords; i++) {
 			some += read(kList + 4 * (kOurs + i)) != 0;
 		}
-		say("\nour place: %u of %u words are not 0", some, uint32_t(kLists * kWords));
+		t.say("\nour place: %u of %u words are not 0", some, uint32_t(kLists * kWords));
 	}
-	say("\non %d, direct %d, screen %d, pointer %d at %d,%d %dx%d, state %d; pictures %llu, pointer %llu, late %llu, dropped %llu, failed %llu, lists taken %llu\n",
-	    s.on, s.direct, s.screen, s.pointer, s.x, s.y, s.w, s.h, int(s.state), s.flips, s.moves, s.late, s.dropped, s.failed, s.taken);
+	t.say("\non %d, direct %d, screen %d, pointer %d at %d,%d %dx%d, state %d; handed out %llu, given back undrawn %llu; pictures %llu, pointer %llu, late %llu, dropped %llu, failed %llu, lists taken %llu\n",
+	    s.on, s.direct, s.screen, s.pointer, s.x, s.y, s.w, s.h, int(s.state), s.handed, s.undrawn, s.flips, s.moves, s.late, s.dropped, s.failed, s.taken);
 	IOLockUnlock(s.lock);
-	int error = SYSCTL_OUT(req, text, n + 1);
-	IOFreeData(text, size);
+	int error = SYSCTL_OUT(req, t.bytes, t.used + 1);
+	IOFreeData(t.bytes, Text::kSize);
 	return error;
 }
 SYSCTL_PROC(_kern, OID_AUTO, macflip_info, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, nullptr, 0, macflipInfo, "A",
