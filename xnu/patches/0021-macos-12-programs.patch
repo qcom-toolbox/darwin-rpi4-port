@@ -25,16 +25,16 @@ whether it exists and aborts when it reads as off. With macos12=1 it reads as on
  #endif /* DEVELOPMENT || DEBUG */
  #endif /* IPC_HAS_LEGACY_MACH_MSG_TRAP */
  
-@@ -120,6 +125,9 @@
- 
+@@ -121,6 +126,9 @@
  	if (task == kernel_task) {
  		return policy | IPC_SPACE_POLICY_KERNEL;
-+	}
+ 	}
 +	if (pie_macos12) {
 +		return policy;
- 	}
++	}
  
  	ro_flags = task_ro_flags_get(task);
+ 	if (ro_flags & TFRO_PLATFORM) {
 @@ -429,7 +437,7 @@
  		}
  #endif
@@ -44,6 +44,18 @@ whether it exists and aborts when it reads as off. With macos12=1 it reads as on
  			/* Honor boot-arg */
  			return MACH_MSG_SUCCESS;
  		}
+@@ -583,6 +591,11 @@
+ 		return MACH_MSG_SUCCESS;
+ 	}
+ 
++	/* XNU 12's libxpc and MIG still wait for replies on ordinary ports */
++	if (pie_macos12) {
++		return MACH_MSG_SUCCESS;
++	}
++
+ 	/* skip translated and simulated process */
+ 	ipc_space_policy_t pol = ipc_convert_msg_options_to_space(opts);
+ 	if (!ipc_should_apply_policy((pol), IPC_SPACE_POLICY_DEFAULT)) {
 --- a/xnu/osfmk/kern/ipc_kobject.c
 +++ b/xnu/osfmk/kern/ipc_kobject.c
 @@ -446,6 +446,98 @@
@@ -145,17 +157,17 @@ whether it exists and aborts when it reads as off. With macos12=1 it reads as on
   *	Routine:	ipc_kobject_server_internal
   *	Purpose:
   *		Handle a message sent to the kernel.
-@@ -487,6 +579,10 @@
- 	} else {
+@@ -488,6 +580,10 @@
  		reply_size = ptr->kreply_size;
  		reply_desc_cnt = ptr->kreply_desc_cnt;
-+	}
+ 	}
 +	if (pie_macos12 && request_msgh_id == PIE_PORTS_LOOKUP) {
 +		reply_size = PIE_PORTS_LOOKUP_SIZE;
 +		reply_desc_cnt = 1;
- 	}
++	}
  
  	assert(reply_size >= sizeof(mig_reply_error_t));
+ 
 @@ -578,7 +674,15 @@
  
  	__BeforeKobjectServerTrace(idx);
@@ -173,3 +185,25 @@ whether it exists and aborts when it reads as off. With macos12=1 it reads as on
  	__AfterKobjectServerTrace(idx);
  
  #if CONFIG_MACF
+--- a/xnu/bsd/kern/kern_memorystatus.c
++++ b/xnu/bsd/kern/kern_memorystatus.c
+@@ -2950,11 +2950,14 @@
+ 	    !(_memstat_proc_is_managed(p) && !_memstat_proc_has_priority_assertion(p)) &&
+ 	    !_memstat_proc_can_use_entitled_range(p)) {
+ 		priority = JETSAM_PRIORITY_BACKGROUND;
+-		memorystatus_log_error("memorystatus: %s [%d] is neither "
+-		    "clean (0x%x) nor assertion-less (0x%x) and cannot "
+-		    "therefore be idle - overriding to pri %d\n",
+-		    proc_best_name(p), proc_getpid(p), p->p_memstat_dirty,
+-		    p->p_memstat_state, priority);
++		extern bool pie_macos12;        /* its launchd starts everything in the idle band: no news there */
++		if (!pie_macos12) {
++			memorystatus_log_error("memorystatus: %s [%d] is neither "
++			    "clean (0x%x) nor assertion-less (0x%x) and cannot "
++			    "therefore be idle - overriding to pri %d\n",
++			    proc_best_name(p), proc_getpid(p), p->p_memstat_dirty,
++			    p->p_memstat_state, priority);
++		}
+ 	}
+ 
+ 	if (!(options & MEMSTAT_PRIORITY_NO_AGING)) {

@@ -17,6 +17,7 @@
 
 static constexpr unsigned kLayers = 4, kBuffers = 4, kPointer = 1;
 static constexpr uint32_t kSwapSize = 0x588;
+static constexpr uint32_t kSwapSize12 = 0x320, kEarlier12 = 0x48;       // XNU 12.6: shorter, and each of these fields earlier
 static constexpr uint32_t kBGRA = 'BGRA', kHalf = 'RGhA', kX2R10 = 'l10r', kX2R10b = 'w30r';
 enum { oTicket = 0x98, oSurface = 0x9c, oSource = 0xac, oDest = 0x10c, oUpdated = 0x14c, oDisabled = 0x150, oTransform = 0x15c };
 
@@ -79,7 +80,7 @@ public:
 	IOReturn externalMethod(uint32_t, IOExternalMethodArguments *, IOExternalMethodDispatch *, OSObject *, void *) override;
 private:
 	IOReturn method(uint32_t selector, IOExternalMethodArguments *a);
-	IOReturn swap(const uint8_t *in);
+	IOReturn swap(const uint8_t *in);                       // laid out as in XNU 26
 	size_t copySize() { return size_t(display->width) * display->height * 4; }
 	void leave();
 	bool isBuffer(const PIESurfaceView &s);
@@ -654,7 +655,9 @@ IOMobileFramebufferUserClient::method(uint32_t selector, IOExternalMethodArgumen
 		out[0] = ++ticket;
 		return kIOReturnSuccess;
 	case 5:                                         // and is complete
-		return a->structureInput && a->structureInputSize == kSwapSize ? swap(static_cast<const uint8_t *>(a->structureInput)) :
+		return !a->structureInput ? kIOReturnBadArgument :
+		       a->structureInputSize == kSwapSize ? swap(static_cast<const uint8_t *>(a->structureInput)) :
+		       a->structureInputSize == kSwapSize12 ? swap(static_cast<const uint8_t *>(a->structureInput) - kEarlier12) :
 		       kIOReturnBadArgument;
 	case 6:                                         // every frame is on the screen when call 5 returns
 		return kIOReturnSuccess;

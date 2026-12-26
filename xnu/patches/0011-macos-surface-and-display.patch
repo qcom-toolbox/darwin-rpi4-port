@@ -128,7 +128,7 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +bool PIEInputStart(IOService *provider);
 --- a/xnu/iokit/Drivers/rpi/PIEMacSurface.cpp	1970-01-01 01:00:00.000000000 +0100
 +++ b/xnu/iokit/Drivers/rpi/PIEMacSurface.cpp	1970-01-01 01:00:00.000000000 +0100
-@@ -0,0 +1,988 @@
+@@ -0,0 +1,1108 @@
 +// SPDX-License-Identifier: MIT
 +// IOSurfaceRoot for XNU 26.5's own IOSurface.framework, in memory that the CPU draws into (boot-arg macgfx=1).
 +// Derived from ProjectMalum's Big Sur version, arm64/tools/iosurface-arm64.cpp, Copyright (c) 2026 cam396 (MIT).
@@ -212,12 +212,57 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +static_assert(__builtin_offsetof(SharedState, valuesSize) == 0x28);
 +static_assert(__builtin_offsetof(SharedState, bulk) == 0x34);
 +
-+struct BulkValues {                                     // selector 27
-+	uint8_t  bytes[0x88];
-+	uint64_t size, mask;
-+	uint32_t id, pad;
++// XNU 12.6 asks with the same numbers, but with other layouts (boot argument macos12=1): 32-bit fields, 8 bytes before a
++// key or a value instead of 12, and calls where XNU 26 has traps. All clients are of the one XNU that was started.
++extern "C" bool pie_macos12;                            // osfmk/ipc/ipc_policy.c, xnu/patches/0021
++
++struct PlaneInfo12 {
++	uint32_t width, height, unknown8, offset, bytesPerRow, size;
++	uint16_t bytesPerElement;
++	uint8_t  elementWidth, elementHeight, components;
++	uint8_t  rest[0x78 - 0x1d];
 +};
-+static_assert(sizeof(BulkValues) == 0xa0);
++static_assert(sizeof(PlaneInfo12) == 0x78);
++
++struct SurfaceInfo12 {                                  // client object + 0x60
++	uint64_t pixels, shared, timestamps;            // 0x00
++	uint32_t id, allocSize, width, height;          // 0x18
++	uint32_t bytesPerRow, offset, format, pad34;    // 0x28
++	uint32_t planeCount, pad3c;                     // 0x38
++	uint16_t bytesPerElement;                       // 0x40
++	uint8_t  elementWidth, elementHeight;           // 0x42
++	uint32_t cacheMode, seed, pad4c;                // 0x44
++	uint32_t parent, pad54;                         // 0x50
++	uint64_t trace;                                 // 0x58
++	PlaneInfo12 planes[32];                         // 0x60
++};
++static_assert(sizeof(SurfaceInfo12) == 0xf60);
++static_assert(__builtin_offsetof(SurfaceInfo12, seed) == 0x48);
++static_assert(__builtin_offsetof(SurfaceInfo12, planes) == 0x60);
++
++struct SharedState12 {
++	uint64_t registryID;                            // 0x00
++	uint32_t gpus, seed, pad10, useCount;           // 0x08: seed at the same place as in XNU 26
++	uint32_t valuesSeed, matrix, valuesSize;        // 0x18
++	uint8_t  castingAllowed, displayable, notCached, pad27;
++	uint64_t protection;                            // 0x28
++	uint8_t  bulk[0x70];                            // 0x30
++};
++static_assert(__builtin_offsetof(SharedState12, seed) == __builtin_offsetof(SharedState, seed));
++static_assert(__builtin_offsetof(SharedState12, bulk) == 0x30);
++
++struct SurfaceLimits12 {
++	uint32_t rowAlignMask, offsetAlignMask, maxBytesPerRow, maxWidth, maxHeight;
++	uint16_t clientWritable, version;
++};
++static_assert(sizeof(SurfaceLimits12) == 0x18);
++
++// Selector 27: the metadata, then u64 size, u64 which of them, u32 id. The first 15 are the same in both versions.
++static uint32_t bulkSize() { return pie_macos12 ? 0x70 : 0x88; }
++static uint32_t bulkCount() { return pie_macos12 ? 15 : 22; }
++static uint32_t replySize() { return pie_macos12 ? sizeof(SurfaceInfo12) : sizeof(SurfaceInfo); }
++static uint32_t headSize() { return pie_macos12 ? 8 : 12; }
++
 +static const struct { uint8_t offset, size; } kBulk[22] = {
 +	{0, 0x20}, {0x20, 0x10}, {0x30, 8}, {0x38, 1}, {0x39, 1}, {0x3a, 1}, {0x3b, 1}, {0x3c, 1}, {0x3d, 1}, {0x3e, 1}, {0x3f, 1},
 +	{0x40, 0x18}, {0x58, 4}, {0x5c, 8}, {0x64, 1}, {0x68, 8}, {0x70, 4}, {0x65, 1}, {0x66, 1}, {0x74, 0xc}, {0x80, 2}, {0x82, 2},
@@ -228,7 +273,17 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +public:
 +	bool allocate(OSDictionary *properties);
 +	void free() override;
-+	void use(int64_t by) { __atomic_add_fetch(&state->useCount, by, __ATOMIC_ACQ_REL); }
++	void use(int64_t by) {
++		if (pie_macos12) {
++			__atomic_add_fetch(&state12()->useCount, uint32_t(by), __ATOMIC_ACQ_REL);
++		} else {
++			__atomic_add_fetch(&state->useCount, by, __ATOMIC_ACQ_REL);
++		}
++	}
++	SharedState12 *state12() { return reinterpret_cast<SharedState12 *>(state); }
++	uint32_t *valuesSeed() { return pie_macos12 ? &state12()->valuesSeed : &state->valuesSeed; }
++	uint32_t *valuesSize() { return pie_macos12 ? &state12()->valuesSize : &state->valuesSize; }
++	uint8_t *bulk() { return pie_macos12 ? state12()->bulk : state->bulk; }
 +	const uint8_t *bytes();                         // for the display: in the kernel's address space
 +	IOMemoryDescriptor *pixels;                     // its own memory, or the client's (IOSurfaceAddress)
 +	IOMemoryMap  *view;                             // only once it has been on screen
@@ -245,7 +300,7 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +	OSDeclareDefaultStructors(PIESurfaceMapping)
 +public:
 +	bool map(PIESurface *surface, task_t task);
-+	void describe(SurfaceInfo *out);
++	void describe(void *out, bool known = false);
 +	void free() override;
 +	PIESurface        *surface;
 +	IOMemoryMap       *pixels, *shared, *times;
@@ -279,10 +334,11 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +	IOReturn setValue(IOExternalMethodArguments *args);
 +	IOReturn copyValues(IOExternalMethodArguments *args);
 +	IOReturn removeValue(IOExternalMethodArguments *args);
-+	IOReturn insert(PIESurface *surface, SurfaceInfo *out);
++	IOReturn insert(PIESurface *surface, void *out);
 +	PIESurfaceMapping *find(uint64_t id, unsigned *index = nullptr);
 +	template <uint32_t N> IOReturn trap(void *, void *, void *, void *, void *, void *);
 +	IOReturn trapped(uint32_t index, uint64_t id, uint64_t a, uint64_t b, uint64_t c);
++	IOReturn act(uint32_t index, uint64_t id, uint64_t a, uint32_t &seed);
 +	task_t       owner;
 +	IOLock      *gate;
 +	OSArray     *mine;
@@ -426,6 +482,10 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +	info.format = uint32_t(format); info.mapped = pixels->getLength();
 +	info.bytesPerElement = uint16_t(bpe); info.elementWidth = uint8_t(ew); info.elementHeight = uint8_t(eh);
 +	info.cacheMode = uint32_t(cache);
++	if (pie_macos12) {
++		state12()->castingAllowed = p->getObject("IOSurfacePixelSizeCastingAllowed") != kOSBooleanFalse;
++		state12()->displayable = 1;
++	}
 +	return true;
 +}
 +
@@ -484,10 +544,32 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +}
 +
 +void
-+PIESurfaceMapping::describe(SurfaceInfo *out)
++PIESurfaceMapping::describe(void *reply, bool known)            // known: the framework then uses the object it already has
 +{
++	const uint64_t address = known ? ~0ull : pixels->getAddress();
++	if (pie_macos12) {
++		auto o = static_cast<SurfaceInfo12 *>(reply);
++		const SurfaceInfo &i = surface->info;
++		bzero(o, sizeof(*o));
++		o->pixels = address;
++		o->shared = shared->getAddress();
++		o->timestamps = times->getAddress();
++		o->id = i.id; o->allocSize = uint32_t(i.allocSize); o->width = uint32_t(i.width); o->height = uint32_t(i.height);
++		o->bytesPerRow = uint32_t(i.bytesPerRow); o->offset = uint32_t(i.offset); o->format = i.format;
++		o->planeCount = i.planeCount; o->bytesPerElement = i.bytesPerElement;
++		o->elementWidth = i.elementWidth; o->elementHeight = i.elementHeight;
++		o->cacheMode = i.cacheMode;
++		o->seed = __atomic_load_n(&surface->state->seed, __ATOMIC_ACQUIRE);
++		for (unsigned n = 0; n < i.planeCount; n++) {
++			const PlaneInfo &q = i.planes[n];
++			o->planes[n] = {uint32_t(q.width), uint32_t(q.height), 0, uint32_t(q.offset), uint32_t(q.bytesPerRow),
++			                uint32_t(q.size), q.bytesPerElement, q.elementWidth, q.elementHeight, q.components, {}};
++		}
++		return;
++	}
++	auto out = static_cast<SurfaceInfo *>(reply);
 +	*out = surface->info;
-+	out->pixels = pixels->getAddress();
++	out->pixels = address;
 +	out->shared = shared->getAddress();
 +	out->timestamps = times->getAddress();
 +	out->seed = __atomic_load_n(&surface->state->seed, __ATOMIC_ACQUIRE);
@@ -604,11 +686,10 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +}
 +
 +IOReturn
-+IOSurfaceRootUserClient::insert(PIESurface *surface, SurfaceInfo *out)
++IOSurfaceRootUserClient::insert(PIESurface *surface, void *out)
 +{
 +	if (PIESurfaceMapping *have = find(surface->info.id)) {
-+		have->describe(out);
-+		out->pixels = ~0ull;                    // the framework then uses the object it already has
++		have->describe(out, true);
 +		return kIOReturnSuccess;
 +	}
 +	auto m = OSTypeAlloc(PIESurfaceMapping);
@@ -656,7 +737,7 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +	if (properties) {
 +		auto s = OSTypeAlloc(PIESurface);
 +		if (s && s->allocate(properties)) {
-+			ret = insert(s, static_cast<SurfaceInfo *>(args->structureOutput));
++			ret = insert(s, args->structureOutput);
 +		} else {
 +			static uint32_t told;
 +			if (__atomic_fetch_add(&told, 1, __ATOMIC_RELAXED) < 16) {
@@ -684,21 +765,22 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +newValues(PIESurface *s)
 +{
 +	OSSerialize *b = OSSerialize::binaryWithCapacity(1024);
-+	s->state->valuesSize = b && s->values->serialize(b) ? b->getLength() : 0;
++	*s->valuesSize() = b && s->values->serialize(b) ? b->getLength() : 0;
 +	OSSafeReleaseNULL(b);
-+	uint32_t seed = (s->state->valuesSeed | 1) + 2;         // as the framework expects
-+	__atomic_store_n(&s->state->valuesSeed, seed, __ATOMIC_RELEASE);
++	uint32_t seed = (*s->valuesSeed() | 1) + 2;             // as the framework expects
++	__atomic_store_n(s->valuesSeed(), seed, __ATOMIC_RELEASE);
 +	return seed;
 +}
 +
 +IOReturn
-+IOSurfaceRootUserClient::setValue(IOExternalMethodArguments *args)      // u32 id, 8 bytes, then (value, key) or (values)
++IOSurfaceRootUserClient::setValue(IOExternalMethodArguments *args)      // u32 id, 8 (4) bytes, then (value, key) or (values)
 +{
++	const uint32_t head = headSize();
 +	size_t size;
 +	void *copy;
 +	const uint8_t *in = input(args, size, &copy);
 +	IOReturn ret = kIOReturnBadArgument;
-+	OSObject *object = in && size > 12 ? OSUnserializeXML(reinterpret_cast<const char *>(in + 12), size - 12) : nullptr;
++	OSObject *object = in && size > head ? OSUnserializeXML(reinterpret_cast<const char *>(in + head), size - head) : nullptr;
 +	OSArray *a = OSDynamicCast(OSArray, object);
 +	if (a && a->getCount() >= 1) {
 +		uint32_t id;
@@ -726,10 +808,11 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +}
 +
 +IOReturn
-+IOSurfaceRootUserClient::copyValues(IOExternalMethodArguments *args)    // u32 id, 8 bytes, key; reply: 12 bytes, the value(s)
++IOSurfaceRootUserClient::copyValues(IOExternalMethodArguments *args)    // u32 id, 8 (4) bytes, key; reply: 12 (8) bytes, the value(s)
 +{
++	const uint32_t head = headSize();
 +	auto in = static_cast<const uint8_t *>(args->structureInput);
-+	if (args->structureInputSize < 13 || in[args->structureInputSize - 1]) {
++	if (args->structureInputSize <= head || in[args->structureInputSize - 1]) {
 +		return kIOReturnBadArgument;
 +	}
 +	uint32_t id;
@@ -739,26 +822,26 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +		return kIOReturnNotFound;
 +	}
 +	PIESurface *s = m->surface;
-+	const char *key = reinterpret_cast<const char *>(in + 12);
++	const char *key = reinterpret_cast<const char *>(in + head);
 +	IOReturn ret = kIOReturnNotFound;
 +	IOLockLock(s->lock);
 +	OSObject *value = key[0] ? s->values->getObject(key) : s->values;
 +	OSSerialize *b = OSSerialize::binaryWithCapacity(1024);
 +	if (value && b && value->serialize(b)) {
-+		uint32_t head[3] = {id, s->state->valuesSeed, 0}, size = 12 + b->getLength();
++		uint32_t first[3] = {id, *s->valuesSeed(), 0}, size = head + b->getLength();
 +		IOMemoryDescriptor *d = args->structureOutputDescriptor;
 +		if (size > (d ? d->getLength() : args->structureOutputSize)) {
 +			ret = kIOReturnNoSpace;                 // the framework comes back with more room
 +		} else if (d) {
 +			if ((ret = d->prepare(kIODirectionIn)) == kIOReturnSuccess) {
-+				d->writeBytes(0, head, 12);
-+				d->writeBytes(12, b->text(), b->getLength());
++				d->writeBytes(0, first, head);
++				d->writeBytes(head, b->text(), b->getLength());
 +				d->complete(kIODirectionIn);
 +				args->structureOutputDescriptorSize = size;
 +			}
 +		} else {
-+			bcopy(head, args->structureOutput, 12);
-+			bcopy(b->text(), static_cast<uint8_t *>(args->structureOutput) + 12, b->getLength());
++			bcopy(first, args->structureOutput, head);
++			bcopy(b->text(), static_cast<uint8_t *>(args->structureOutput) + head, b->getLength());
 +			args->structureOutputSize = size;
 +			ret = kIOReturnSuccess;
 +		}
@@ -769,10 +852,11 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +}
 +
 +IOReturn
-+IOSurfaceRootUserClient::removeValue(IOExternalMethodArguments *args)   // u32 id, 8 bytes, key ("" = all)
++IOSurfaceRootUserClient::removeValue(IOExternalMethodArguments *args)   // u32 id, 8 (4) bytes, key ("" = all)
 +{
++	const uint32_t head = headSize();
 +	auto in = static_cast<const uint8_t *>(args->structureInput);
-+	if (args->structureInputSize < 13 || in[args->structureInputSize - 1]) {
++	if (args->structureInputSize <= head || in[args->structureInputSize - 1]) {
 +		return kIOReturnBadArgument;
 +	}
 +	uint32_t id;
@@ -782,7 +866,7 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +		return kIOReturnNotFound;
 +	}
 +	PIESurface *s = m->surface;
-+	const char *key = reinterpret_cast<const char *>(in + 12);
++	const char *key = reinterpret_cast<const char *>(in + head);
 +	IOLockLock(s->lock);
 +	if (key[0]) {
 +		s->values->removeObject(key);
@@ -797,7 +881,7 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +IOReturn
 +IOSurfaceRootUserClient::method(uint32_t selector, IOExternalMethodArguments *args)
 +{
-+	auto out = static_cast<SurfaceInfo *>(args->structureOutput);
++	void *out = args->structureOutput;
 +	const uint64_t *in = args->scalarInput;
 +	switch (selector) {
 +	case 0:
@@ -808,9 +892,29 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +		return copyValues(args);
 +	case 11:
 +		return removeValue(args);
++	case 1: case 14: case 15: {                     // XNU 12: release, use count up and down (traps 4, 0, 1)
++		uint32_t seed;
++		return act(selector == 1 ? 4 : selector - 14, in[0], 0, seed);
++	}
++	case 2: case 3: {                               // XNU 12: lock, unlock (id, options, seed); a lock tells everything again
++		uint32_t what[3], seed = 0;
++		bcopy(args->structureInput, what, sizeof(what));
++		IOReturn ret = act(selector, what[0], what[1], seed);
++		if (ret == kIOReturnSuccess && selector == 2) {
++			find(what[0])->describe(out);
++		} else if (ret == kIOReturnSuccess) {
++			bcopy(&seed, out, 4);
++		}
++		return ret;
++	}
 +	case 13: {
++		if (pie_macos12) {
++			SurfaceLimits12 l = {kRowAlign - 1, kUserPage - 1, uint32_t(kMaxBytes / 16), kMaxDimension, kMaxDimension, 0, 1};
++			bcopy(&l, out, sizeof(l));
++			return kIOReturnSuccess;
++		}
 +		SurfaceLimits l = {kRowAlign - 1, kUserPage - 1, kMaxBytes / 16, kMaxDimension, kMaxDimension, 0, 1, 0};
-+		bcopy(&l, args->structureOutput, sizeof(l));
++		bcopy(&l, out, sizeof(l));
 +		return kIOReturnSuccess;
 +	}
 +	case 32:
@@ -831,15 +935,19 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +		return ret;
 +	}
 +	case 27: {
-+		auto b = static_cast<const BulkValues *>(args->structureInput);
-+		PIESurfaceMapping *m = find(b->id);
++		auto b = static_cast<const uint8_t *>(args->structureInput);
++		uint64_t mask;
++		uint32_t id;
++		bcopy(b + bulkSize() + 8, &mask, 8);
++		bcopy(b + bulkSize() + 16, &id, 4);
++		PIESurfaceMapping *m = find(id);
 +		if (!m) {
 +			return kIOReturnNotFound;
 +		}
 +		IOLockLock(m->surface->lock);
-+		for (unsigned i = 0; i < 22; i++) {
-+			if (b->mask >> i & 1) {
-+				bcopy(b->bytes + kBulk[i].offset, m->surface->state->bulk + kBulk[i].offset, kBulk[i].size);
++		for (unsigned i = 0; i < bulkCount(); i++) {
++			if (mask >> i & 1) {
++				bcopy(b + kBulk[i].offset, m->surface->bulk() + kBulk[i].offset, kBulk[i].size);
 +			}
 +		}
 +		IOLockUnlock(m->surface->lock);
@@ -853,7 +961,10 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +	PIESurface *s = m->surface;
 +	switch (selector) {
 +	case 5:
-+		s->state->bulk[0x3a] = uint8_t(in[1]);
++		s->bulk()[0x3a] = uint8_t(in[1]);
++		if (pie_macos12) {
++			s->state12()->matrix = uint32_t(in[1]);
++		}
 +		return kIOReturnSuccess;
 +	case 20:                                        // purgeable: never purged, so it was non-volatile
 +		args->scalarOutput[0] = 0;
@@ -889,18 +1000,21 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +    OSObject *, void *)
 +{
 +	static constexpr uint32_t any = kIOUCVariableStructureSize;
-+	static constexpr struct { uint32_t selector, in, inSize, out, outSize; } methods[] = {
-+		{0, 1, any, 0, sizeof(SurfaceInfo)}, {4, 1, 0, 0, sizeof(SurfaceInfo)}, {5, 2, 0, 0, 0},
-+		{9, 0, any, 0, 4}, {10, 0, any, 0, any}, {11, 0, any, 0, 4}, {12, 3, 0, 0, 0}, {13, 0, 0, 0, sizeof(SurfaceLimits)},
-+		{20, 2, 0, 1, 0}, {21, 4, 0, 0, 0}, {27, 0, sizeof(BulkValues), 0, 0}, {32, 0, 0, 1, 0}, {33, 3, 0, 0, 0},
-+		{34, 1, 0, 0, sizeof(SurfaceInfo)}, {35, 2, 0, 1, 0}, {45, 4, 0, 0, 0}, {47, 4, 0, 0, 0},
++	const uint32_t reply = replySize();
++	const struct { uint32_t selector, in, inSize, out, outSize; bool only12 = false; } methods[] = {
++		{1, 1, 0, 0, 0, true}, {2, 0, 12, 0, reply, true}, {3, 0, 12, 0, 4, true}, {14, 1, 0, 0, 0, true}, {15, 1, 0, 0, 0, true},
++		{0, 1, any, 0, reply}, {4, 1, 0, 0, reply}, {5, 2, 0, 0, 0},
++		{9, 0, any, 0, 4}, {10, 0, any, 0, any}, {11, 0, any, 0, 4}, {12, 3, 0, 0, 0}, 
++		{13, 0, 0, 0, uint32_t(pie_macos12 ? sizeof(SurfaceLimits12) : sizeof(SurfaceLimits))},
++		{20, 2, 0, 1, 0}, {21, 4, 0, 0, 0}, {27, 0, bulkSize() + 24, 0, 0}, {32, 0, 0, 1, 0}, {33, 3, 0, 0, 0},
++		{34, 1, 0, 0, reply}, {35, 2, 0, 1, 0}, {45, 4, 0, 0, 0}, {47, 4, 0, 0, 0},
 +	};
 +	IOReturn ret = kIOReturnUnsupported;
 +	if (current_task() != owner) {
 +		return kIOReturnNotPermitted;
 +	}
 +	for (auto &m : methods) {
-+		if (m.selector != selector) {
++		if (m.selector != selector || (m.only12 && !pie_macos12)) {
 +			continue;
 +		}
 +		if (args->scalarInputCount != m.in || args->scalarOutputCount < m.out || args->asyncWakePort ||
@@ -927,19 +1041,29 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +IOReturn
 +IOSurfaceRootUserClient::trapped(uint32_t index, uint64_t id, uint64_t a, uint64_t b, uint64_t)
 +{
-+	unsigned at = 0;
++	uint32_t seed = 0;
 +	if (current_task() != owner) {
 +		return kIOReturnNotPermitted;
 +	}
 +	IOLockLock(gate);
-+	PIESurfaceMapping *m = shut ? nullptr : find(uint32_t(id), &at);
++	IOReturn ret = shut ? kIOReturnNotFound : act(index, id, a, seed);
++	IOLockUnlock(gate);
++	if (ret != kIOReturnNotFound && (index == 2 || index == 3) && b && copyout(&seed, b, 4)) {
++		ret = kIOReturnVMError;
++	}
++	return ret;
++}
++
++IOReturn
++IOSurfaceRootUserClient::act(uint32_t index, uint64_t id, uint64_t a, uint32_t &seed)          // with the gate held
++{
++	unsigned at = 0;
++	PIESurfaceMapping *m = find(uint32_t(id), &at);
 +	if (!m) {
-+		IOLockUnlock(gate);
 +		return kIOReturnNotFound;
 +	}
 +	PIESurface *s = m->surface;
 +	IOReturn ret = kIOReturnSuccess;
-+	uint32_t seed = 0;
 +	switch (index) {
 +	case 0:
 +		m->uses++;
@@ -967,17 +1091,13 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +		break;
 +	case 8: case 9:
 +		IOLockLock(s->lock);
-+		for (unsigned i = 0; i < 22; i++) {
++		for (unsigned i = 0; i < bulkCount(); i++) {
 +			if (a >> i & 1) {
-+				bzero(s->state->bulk + kBulk[i].offset, kBulk[i].size);
++				bzero(s->bulk() + kBulk[i].offset, kBulk[i].size);
 +			}
 +		}
 +		IOLockUnlock(s->lock);
 +		break;
-+	}
-+	IOLockUnlock(gate);
-+	if ((index == 2 || index == 3) && b && copyout(&seed, b, 4)) {
-+		ret = kIOReturnVMError;
 +	}
 +	return ret;
 +}
@@ -1119,7 +1239,7 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +}
 --- a/xnu/iokit/Drivers/rpi/PIEMacDisplay.cpp	1970-01-01 01:00:00.000000000 +0100
 +++ b/xnu/iokit/Drivers/rpi/PIEMacDisplay.cpp	1970-01-01 01:00:00.000000000 +0100
-@@ -0,0 +1,782 @@
+@@ -0,0 +1,785 @@
 +// SPDX-License-Identifier: MIT
 +// IOMobileFramebuffer for XNU 26.5's WindowServer on the firmware's framebuffer (boot-arg macgfx=1). The CPU puts
 +// the layers together. Derived from ProjectMalum's Big Sur version, arm64/tools/iomobile-framebuffer-arm64.cpp,
@@ -1139,6 +1259,7 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +
 +static constexpr unsigned kLayers = 4, kBuffers = 4, kPointer = 1;
 +static constexpr uint32_t kSwapSize = 0x588;
++static constexpr uint32_t kSwapSize12 = 0x320, kEarlier12 = 0x48;       // XNU 12.6: shorter, and each of these fields earlier
 +static constexpr uint32_t kBGRA = 'BGRA', kHalf = 'RGhA', kX2R10 = 'l10r', kX2R10b = 'w30r';
 +enum { oTicket = 0x98, oSurface = 0x9c, oSource = 0xac, oDest = 0x10c, oUpdated = 0x14c, oDisabled = 0x150, oTransform = 0x15c };
 +
@@ -1201,7 +1322,7 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +	IOReturn externalMethod(uint32_t, IOExternalMethodArguments *, IOExternalMethodDispatch *, OSObject *, void *) override;
 +private:
 +	IOReturn method(uint32_t selector, IOExternalMethodArguments *a);
-+	IOReturn swap(const uint8_t *in);
++	IOReturn swap(const uint8_t *in);                       // laid out as in XNU 26
 +	size_t copySize() { return size_t(display->width) * display->height * 4; }
 +	void leave();
 +	bool isBuffer(const PIESurfaceView &s);
@@ -1776,7 +1897,9 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +		out[0] = ++ticket;
 +		return kIOReturnSuccess;
 +	case 5:                                         // and is complete
-+		return a->structureInput && a->structureInputSize == kSwapSize ? swap(static_cast<const uint8_t *>(a->structureInput)) :
++		return !a->structureInput ? kIOReturnBadArgument :
++		       a->structureInputSize == kSwapSize ? swap(static_cast<const uint8_t *>(a->structureInput)) :
++		       a->structureInputSize == kSwapSize12 ? swap(static_cast<const uint8_t *>(a->structureInput) - kEarlier12) :
 +		       kIOReturnBadArgument;
 +	case 6:                                         // every frame is on the screen when call 5 returns
 +		return kIOReturnSuccess;

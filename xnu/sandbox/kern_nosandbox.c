@@ -266,6 +266,8 @@ sb_check(user_addr_t arg)
 	return error;
 }
 
+extern bool pie_macos12;                /* boot argument macos12, osfmk/ipc/ipc_policy.c */
+
 static int
 sb_syscall(proc_t p, int call, user_addr_t arg)
 {
@@ -298,6 +300,11 @@ sb_syscall(proc_t p, int call, user_addr_t arg)
 	case 69: case 71: case 75: case 76: case 79: case 80: case 82: case 85: case 86:
 	case 261:       /* give a folder a storage class (protected folder, data vault) */
 		return 0;       /* notes, releases and registrations: nothing to keep */
+	case 260:       /* the same, XNU 12 */
+		if (pie_macos12) {
+			return 0;
+		}
+		OS_FALLTHROUGH;
 	default:
 		sb_log(p, call, "not implemented, ENOSYS");
 		return ENOSYS;

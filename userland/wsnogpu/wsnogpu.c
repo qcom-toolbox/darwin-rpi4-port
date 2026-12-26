@@ -11,9 +11,10 @@ extern int SLXServer(int, char **);
 extern int sysctlbyname(const char *, void *, size_t *, void *, size_t);
 #define PLUGIN "/System/Library/Extensions/MalumV3DMetal.bundle/Contents/MacOS/MalumV3DMetal"
 
-// SkyLight of XNU 26.5 (25F71), arm64e
-static const uint8_t kUUID[16] = { 0x6f, 0x19, 0x78, 0xa2, 0x1b, 0x8a, 0x3a, 0x44, 0x90, 0x3d, 0x53, 0x2e, 0xed, 0x71, 0x06, 0xeb };
-enum { kOnce = 0x6305a3b8, kCanMetal = 0x6305a3b4 };
+static const struct { uint8_t uuid[16]; uint32_t once, canMetal; } kSkyLight[] = {              // arm64e
+	{ { 0x6f, 0x19, 0x78, 0xa2, 0x1b, 0x8a, 0x3a, 0x44, 0x90, 0x3d, 0x53, 0x2e, 0xed, 0x71, 0x06, 0xeb }, 0x6305a3b8, 0x6305a3b4 }, // 26.5 (25F71)
+	{ { 0xc0, 0xfd, 0xf8, 0x6c, 0xf9, 0x60, 0x37, 0xa3, 0xa3, 0x80, 0xdb, 0x87, 0x00, 0xd4, 0x38, 0x01 }, 0x51184378, 0x51184370 }, // 12.6 (21G115)
+};
 
 __attribute__((constructor)) static void
 start(void)
@@ -24,9 +25,11 @@ start(void)
 		SAY("wsnogpu: the GPU draws");
 		return;
 	}
-	if (set_answer((void *)SLXServer, kUUID, kOnce, kCanMetal, 0)) {
-		SAY("wsnogpu: software compositor");
-	} else {
-		SAY("wsnogpu: another SkyLight version; nothing changed");
+	for (unsigned i = 0; i < sizeof(kSkyLight) / sizeof(kSkyLight[0]); i++) {
+		if (set_answer((void *)SLXServer, kSkyLight[i].uuid, kSkyLight[i].once, kSkyLight[i].canMetal, 0)) {
+			SAY("wsnogpu: software compositor");
+			return;
+		}
 	}
+	SAY("wsnogpu: another SkyLight version; nothing changed");
 }

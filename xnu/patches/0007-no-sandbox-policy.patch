@@ -17,7 +17,7 @@ Also: mach_port_is_connection_for_service() answers "nothing to check" when no m
  bsd/dev/evdev/evdev_utils.c		optional config_rpi
 --- a/xnu/bsd/kern/kern_nosandbox.c	1970-01-01 01:00:00.000000000 +0100
 +++ b/xnu/bsd/kern/kern_nosandbox.c	1970-01-01 01:00:00.000000000 +0100
-@@ -0,0 +1,448 @@
+@@ -0,0 +1,455 @@
 +/*
 + * SPDX-License-Identifier: BSD-2-Clause
 + *
@@ -286,6 +286,8 @@ Also: mach_port_is_connection_for_service() answers "nothing to check" when no m
 +	return error;
 +}
 +
++extern bool pie_macos12;                /* boot argument macos12, osfmk/ipc/ipc_policy.c */
++
 +static int
 +sb_syscall(proc_t p, int call, user_addr_t arg)
 +{
@@ -318,6 +320,11 @@ Also: mach_port_is_connection_for_service() answers "nothing to check" when no m
 +	case 69: case 71: case 75: case 76: case 79: case 80: case 82: case 85: case 86:
 +	case 261:       /* give a folder a storage class (protected folder, data vault) */
 +		return 0;       /* notes, releases and registrations: nothing to keep */
++	case 260:       /* the same, XNU 12 */
++		if (pie_macos12) {
++			return 0;
++		}
++		OS_FALLTHROUGH;
 +	default:
 +		sb_log(p, call, "not implemented, ENOSYS");
 +		return ENOSYS;

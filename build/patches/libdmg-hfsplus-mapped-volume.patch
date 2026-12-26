@@ -1,0 +1,72 @@
+--- a/hfs/flatfile.c
++++ b/hfs/flatfile.c
+@@ -1,6 +1,48 @@
+ #include <stdlib.h>
++#include <string.h>
++#include <sys/mman.h>
+ #include <hfs/hfsplus.h>
+ 
++/* darwin-rpi4-port: the B-tree code reads the same nodes thousands of times per file, each time with a seek and a read
++ * of its own. The volume is mapped into memory instead: the same bytes, without system calls. */
++typedef struct {
++  FILE* file;
++  unsigned char* map;
++  off_t length;
++} MappedFile;
++
++static int mappedRead(io_func* io, off_t location, size_t size, void *buffer) {
++  MappedFile* m = (MappedFile*) io->data;
++  if(location < 0 || location > m->length || size > (size_t)(m->length - location)) {
++    fprintf(stderr, "read outside of the volume\n");
++    return FALSE;
++  }
++  memcpy(buffer, m->map + location, size);
++  return TRUE;
++}
++
++static int mappedWrite(io_func* io, off_t location, size_t size, void *buffer) {
++  MappedFile* m = (MappedFile*) io->data;
++  if(location < 0 || location > m->length || size > (size_t)(m->length - location)) {
++    fprintf(stderr, "write outside of the volume\n");
++    return FALSE;
++  }
++  memcpy(m->map + location, buffer, size);
++  return TRUE;
++}
++
++static void closeMapped(io_func* io) {
++  MappedFile* m = (MappedFile*) io->data;
++  if(msync(m->map, m->length, MS_SYNC) != 0) {
++    perror("msync");
++    exit(1);
++  }
++  munmap(m->map, m->length);
++  fclose(m->file);
++  free(m);
++  free(io);
++}
++
+ static int flatFileRead(io_func* io, off_t location, size_t size, void *buffer) {
+   FILE* file;
+   file = (FILE*) io->data;
+@@ -77,6 +119,20 @@
+     perror("fopen");
+     return NULL;
+   }
++
++  MappedFile* m = (MappedFile*) malloc(sizeof(MappedFile));
++  m->file = (FILE*) io->data;
++  fseeko(m->file, 0, SEEK_END);
++  m->length = ftello(m->file);
++  m->map = m->length > 0 ? mmap(NULL, m->length, PROT_READ | PROT_WRITE, MAP_SHARED, fileno(m->file), 0) : MAP_FAILED;
++  if(m->map != MAP_FAILED) {
++    io->data = m;
++    io->read = &mappedRead;
++    io->write = &mappedWrite;
++    io->close = &closeMapped;
++    return io;
++  }
++  free(m);
+   
+   io->read = &flatFileRead;
+   io->write = &flatFileWrite;

@@ -2009,3 +2009,36 @@ services after the boot tasks, and its desktop. The desktop is the larger part: 
 plug-in are made for 26.5. After that come the menu in American Pi(e), which has no input yet, and room on the drive (all four MBR slots are in use).
 
 Kernel 387de44f... Not on the Pi.
+
+## 2026-12-26 (night): XNU 12.6 reaches its login window in QEMU; the desktop is not shown yet
+
+In the emulator only (QEMU raspi4b, 4 GB, `macos12=1 macgfx=1`). Nothing of this is on the Pi.
+
+**Seen:** the complete Monterey (tests/qemu/mk-mac12-sd.sh) does all its boot tasks, starts its services, and WindowServer shows the login window with
+the pointer. The password typed through `kern.macinput` was accepted. **Then a grey screen with a turning wheel, still there about two minutes after the
+login, when the run was ended.** Not known: whether it is only slow (first login of a new user) or stuck.
+
+**What stood in the way, in this order:**
+
+| Seen | Cause | Change |
+|---|---|---|
+| launchd panics after 30 s, boot task EndpointSecurity | the task must succeed and needs Apple's kext | in the image, endpointsecurityd is a link to /usr/bin/true |
+| securityd, remoted, timed, mDNSResponder killed (EXC_GUARD, flavor 10) | this kernel wants reply ports of a new kind for messages to services; Monterey's programs use ordinary ones | not asked for with `macos12=1` (0021) |
+| tccd stops: "confstr failed to get directory"; runningboardd exits with 1 | dirhelper gets no answer to sandbox request 260; it is 261 in XNU 26 | 260 answered like 261 with `macos12=1`. Both programs run since |
+| log full of "neither clean nor assertion-less" | Monterey's launchd starts everything in the idle band | not printed with `macos12=1` (0021) |
+| WindowServer aborts at its first picture | `WSCompositeDestinationCreateWithIOSurface` refuses the pixel format | `CAEnableIOSurfaceCompression` and `CAEnableFramebufferCompression` off in the global preferences: the next WindowServer drew |
+
+That the refused format was a compressed one is concluded from the last line; the format itself was not read. Both settings were changed together.
+
+New for Monterey in the drivers: the layouts of IOSurface's replies and its calls (PIEMacSurface.cpp), the shorter SwapEnd (PIEMacDisplay.cpp), SkyLight's
+addresses (userland/wsnogpu).
+
+**The image tool is ten times faster:** hfsplus did a seek and a read for each step in the catalogue. The volume is now mapped into memory
+(build/patches/libdmg-hfsplus-mapped-volume.patch). 172461 files in 3.6 minutes. A small test volume differs from the old tool's in as many bytes as two
+runs of the old tool differ from each other (12440); that these are only dates was not checked byte by byte.
+
+**Open:** the wheel after the login. analyticsd stops (libxpc API misuse, `xpc_connection_send_message`). perl is left out of the image and one job asks for it.
+**Not repeated with this kernel: XNU 26.5 (shell, launchd, desktop) and the M8 suite.** The drivers were changed for both systems, so that comes before
+this kernel goes anywhere near the Pi.
+
+Kernel 659f325d... Not on the Pi.

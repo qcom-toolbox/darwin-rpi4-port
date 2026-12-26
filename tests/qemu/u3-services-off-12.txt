@@ -1,0 +1,21 @@
+# XNU 12.6 only: launchd services left out besides those of u3-services-off.txt (label without "com.apple.").
+# Need hardware that is not there
+applecamerad
+awdd                                      usage reports to Apple
+batteryintelligenced
+biokitaggdd
+bnepd                                     Bluetooth network
+nfrestore                                 NFC
+usbd
+wwand                                     mobile network
+driver.eficheck
+driver.ethcheck
+eospreflightagent
+# Cost time and do nothing here
+memoryanalyticsd
+multimodalsearchd
+softwareupdate_firstrun_tasks
+periodic-daily
+periodic-weekly
+periodic-monthly
+emond

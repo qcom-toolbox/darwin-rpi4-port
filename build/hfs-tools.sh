@@ -21,9 +21,12 @@ if [ ! -d "$SRC/.git" ]; then
 fi
 git -C "$SRC" checkout -q "$DMG_COMMIT"
 test "$(git -C "$SRC" rev-parse HEAD)" = "$DMG_COMMIT" || { echo "unexpected commit" >&2; exit 1; }
-# Volumes over 4 GB (M12 U2): the tool multiplied block numbers in 32 bits.
-P=$(cd "$(dirname "$0")" && pwd)/patches/libdmg-hfsplus-64bit-offsets.patch
-patch -d "$SRC" -p1 -s -R --dry-run -f <"$P" >/dev/null 2>&1 || patch -d "$SRC" -p1 -s <"$P"
+# Volumes over 4 GB (M12 U2): the tool multiplied block numbers in 32 bits. And the volume mapped into memory, because
+# with a seek and a read for every step in the catalog a root with 170000 files takes half an hour.
+for n in 64bit-offsets mapped-volume; do
+	P=$(cd "$(dirname "$0")" && pwd)/patches/libdmg-hfsplus-$n.patch
+	patch -d "$SRC" -p1 -s -R --dry-run -f <"$P" >/dev/null 2>&1 || patch -d "$SRC" -p1 -s <"$P"
+done
 
 cmake -S "$SRC" -B "$SRC/build" -DCMAKE_BUILD_TYPE=Release
 cmake --build "$SRC/build" -j"$(nproc)" --target hfsplus
