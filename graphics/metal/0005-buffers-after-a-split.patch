@@ -1,0 +1,108 @@
+What the CPU writes after a pass was split reaches the GPU.
+
+A job can name 64 buffers, so a pass with more than about 30 texts is run as several jobs. The copies of WindowServer's
+buffers were made at the first split and never again. The vertices and their numbers for the later draws were missing: the
+GPU took old data for vertex numbers, and read outside of its memory. Test: tests/metal/labels.m.
+
+--- a/plugin/buffers.inc
++++ b/plugin/buffers.inc
+@@ -584,6 +584,7 @@
+     struct rv_mirror_fetch *fx;
+     NSUInteger nfx, capfx;
+     uint8_t ranged;
++    uint8_t written; /* a job of the pass may have written one of them */
+     uint8_t exact; /* rng of the entries from 'exactFrom' on is what was uploaded, all the pass reads */
+     NSUInteger exactFrom;
+ };
+@@ -641,6 +642,23 @@
+             rv_buf_upload(ms->b[ms->uploaded]);
+     }
+ }
++static void rv_mirror_upload_ranged(struct rv_mirror_set *ms, int ranged, int ordered);
++/* Before the job at a split: what its draws read. The CPU goes on writing to the same buffers for the draws after
++ * it (WindowServer keeps the vertices of a whole frame in one), so the next job's upload starts over. Not if the GPU
++ * writes to them: then they are uploaded once. */
++static void rv_mirror_prepare_split(void *ctx) {
++    struct rv_mirror_set *ms = ctx;
++    if (ms->written) {
++        rv_mirror_prepare_render(ms);
++        return;
++    }
++    rv_mirror_upload_ranged(ms, ms->ranged && !rv_off_word(gIsWindowServer ? "mirrange" : "apprange"), 0);
++    ms->uploaded = ms->nfx = 0;
++    ms->exact = 0;
++    /* what was noted whole may have been noted when it was bound, not for one draw */
++    for (NSUInteger i = 0; ms->ranged && i < ms->n; ++i)
++        if (ms->rng[i].lo || ms->rng[i].hi < ms->b[i]->_length) ms->rng[i] = malum_range_empty();
++}
+ static void rv_mirror_writeback(struct rv_mirror_set *ms) {
+     for (NSUInteger i = 0; i < ms->n; ++i)
+         rv_buf_writeback(ms->b[i]);
+--- a/plugin/app_encoder.inc
++++ b/plugin/app_encoder.inc
+@@ -436,6 +436,7 @@
+             bad = "attachments of different sample counts";
+         if (asamples) samples = asamples;
+     }
++    _mir.written = _mir.n != 0; /* attachments in buffers */
+     /* no attachments: the pass's raster sample count */
+     if (!samples) samples = (uint32_t)rv_msg_u(desc, @selector(defaultRasterSampleCount), 1);
+     pd.samples = samples > 1 ? samples : 1;
+@@ -497,7 +498,7 @@
+         err[0] = 0;
+         _pass = cb && !gIsWindowServer ? mfrp_pass_resume(&pd, &cb->_renderTicket) : NULL;
+         if (!_pass) _pass = mfrp_pass_begin(&pd, err, sizeof(err));
+-        if (_pass) mfrp_pass_set_prepare_split(_pass, rv_mirror_prepare_render, &_mir);
++        if (_pass) mfrp_pass_set_prepare_split(_pass, rv_mirror_prepare_split, &_mir);
+         if (!_pass) {
+             char m[400];
+             snprintf(m, sizeof(m), "render pass: %s", err);
+@@ -1246,7 +1247,7 @@
+         [self rvFail:err];
+         return;
+     }
+-    if (mfrp_pipeline_writes_memory(_st.pipeline)) _passWrites = YES;
++    if (mfrp_pipeline_writes_memory(_st.pipeline)) _passWrites = _mir.written = YES;
+     ++_draws;
+ }
+ - (void)drawPrimitives:(NSUInteger)pt
+@@ -1491,7 +1492,7 @@
+         if (pd.color[i].pixel_format) pd.color[i].load = 1; /* MTLLoadActionLoad */
+     char err[360];
+     _pass = mfrp_pass_begin(&pd, err, sizeof(err));
+-    if (_pass) mfrp_pass_set_prepare_split(_pass, rv_mirror_prepare_render, &_mir);
++    if (_pass) mfrp_pass_set_prepare_split(_pass, rv_mirror_prepare_split, &_mir);
+     if (_pass && _visMode && _nvis) (void)mfrp_pass_count(_pass, _visEntry);
+     if (!_pass) {
+         char m[420];
+--- a/plugin/desktop_air.inc
++++ b/plugin/desktop_air.inc
+@@ -630,7 +630,7 @@
+  * (rv_ws_air_note_draw: binding offsets, reference argument sizes, vertex fetch extents, index
+  * ranges); an indexed draw's vertex extent comes from the indices as uploaded, i.e. exactly the
+  * ones the GPU reads. The rest of a mirror keeps older bytes, which no draw of the pass reads.
+- * Entries uploaded at a split (rv_mirror_prepare_render) were copied whole and stay as they are.
++ * Entries uploaded at a split by rv_mirror_prepare_render were copied whole and stay as they are.
+  * Coherency and lifetime are unchanged: the same mirror, the same wait before the copy, the same
+  * sync after it, still a snapshot of host memory taken when the pass ends.
+  * 'ordered' (an application's pass, asyncpass): a mirror a queued pass still reads keeps the bytes
+@@ -1565,7 +1565,10 @@
+             e->_airMir = (struct rv_mirror_set *)calloc(1, sizeof(struct rv_mirror_set));
+             if (e->_airMir) e->_airMir->ranged = 1;
+         }
+-        if (e->_airMir) mfrp_pass_set_prepare_split(e->_airPass, rv_mirror_prepare_render, e->_airMir);
++        if (e->_airMir) {
++            e->_airMir->written = dst->_parentBuf != nil;
++            mfrp_pass_set_prepare_split(e->_airPass, rv_mirror_prepare_split, e->_airMir);
++        }
+     }
+     if (!mfrp_draw((struct mfrp_pass *)e->_airPass, &st, &dr, err, sizeof(err))) {
+         /* not recorded; the pass's earlier draws stand */
+@@ -1575,6 +1578,7 @@
+     }
+     if (e->_airMir) {
+         rv_ws_air_note_draw(e, w, &st, &dr, &mir, dst, indexed ? (MalumV3DBuffer *)ibObj : nil);
++        if (mfrp_pipeline_writes_memory(st.pipeline)) e->_airMir->written = 1;
+     } else {
+         for (NSUInteger i = 0; i < mir.n; ++i) {
+             mfrp_desktop_barrier();

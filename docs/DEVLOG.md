@@ -1711,3 +1711,50 @@ The clock was right this time, without help.
 | green, bottom left | 131.4, 172.7, 33.8 | 126.5, 166.1, 33.0 | 126.2, 165.9, 32.2 |
 
 The release version (2e9067a3...), run from /tmp: behind 102 of 102, queue, grid_size, mip_views, readers, pressure without a mismatch, picture with its digest 1429ac7e.
+
+## 2026-12-26, 00:29 to 01:05: The whole desktop by the GPU; draws were lost when a pass was split
+
+**First full desktop drawn by the GPU on the real Pi** (plug-in 08bd593d..., after a login with the password): desktop picture, menu bar, Dock, windows with round corners and shadows, About This Mac, Activity Monitor, Terminal, System Settings. **Wrong:** rows of Activity Monitor and System Settings missing, column headings missing.
+
+**What the kernel saw:** jobs stopped for a forbidden memory access while binning, about two per second with Activity Monitor open, more than 1000 in 20 minutes. The GPU was reset each time (50 ms) and all draws of the job were lost. The smallest pass that failed had 29 draws.
+
+**Cause:**
+
+- A job can name 64 buffers. Each text needs two, so a pass with more than about 30 texts is run as several jobs.
+- WindowServer's buffers are in the CPU's memory and are copied to the GPU's. At the first split they were copied and then counted as done. The vertices and vertex numbers for the later draws, which WindowServer writes into the same buffers, were never copied.
+- So the GPU took old bytes as 16-bit vertex numbers. That fits the 762 different addresses: they lie in three ranges of about 3 MB, and 65536 vertices of 48 bytes are 3 MB.
+
+The mistake is also there on a Pi 5, but ProjectMalum's kernel driver lets a job go on after a forbidden read, as Linux does. Ours stops it. That is why it was found here.
+
+**Ruled out first:** the dummy input of programs without inputs (its step is 0), and vertex numbers left over in unused places of the GPU's vectors (tests/metal/stray.m, 16 of 16 right).
+
+**Test without WindowServer:** tests/metal/labels.m draws 8 to 160 texts in a pass and writes the vertices just before each draw. With a buffer of Metal's all are right. With memory of the program's own, the first 33 were right and all others wrong.
+
+**Fix:** graphics/metal/0005-buffers-after-a-split.patch: at a split only what the draws so far read is copied, then the list starts over. Buffers that the GPU itself writes are still copied only once, or its results would be lost (last case of labels.m).
+
+| | Plug-in before | Plug-in now (91bf2033...) |
+|---|---|---|
+| labels | 7 of 19 passes wrong | 55 of 55 right |
+| behind | 102 of 102 | 102 of 102 |
+| queue, grid_size, mip_views, readers, pressure | no mismatch | no mismatch |
+| picture | digest 1429ac7e | digest 1429ac7e |
+
+**Known limit:** a job made at a split runs while the program is still writing its pass. A program that fills a buffer only after the draw that uses it, which Metal allows until the commit, would still get old data. WindowServer does not seem to do that: see below.
+
+**The normal plug-in (91bf2033...) in its place on the Pi's drive**, with the owner's OK, and a new login: all rows, headings and windows are there, also with several windows over one another. **No failed job** in the 6 minutes after WindowServer's start, with Activity Monitor and Safari open and during the measurement below; before it were two per second. Safari shows example.com; its own drawing does not use the GPU yet (macgpu=2, G9).
+
+**Not a fault of the GPU:** the drives M9Root and U2Root have a name but no icon. The kernel names `External.icns` of IOStorageFamily.kext, and that file is not in the folder on the drive. The desktop's widgets are empty placeholders; not looked into.
+
+**Speed: about the same processor time as with the CPU drawing, not less.** The two columns are not quite comparable: with the GPU, Activity Monitor and Safari had open windows and the Pi was in use.
+
+| WindowServer's processor time | Drawn by the CPU (25 December) | Drawn by the GPU |
+|---|---|---|
+| idle | 0.42 s in 11.0 s | 0.59 s in 10.9 s |
+| two apps opened | 12.37 s in 14.6 s | 9.23 s in 17.3 s |
+| idle with both | 1.36 s in 10.9 s | 2.64 s in 11.0 s |
+| ten times from one to the other | 6.45 s in 17.9 s | 7.80 s in 18.9 s |
+| both closed | 2.53 s in 5.4 s | 1.28 s in 5.2 s |
+
+So what is left is mostly not the painting of pixels. Where it goes has to be measured before anything is made faster.
+
+**The GPU from the start:** cmdline.txt on PIBOOT is now `-v macgpu=1` (was `-v`), read back. A start with it has not been tried yet. The automatic way back to the CPU after more than three failed starts in a row stays on.
