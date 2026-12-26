@@ -1888,8 +1888,11 @@ mistakes planted on purpose were all found.
 
 | Test | Result |
 |---|---|
-| kernel 1924de4b...: M8a, M8rw, M8b, M8c | 9, 6, 6, 7 pass |
-| the same, small system: `gpuqueue screens`, new (tests/qemu/G9-input.txt, G9-expected.txt): take a picture, see it, 256 copies into it, give it back; wrong size, wrong number, wrong job refused; `kern.macflip` 0, 1, 2, 7 | 10 of 10 (raspi4b-20261226T192543Z-65137.log) |
+| kernel 006e1ae1..., the one meant for the Pi: M8a, M8rw, M8b, M8c | 9, 6, 6, 7 pass |
+| the same, small system: `gpuqueue screens`, new (tests/qemu/G9-input.txt, G9-expected.txt): take a picture, see it, 256 copies into it, give it back; wrong size, wrong number, wrong job refused; `kern.macflip` 0, 1, 2, 7 | 10 of 10 (raspi4b-20261226T195048Z-90658.log) |
+| the same, XNU, the CPU draws, switch off | the desktop with Dock after 16 minutes, as before (raspi4b-20261226T195417Z-91818.log) |
+| the same desktop, `kern.macflip=2` | what `kern.piescreen` puts together from our list differs from the framebuffer in 281 pixels in the part compared: the pointer, nothing else |
+| then 1, then 0 | no panic; the pointer is in the framebuffer again, the widgets are complete |
 | XNU, the CPU draws, `macflip=2` (kernel 744b8a3b...) | the pointer is in our list and not in the framebuffer; after `kern.macflip=0` it is in the framebuffer again (raspi4b-20261226T184037Z-3862.log) |
 | XNU, dry GPU, `macflip=1` (kernel d3ba0f91...) | 24 minutes through the login to Dock and Finder, no panic, but **not one picture went the direct way**: the five whole pictures right after switching on were still copied, and no others came (raspi4b-20261226T185338Z-21645.log) |
 
@@ -1900,6 +1903,10 @@ does not come as far as the conversion. **That WindowServer's pictures reach the
 
 Found by these runs and corrected: `macflip=1` after `macflip=0` was refused in the dry mode; the boot argument was only obeyed at
 WindowServer's first frame, now when it opens the display; `kern.macflip_info` counts pictures handed out and given back.
+
+**For the Pi** (out/pi-boot-next4): bundle 62e8197e... with kernel 006e1ae1... as xnu-u3.bundle, the kernel that runs now (dbee9722..., bundle
+d3022559...) as xnu-u3-prev.bundle. Copied to /tmp there and compared: the boot partition holds what write.sh expects. **Not written.** No boot
+argument changes, so the Pi would start as before, with the switch off. Then: read `kern.macflip_info`; `kern.macflip=2`; `kern.macflip=1`.
 
 **A cube on the Pi** (kernel dbee9722..., as before; asked for by the owner): tests/metal/cube.m, six Core Animation layers in space, in a
 window. WindowServer turns and draws them, so the GPU does; the program itself has nothing to do. Right in the two pictures of the screen
