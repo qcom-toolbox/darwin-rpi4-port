@@ -1779,3 +1779,20 @@ The kernel took the new length at once. 110.5 GB is the most that is possible be
 **A trap: `fsck_hfs -l` stops all writing to the drive while it runs.** The first time its output went to a file on that same drive: it waited for itself for three minutes, until it was killed. The second time it printed its result and then hung again, probably at its own log file, and could not be killed any more. The Pi was restarted without saving (`reboot -nq`). The journal was replayed: "Removed 1 orphaned / unlinked files and 56 directories". So: do not use `-l` on the running system's drive.
 
 **The start with `macgpu=1` works:** "WindowServer's start 1: it draws with the GPU", 62 s after the kernel's start. Login screen right, no failed job.
+
+## 2026-12-26, 02:14 to 02:38: A login that hung for 20 minutes; 104 files had the wrong owner
+
+**What was seen:** after a restart of WindowServer the login stayed black with a loading ring. New starts of WindowServer did not help, and after the fourth one it drew with the CPU, as intended.
+
+**Cause, step by step:**
+
+- `loginwindow` waited for an answer while writing a log message. The receiver is not syslogd but analyticsd ("message tracer").
+- analyticsd wrote "Home directory is not setup. Waiting to see if it gets repaired..." ten times, once every 10 s, and ended. It had done that 17 times since the start.
+- launchd waits longer and longer before it starts such a service again: at first nothing, after 10 starts 1 minute, then 3.5, then about 10. Who sends it a message meanwhile has to wait. That is why logins soon after a start worked, and this one did not.
+- analyticsd's home, /private/var/db/analyticsd, belonged to root. The images were unpacked from the owner's own XNU as root, and that lost all owners.
+
+**Extent:** in Apple's image 114 entries of the data template belong to a service or group. On the Pi 104 of them belonged to root. So no service with a folder of its own could save anything in it.
+
+**Repair, with the owner's OK:** tools/mac_owners.py makes the list from the image and sets owner and group, nothing else. Now 114 of 114 are right. analyticsd runs for the first time and has written 8.8 MB, and the hanging login went on by itself. The owners from before are in /private/var/root/owners-before-20261226.txt on the Pi.
+
+**To do for new images:** run `mac_owners.py repair` on them too. The QEMU images still have the mistake. Not checked: owners outside of the data template.
