@@ -1,0 +1,593 @@
+// SPDX-License-Identifier: MIT
+// Finished pictures reach the screen without being copied: the GPU writes them where the Pi 4's display hardware (HVS 5, the
+// "hardware video scaler") reads them, and the pointer is a layer of its own there. Off until asked for: boot argument or
+// sysctl kern.macflip. NOT FINISHED: not in the build, never compiled or run; what is missing is in docs/DEVLOG.md, 2026-12-26, 02:40.
+//
+// The HVS puts each line of the screen together from a list of layers, in a memory of its own. The firmware has made one
+// for its framebuffer. This code leaves that one alone and writes others behind it: the firmware's own entry with another
+// address, and one for the pointer. At the start of a frame the HVS goes over to the list that its head register names, so
+// a picture is never seen half. Registers and layout of the lists: Linux, drivers/gpu/drm/vc4 (vc4_regs.h, vc4_plane.c).
+// When a picture may be shown, and what the calls mean: ProjectMalum, display_bcm2712.cpp, Copyright (c) 2026 cam396 (MIT).
+#include <IOKit/IODeviceTreeSupport.h>
+#include <IOKit/IOLib.h>
+#include <IOKit/IOMemoryDescriptor.h>
+#include <IOKit/IOService.h>
+#include <kern/clock.h>
+#include <pexpert/pexpert.h>
+#include <sys/proc.h>
+#include <sys/sysctl.h>
+#include "PIEMacSurface.h"
+
+namespace {
+
+enum : uint32_t {
+	kHead = 0x20, kActive = 0x30, kControl = 0x40, kStatus = 0x48, kChannelStride = 0x10,           // registers, one set for each output
+	kList = 0x4000, kListWords = 4096, kChannels = 3,
+	kEnabled = 1u << 31, kReset = 1u << 30,                                                         // of the control register
+	kEnd = 1u << 31, kValid = 1u << 30, kUnity = 1u << 15, kFormat = 31, kRGBA8888 = 7,             // of the first word of a layer
+	kPremultiplied = 1u << 29 | 0xfffu << 4,                                                        // of its third
+	kContext = 0xc0c0c0c0,                                                                          // the HVS writes there itself
+	kLayerWords = 8,                                // control, position, blending, size, context, address, context, bytes per row
+	kOurs = 3584, kLists = 8, kWords = 32,          // our lists, near the end of that memory
+	kScreens = 3, kPointers = 4, kPointerSide = 512, kPointerRow = kPointerSide * 4, kPointerBytes = kPointerRow * kPointerSide,
+	kHoldUs = 100000,                               // a picture that is never asked for is in the way this long
+};
+enum State : uint8_t { kNothing, kDrawing, kGiven };
+
+struct List {
+	int screen, pointer;                            // which of our memory it reads; -1: the firmware's, none
+};
+
+struct Scanout {
+	IOLock               *lock;
+	bool                  on, direct, lost, dry;
+	volatile uint32_t    *hvs;
+	uint32_t              channel, firmware, layer[kLayerWords], before[kLists * kWords];
+	uint32_t              width, height, pitch;
+	uint64_t              pool, screenBytes, bus;   // bus: what the HVS adds to an address
+	IOMemoryDescriptor   *memory[kScreens];
+	IOMemoryMap          *maps[kScreens], *pointerMap;
+	List                  lists[kLists];
+	uint64_t              used[kScreens];
+	// what is to be seen
+	int                   screen, pointer;
+	int32_t               x, y, w, h;
+	uint32_t              shown;                    // the surface whose picture that is, if it came this way
+	// the picture that is on its way
+	State                 state;
+	bool                  asked, over;              // WindowServer wants it on the screen; the GPU is done with it
+	uint32_t              surface, index;
+	uint64_t              job, since;
+	uint64_t              flips, moves, late, dropped, failed, taken;
+} s;
+
+uint32_t
+read(uint32_t reg)
+{
+	return s.hvs[reg / 4];
+}
+
+uint64_t
+now()                   // in microseconds
+{
+	uint64_t ns;
+	absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+	return ns / 1000;
+}
+
+uint32_t
+listAt(uint32_t reg)    // the word at which the list begins that the register names
+{
+	return read(reg + 4 * s.channel) & (kListWords - 1);
+}
+
+int
+oursAt(uint32_t word)
+{
+	return word >= kOurs && word < kOurs + kLists * kWords ? int((word - kOurs) / kWords) : -1;
+}
+
+// Which of our lists, pictures and pointers the hardware reads now or from the next frame on.
+struct Busy {
+	uint32_t lists, screens, pointers;
+	Busy() : lists(0), screens(0), pointers(0) {
+		for (uint32_t reg : {uint32_t(kActive), uint32_t(kHead), uint32_t(kActive)}) {          // twice: it may change in between
+			int l = oursAt(listAt(reg));
+			if (l >= 0) {
+				lists |= 1u << l;
+				screens |= s.lists[l].screen >= 0 ? 1u << s.lists[l].screen : 0;
+				pointers |= s.lists[l].pointer >= 0 ? 1u << s.lists[l].pointer : 0;
+			}
+		}
+	}
+};
+
+// Shows s.screen and s.pointer from the next frame on.
+void
+arm()
+{
+	const Busy busy;
+	uint32_t words[2 * kLayerWords + 1], count = kLayerWords;
+	int l = 0;
+	while (busy.lists >> l & 1) {
+		l++;                                    // two at most are busy
+	}
+	memcpy(words, s.layer, sizeof(s.layer));
+	words[4] = words[6] = kContext;
+	if (s.screen >= 0) {
+		words[5] = uint32_t(s.bus + s.pool + uint64_t(s.screen) * s.screenBytes);
+		words[7] = (words[7] & ~0xffffu) | s.pitch;
+	}
+	if (s.pointer >= 0) {
+		uint32_t *p = words + count;
+		p[0] = s.layer[0];                      // same format, not scaled
+		p[1] = s.layer[1] + (uint32_t(s.y) << 16 | uint32_t(s.x));
+		p[2] = kPremultiplied;
+		p[3] = uint32_t(s.h) << 16 | uint32_t(s.w);
+		p[4] = p[6] = kContext;
+		p[5] = uint32_t(s.bus + s.pool + kScreens * s.screenBytes + uint64_t(s.pointer) * kPointerBytes);
+		p[7] = kPointerRow;
+		count += kLayerWords;
+	}
+	words[count++] = kEnd;
+	volatile uint32_t *to = s.hvs + kList / 4 + kOurs + uint32_t(l) * kWords;
+	for (uint32_t i = 0; i < count; i++) {
+		to[i] = words[i];
+	}
+	if (oursAt(listAt(kHead)) < 0) {
+		s.taken++;                              // at first; later: the firmware had something to show
+	}
+	s.lists[l] = {s.screen, s.pointer};
+	__builtin_arm_dsb(0xf);                         // the picture, the list, then its number
+	s.hvs[(kHead + 4 * s.channel) / 4] = kOurs + uint32_t(l) * kWords;
+	__builtin_arm_dsb(0xf);
+	if (s.dry) {
+		s.hvs[(kActive + 4 * s.channel) / 4] = kOurs + uint32_t(l) * kWords;
+	}
+}
+
+// The picture on its way is asked for, and the GPU is done with it.
+void
+showGiven()
+{
+	s.state = kNothing;
+	s.screen = int(s.index);
+	s.shown = s.surface;
+	s.used[s.index] = ++s.flips;
+	arm();
+}
+
+bool
+isLayer(const uint32_t *w, uint32_t width, uint32_t height, uint64_t framebuffer)
+{
+	return (w[0] & (kEnd | kValid | kUnity | kFormat)) == (kValid | kUnity | kRGBA8888) && (w[0] >> 24 & 63) == kLayerWords &&
+	    (w[3] & 0x1fff) == width && (w[3] >> 16 & 0x1fff) == height && !((w[5] ^ framebuffer) & 0x3fffffff);
+}
+
+// The registers. Reading them is all this does.
+bool
+map()
+{
+	uint32_t off = 0;
+	if (s.hvs) {
+		return true;
+	}
+	if (PE_parse_boot_argn("macflipdry", &off, sizeof(off)) && off) {       // to try the code without the hardware
+		s.dry = true;
+		s.hvs = static_cast<volatile uint32_t *>(IOMallocZeroData(0x8000));
+		return s.hvs != nullptr;
+	}
+	IOService *device = IOService::copyMatchingService(IOService::nameMatching("brcm,bcm2711-hvs"));
+	IOMemoryMap *registers = device ? device->mapDeviceMemoryWithIndex(0, kIOMapInhibitCache) : nullptr;
+	OSSafeReleaseNULL(device);
+	if (!registers || registers->getLength() < 0x8000) {
+		OSSafeReleaseNULL(registers);
+		return false;
+	}
+	s.hvs = reinterpret_cast<volatile uint32_t *>(registers->getVirtualAddress());         // for good
+	return true;
+}
+
+// The output that shows the firmware's framebuffer, and the entry for it.
+bool
+findLayer(uint64_t framebuffer)
+{
+	for (uint32_t c = 0; c < kChannels; c++) {
+		if ((read(kControl + c * kChannelStride) & (kEnabled | kReset)) != kEnabled) {
+			continue;
+		}
+		uint32_t at = read(kActive + 4 * c) & (kListWords - 1), first = at;
+		for (unsigned i = 0; i < 16 && at + kLayerWords < kListWords; i++) {
+			uint32_t w[kLayerWords];
+			for (uint32_t k = 0; k < kLayerWords; k++) {
+				w[k] = read(kList + 4 * (at + k));
+			}
+			if (isLayer(w, s.width, s.height, framebuffer) && (first + 64 <= kOurs || first >= kOurs + kLists * kWords)) {
+				s.channel = c;
+				s.firmware = first;
+				memcpy(s.layer, w, sizeof(w));
+				s.bus = w[5] & 0xc0000000;
+				return true;
+			}
+			if (w[0] & kEnd || !(w[0] >> 24 & 63)) {
+				break;
+			}
+			at += w[0] >> 24 & 63;
+		}
+	}
+	return false;
+}
+
+// Memory that the display can reach: American Pi(e) has set it aside.
+bool
+prepareMemory()
+{
+	if (s.pointerMap) {
+		return true;
+	}
+	uint64_t range[2] = {};
+	IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
+	OSData *data = chosen ? OSDynamicCast(OSData, chosen->getProperty("pieboot,display-pool")) : nullptr;
+	if (data && data->getLength() >= sizeof(range)) {
+		memcpy(range, data->getBytesNoCopy(), sizeof(range));
+	}
+	OSSafeReleaseNULL(chosen);
+	s.screenBytes = (uint64_t(s.pitch) * s.height + 0xfffff) & ~0xfffffull;
+	if (range[1] < kScreens * s.screenBytes + kPointers * kPointerBytes || range[0] + range[1] > 1u << 30) {
+		IOLog("PIEScanout: no memory set aside for the display\n");
+		return false;
+	}
+	s.pool = range[0];
+	for (unsigned i = 0; i < kScreens; i++) {
+		s.memory[i] = IOMemoryDescriptor::withPhysicalAddress(s.pool + i * s.screenBytes, s.screenBytes, kIODirectionInOut);
+		s.maps[i] = s.memory[i] && s.memory[i]->prepare() == kIOReturnSuccess ? s.memory[i]->map(kIOMapWriteCombineCache) : nullptr;
+		if (!s.maps[i]) {
+			return false;
+		}
+		bzero(reinterpret_cast<void *>(s.maps[i]->getVirtualAddress()), s.screenBytes);
+	}
+	IOMemoryDescriptor *m = IOMemoryDescriptor::withPhysicalAddress(s.pool + kScreens * s.screenBytes, kPointers * kPointerBytes, kIODirectionInOut);
+	s.pointerMap = m ? m->map(kIOMapWriteCombineCache) : nullptr;
+	OSSafeReleaseNULL(m);
+	return s.pointerMap != nullptr;
+}
+
+struct Locked {
+	Locked() { IOLockLock(s.lock); }
+	~Locked() { IOLockUnlock(s.lock); }
+};
+
+} // namespace
+
+void
+PIEScanoutInit(uint32_t width, uint32_t height, uint32_t pitch)
+{
+	s.lock = IOLockAlloc();
+	s.width = width;
+	s.height = height;
+	s.pitch = pitch;
+	s.screen = s.pointer = -1;
+}
+
+// mode 1: finished pictures and the pointer; 2: only the pointer; 0: back to what the firmware shows.
+bool
+PIEScanoutSwitch(int mode, uint64_t framebuffer)
+{
+	Locked l;
+	if (mode && !s.on) {
+		if (s.width > 4095 || s.pitch > 0xffff || !map()) {
+			IOLog("PIEScanout: no display hardware\n");
+			return false;
+		}
+		if (s.dry && !read(kControl)) {
+			const uint32_t layer[] = {kValid | kLayerWords << 24 | 2 << 13 | kUnity | kRGBA8888, 0, kEnd >> 1 | 0xfff0, s.height << 16 | s.width,
+			    kContext, uint32_t(framebuffer) | 0xc0000000, kContext, s.pitch, kEnd};
+			for (uint32_t i = 0; i < 9; i++) {
+				s.hvs[kList / 4 + 64 + i] = layer[i];
+			}
+			s.hvs[kHead / 4] = s.hvs[kActive / 4] = 64;
+			s.hvs[kControl / 4] = kEnabled;
+		}
+		if (!findLayer(framebuffer)) {
+			IOLog("PIEScanout: the framebuffer is not a plain layer of the display: sysctl kern.macflip_info\n");
+			return false;
+		}
+		if (!prepareMemory()) {
+			return false;
+		}
+		for (uint32_t i = 0; i < kLists * kWords; i++) {
+			s.before[i] = read(kList + 4 * (kOurs + i));
+		}
+		s.on = s.lost = true;
+		s.screen = s.pointer = -1;
+		s.state = kNothing;
+		s.shown = 0;
+		arm();
+		IOLog("PIEScanout: output %u, layer %08x %08x %08x %08x %08x %08x\n", s.channel, s.layer[0], s.layer[1], s.layer[2], s.layer[3],
+		    s.layer[5], s.layer[7]);
+	} else if (!mode && s.on) {
+		s.on = false;
+		s.state = kNothing;
+		s.hvs[(kHead + 4 * s.channel) / 4] = s.firmware;
+		__builtin_arm_dsb(0xf);
+		for (unsigned i = 0; i < 100 && oursAt(listAt(kActive)) >= 0 && !s.dry; i++) {
+			IOSleep(1);
+		}
+		for (uint32_t i = 0; i < kLists * kWords; i++) {
+			s.hvs[kList / 4 + kOurs + i] = s.before[i];
+		}
+	}
+	s.direct = mode == 1;
+	return true;
+}
+
+bool
+PIEScanoutOn(bool *direct)
+{
+	if (direct) {
+		*direct = s.on && s.direct;
+	}
+	return s.on;
+}
+
+IOMemoryDescriptor *
+PIEScanoutMemory(unsigned index)
+{
+	return index < kScreens ? s.memory[index] : nullptr;
+}
+
+// What is on the screen now, without the pointer; nullptr: what is in the firmware's framebuffer.
+const void *
+PIEScanoutPicture()
+{
+	int i = s.on ? s.screen : -1;
+	return i >= 0 ? reinterpret_cast<const void *>(s.maps[i]->getVirtualAddress()) : nullptr;
+}
+
+#pragma mark For the GPU's driver
+
+// The job that has to be over before there is room for the next picture; 0: none.
+uint64_t
+PIEScanoutPending()
+{
+	Locked l;
+	return s.on && s.state == kGiven && s.asked && !s.over ? s.job : 0;
+}
+
+// Memory for the next picture of a surface. lost: what is in it cannot be relied on.
+IOReturn
+PIEScanoutTake(uint32_t surface, uint32_t width, uint32_t height, uint32_t pitch, unsigned &index, bool &lost)
+{
+	Locked l;
+	if (!s.on || !s.direct || !surface || width != s.width || height != s.height || pitch != s.pitch) {
+		return kIOReturnUnsupported;
+	}
+	if (s.state != kNothing && now() - s.since < kHoldUs && (s.surface != surface || (s.asked && s.state == kGiven))) {
+		s.late++;
+		return kIOReturnBusy;
+	}
+	s.dropped += s.state != kNothing;
+	const Busy busy;
+	int best = -1;
+	for (int i = 0; i < int(kScreens); i++) {       // the one shown last: least has changed since
+		if (!(busy.screens >> i & 1) && i != s.screen && (best < 0 || s.used[i] > s.used[best])) {
+			best = i;
+		}
+	}
+	if (best < 0) {                                 // the frame before is still being read, and another one waits
+		s.state = kNothing;
+		s.late++;
+		return kIOReturnBusy;
+	}
+	s.state = kDrawing;
+	s.asked = s.over = false;
+	s.surface = surface;
+	s.index = index = unsigned(best);
+	s.since = now();
+	s.job = 0;
+	lost = s.lost;
+	s.lost = false;
+	return kIOReturnSuccess;
+}
+
+// It is drawn, or will be when the job is over. over: it is already.
+bool
+PIEScanoutGive(uint32_t surface, unsigned index, bool drawn, uint64_t job, bool over)
+{
+	Locked l;
+	if (s.state != kDrawing || s.surface != surface || s.index != index || !drawn) {
+		if (s.state == kDrawing && s.surface == surface) {
+			s.state = kNothing;
+		}
+		s.lost = true;
+		return !drawn;
+	}
+	s.state = kGiven;
+	s.job = job;
+	s.over = over;
+	s.since = now();
+	if (s.asked && over) {
+		showGiven();
+	}
+	return true;
+}
+
+// The surface has a new picture somewhere else.
+void
+PIEScanoutForget(uint32_t surface)
+{
+	if (!s.on) {
+		return;
+	}
+	Locked l;
+	if (s.surface == surface) {
+		s.state = kNothing;
+	}
+	s.shown = s.shown == surface ? 0 : s.shown;
+}
+
+void
+PIEScanoutLeave()
+{
+	if (!s.on) {
+		return;
+	}
+	Locked l;
+	s.state = kNothing;
+	s.shown = 0;
+	s.lost = true;
+}
+
+void
+PIEScanoutJobDone(uint64_t job, bool good)
+{
+	if (!s.on) {
+		return;
+	}
+	Locked l;
+	if (!good) {
+		s.lost = true;                          // whatever it was to draw
+	}
+	if (s.state != kGiven || s.job != job) {
+		return;
+	}
+	s.over = true;
+	if (!good) {
+		s.failed++;
+		s.state = kNothing;                     // the screen keeps the picture before
+	} else if (s.asked) {
+		showGiven();
+	}
+}
+
+#pragma mark For the display
+
+// WindowServer wants to see this surface. True: its picture is on the screen, or will be when the GPU is done.
+bool
+PIEScanoutSwap(uint32_t surface)
+{
+	Locked l;
+	if (!s.on || !s.direct) {
+		return false;
+	}
+	if (s.state != kNothing && s.surface == surface) {
+		s.asked = true;
+		if (s.state == kGiven && s.over) {
+			showGiven();
+		}
+		return true;
+	}
+	if (s.shown == surface && s.screen >= 0) {
+		return true;
+	}
+	if (s.state == kGiven && s.asked) {             // older than what comes now
+		s.state = kNothing;
+		s.dropped++;
+	}
+	return false;
+}
+
+// The picture is in the firmware's framebuffer this time.
+void
+PIEScanoutFirmware()
+{
+	Locked l;
+	if (s.on && s.screen >= 0) {
+		s.screen = -1;
+		s.shown = 0;
+		arm();
+	}
+}
+
+// pixels: w * h premultiplied BGRA, if they are new; nullptr: only the place is. w 0: no pointer.
+void
+PIEScanoutPointer(const uint32_t *pixels, int32_t x, int32_t y, int32_t w, int32_t h)
+{
+	Locked l;
+	if (!s.on) {
+		return;
+	}
+	const uint32_t side = kPointerSide;
+	int32_t columns = MIN(w, int32_t(side)), rows = MIN(h, int32_t(side));
+	if (columns <= 0 || rows <= 0) {
+		if (s.pointer < 0) {
+			return;
+		}
+		s.pointer = -1;
+	} else {
+		if (pixels) {
+			const Busy busy;
+			int p = 0;
+			while (busy.pointers >> p & 1) {
+				p++;                    // two at most are busy
+			}
+			uint8_t *to = reinterpret_cast<uint8_t *>(s.pointerMap->getVirtualAddress()) + uint32_t(p) * kPointerBytes;
+			for (int32_t r = 0; r < rows; r++) {
+				bcopy(pixels + size_t(r) * size_t(w), to + uint32_t(r) * kPointerRow, size_t(columns) * 4);
+			}
+			s.pointer = p;
+		} else if (s.pointer < 0 || (s.x == x && s.y == y && s.w == columns && s.h == rows)) {
+			return;
+		}
+		s.x = x;
+		s.y = y;
+		s.w = columns;
+		s.h = rows;
+	}
+	s.moves++;
+	arm();
+}
+
+#pragma mark What it looks like
+
+static int
+macflipInfo SYSCTL_HANDLER_ARGS
+{
+	if (proc_suser(req->p)) {
+		return EPERM;
+	}
+	const size_t size = 6000;
+	size_t n = 0;
+	char *text = static_cast<char *>(IOMallocZeroData(size));
+	if (!text || !s.lock) {
+		return ENXIO;
+	}
+	auto say = [&](const char *format, auto... values) {
+		n += n < size ? size_t(scnprintf(text + n, size - n, format, values...)) : 0;
+	};
+	IOLockLock(s.lock);
+	if (map()) {
+		for (uint32_t r = 0; r < 0x80; r += 4) {
+			say("%s%08x", r % 32 ? " " : r ? "\n" : "", read(r));
+		}
+		for (uint32_t c = 0; c < kChannels; c++) {
+			uint32_t at = read(kActive + 4 * c) & (kListWords - 1);
+			say("\noutput %u: control %08x, status %08x, list at %u, next %u", c, read(kControl + c * kChannelStride), read(kStatus + c * kChannelStride),
+			    at, read(kHead + 4 * c) & (kListWords - 1));
+			for (unsigned i = 0; i < 6 && at + 32 < kListWords && read(kControl + c * kChannelStride) & kEnabled; i++) {
+				uint32_t w = read(kList + 4 * at), words = w & kEnd ? 1 : w >> 24 & 63;
+				say("\n ");
+				for (uint32_t k = 0; k < words && k < 32; k++) {
+					say(" %08x", read(kList + 4 * (at + k)));
+				}
+				if (w & kEnd || !words) {
+					break;
+				}
+				at += words;
+			}
+		}
+		uint32_t some = 0;
+		for (uint32_t i = 0; i < kLists * kWords; i++) {
+			some += read(kList + 4 * (kOurs + i)) != 0;
+		}
+		say("\nour place: %u of %u words are not 0", some, uint32_t(kLists * kWords));
+	}
+	say("\non %d, direct %d, screen %d, pointer %d at %d,%d %dx%d, state %d; pictures %llu, pointer %llu, late %llu, dropped %llu, failed %llu, lists taken %llu\n",
+	    s.on, s.direct, s.screen, s.pointer, s.x, s.y, s.w, s.h, int(s.state), s.flips, s.moves, s.late, s.dropped, s.failed, s.taken);
+	IOLockUnlock(s.lock);
+	int error = SYSCTL_OUT(req, text, n + 1);
+	IOFreeData(text, size);
+	return error;
+}
+SYSCTL_PROC(_kern, OID_AUTO, macflip_info, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, nullptr, 0, macflipInfo, "A",
+    "the display hardware's lists, and the pictures shown without a copy");

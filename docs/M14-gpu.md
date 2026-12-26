@@ -57,7 +57,7 @@ Each step is tested before the next one starts. "Pi" steps need the real board.
 | G6 | Mesa 26.3.2 and LLVM built for XNU; the plug-in with 4.2's packets. **Built and running on the Pi, 2026-12-25** | PC: the desktop's shaders compile for 4.2 (**251 of 271, 2026-12-25**, `graphics/build.sh air`) |
 | G7 | The plug-in in a test program. **Passed on the Pi, 2026-12-25: 6 of 7 tests of ProjectMalum and a picture; the 7th needs instructions that 4.2 does not have** | Pi: clear, triangle, texture, blur, compute through Metal |
 | G8 | WindowServer on the GPU; `wsnogpu` stays as the way back. **On the real Pi, 2026-12-26: login screen and desktop are drawn by the GPU, no job failed. The processor load is about the same as before. `macgpu=1` is in the boot line, and a start with it works** | Pi: desktop, processor load before and after |
-| G9 | Programs, then speed | Pi |
+| G9 | Speed, then programs (order changed by the owner, 2026-12-26). **Begun: GPU memory is used again; 20 to 30 frames per second in simple animations. Next: direct display (DEVLOG, 2026-12-26, 02:40)** | Pi: `tests/metal/anim.m`, processor time |
 
 ## How XNU gets to the GPU (G8)
 

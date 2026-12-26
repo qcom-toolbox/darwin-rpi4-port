@@ -1795,4 +1795,45 @@ The kernel took the new length at once. 110.5 GB is the most that is possible be
 
 **Repair, with the owner's OK:** tools/mac_owners.py makes the list from the image and sets owner and group, nothing else. Now 114 of 114 are right. analyticsd runs for the first time and has written 8.8 MB, and the hanging login went on by itself. The owners from before are in /private/var/root/owners-before-20261226.txt on the Pi.
 
-**To do for new images:** run `mac_owners.py repair` on them too. The QEMU images still have the mistake. Not checked: owners outside of the data template.
+**To do for new images:** run `mac_owners.py repair` on them too. The QEMU images still have the mistake. Outside of the data template 13 of 36 entries differ from Apple's image (the uucp programs, the group of launchd's lists, the mode of /Applications and /cores); they were left as they are.
+
+## 2026-12-26, 02:40 to 02:55: The new plug-in measured; direct display begun
+
+**The plug-in 591b85ba (patches 0001 to 0008, runtime/0001) is on the Pi.** Login screen and desktop look right, no job failed since it is in use.
+
+**WindowServer's processor time in seconds, same steps (bench.sh).** The old plug-in was measured on a calm desktop, the new one 2 and 3 minutes after a login (load 34 and 12), so the columns can only be compared roughly:
+
+| Step | Old plug-in | New, first run | New, second run |
+|---|---|---|---|
+| idle, 11 s | 0.59 | 3.74 | 1.48 |
+| two apps open | 8.96 | 11.13 | 12.15 |
+| idle with the apps | 2.11 | 1.18 | 0.95 |
+| windows to and fro | 7.71 | 5.36 | 5.63 |
+| apps closed | 1.30 | 2.54 | 2.54 |
+
+Changing between windows takes about 30 % less. The other rows say nothing yet: to be repeated on a calm desktop.
+
+**Frames per second (fps.sh, tests/metal/anim.m), new plug-in only; there are no numbers for the old one:**
+
+| Animation | Frames per second | WindowServer |
+|---|---|---|
+| small, 100 lines | 30.0 | 12 % of a processor |
+| big, 400 lines | 30.0 | 17 % |
+| glass, 400 lines | 30.0 | 13 % |
+| fade, 700 lines | 20.0 | 17 % |
+
+30 and 20 are 60 divided by 2 and by 3. **Why is open.** WindowServer's main thread waits for its timer 58 % of the time (sample, small animation); that it waits for the GPU is not shown.
+
+**Profile during the small animation:** 39 % of WindowServer's processor time is our display driver's swap, although only 100 lines change. Each frame compares the whole picture of 8 MB with a kept copy.
+
+**Direct display, begun:** the GPU writes the finished picture where the display hardware (HVS) reads it, and the pointer becomes a layer of the hardware. The plug-in can do that already (MALUM_DIRECT_SCANOUT, from the Pi 5); our kernel does not answer those calls. On the Pi, American Pi(e)'s 96 MB for the display at 0x800000 are there and unused, and so is the node hvs@F00000.
+
+xnu/graphics/PIEMacScanout.cpp is a first version. **It is not in the build and was never compiled or run.** Still missing:
+
+1. PIEV3D.cpp: call 9 (size of the display), call 21 (take, give, give up, which display), memory types 0xFB00 to 0xFB02 mapped write-combined, buffers that need no cache cleaning, PIEScanoutJobDone after each job, PIEScanoutForget in call 20, PIEScanoutLeave.
+2. PIEMacDisplay.cpp: PIEScanoutInit at the start, swap() without a copy if PIEScanoutSwap says so, pointer to PIEScanoutPointer, show() without the pointer then, sysctl and boot argument kern.macflip.
+3. kern.piescreen has to read PIEScanoutPicture(), otherwise screenshots show an old picture.
+4. The file in files.arm64 (a new patch 0020), patches 0011 and 0014 made anew.
+5. QEMU has no HVS: `macflipdry=1` tries the code there. Then on the Pi: first only read `kern.macflip_info`, then kern.macflip=2 (pointer), then 1.
+
+A new kernel on the Pi and the restart for it need the owner's OK.
