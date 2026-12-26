@@ -1898,8 +1898,8 @@ mistakes planted on purpose were all found.
 
 Why no picture goes the direct way there (kernel 006e1ae1..., which prints the first calls about the display;
 raspi4b-20261226T193714Z-83559.log): the plug-in asks for the display's size, gets it and maps the memory. After that it neither asks for a
-direct picture (call 21) nor hands over a converted one (call 20, the way used until now). So with a GPU that draws nothing, WindowServer
-does not come as far as the conversion. **That WindowServer's pictures reach the screen this way can only be tested on the Pi.**
+direct picture (call 21) nor hands over a converted one (call 20). I took this for an effect of the GPU that draws nothing. **That was wrong:
+it is the same on the Pi, see the next entry.** **That WindowServer's pictures reach the screen this way can only be tested on the Pi.**
 
 Found by these runs and corrected: `macflip=1` after `macflip=0` was refused in the dry mode; the boot argument was only obeyed at
 WindowServer's first frame, now when it opens the display; `kern.macflip_info` counts pictures handed out and given back.
@@ -1912,3 +1912,44 @@ argument changes, so the Pi would start as before, with the switch off. Then: re
 window. WindowServer turns and draws them, so the GPU does; the program itself has nothing to do. Right in the two pictures of the screen
 that show it, no failed job. **21.2 frames per second** over 3.1 s, longest gap 170 ms, WindowServer 72 % of a processor; the owner was moving windows at
 the time. A comparison for direct display later.
+
+## 2026-12-26, night: Direct display on the Pi: the hardware takes our lists and shows the pointer; the pictures do not come that way
+
+With the owner's OK the new kernel (006e1ae1...) was written to the boot partition, read back, and the Pi restarted. xnu-u3-prev.bundle is
+the kernel from before (dbee9722...). It starts as before, with the switch off, and draws with the GPU.
+
+**The registers are as assumed** (`kern.macflip_info`, read before anything was switched on): output 1 is in use, 1920x1080, with one layer,
+not scaled, that reads the firmware's framebuffer: `4800d807 00000000 4000fff0 04380780 ........ fe2fe000 ........ 00001e00`, list at word 1636.
+Our place from word 3584 was not empty (256 of 256 words). The firmware's list did not move in five looks over 10 seconds; the driver
+keeps the old words and puts them back.
+
+| Switch | Result on the Pi |
+|---|---|
+| `kern.macflip=2`, the pointer | the display goes over to our list at once (3584). The list has two layers, the framebuffer and the pointer. 668 changes of the pointer while the owner logged in and worked, none late, none failed. `kern.piescreen` shows the desktop and the pointer |
+| 0, 2, 0, 2 ... | our list was taken 8 times and given back 8 times, no error |
+| `kern.macflip=1`, pictures too | the desktop stays right, but **no picture is handed out** (0): every frame is still copied |
+
+What the screen itself shows cannot be read back; `kern.piescreen` puts together what the list names. Only the owner sees the screen.
+
+**Why no picture comes that way: a wrong assumption of mine.** The plug-in asks for display memory only when it converts a picture of half floats.
+WindowServer on the Pi has two buffers of 8112 KB (`vmmap`), which is 1920x1080 with 4 bytes per pixel, and none of the 16208 KB that half
+floats would need. It draws in a size the display can read, so there is nothing to convert, and calls 20 and 21 never came. docs/M14-gpu.md
+said half floats; corrected. Which of the 4-byte formats it is has not been looked at.
+
+**Measured with the cube** (kernel 006e1ae1..., calm desktop, only frames with a new picture counted, 3 s each):
+
+| `kern.macflip` | Frames per second | Longest gap | WindowServer |
+|---|---|---|---|
+| 0 | 22.6 | 149 ms | 64 % of a processor |
+| 2 | 21.8 | 179 ms | 62 % |
+| 0 | 21.3 | 154 ms | 63 % |
+| 2 | 22.7 | 184 ms | 64 % |
+
+No difference with the pointer at rest, as expected. How it feels when the pointer moves was not measured.
+
+**What there is to gain** (`kern.pieprof`, 4 s with the cube): **54 % of WindowServer's processor time is our display driver** (comparing with
+the kept copy, copying, writing the framebuffer). The four cores together were idle for 58 % of the time, so it is open whether the frame rate rises too.
+
+**Next:** the display should read WindowServer's own two buffers. PIEMacSurface.cpp allocates them, so it can take them from the memory
+that the HVS reaches (American Pi(e)'s 96 MB). Then a swap only names the other buffer in the list. To solve: the picture may be shown only
+when the GPU is done with it, and WindowServer may get the old buffer back only when the display has left it. The switch stays off until then.

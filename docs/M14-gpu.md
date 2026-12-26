@@ -57,7 +57,7 @@ Each step is tested before the next one starts. "Pi" steps need the real board.
 | G6 | Mesa 26.3.2 and LLVM built for XNU; the plug-in with 4.2's packets. **Built and running on the Pi, 2026-12-25** | PC: the desktop's shaders compile for 4.2 (**251 of 271, 2026-12-25**, `graphics/build.sh air`) |
 | G7 | The plug-in in a test program. **Passed on the Pi, 2026-12-25: 6 of 7 tests of ProjectMalum and a picture; the 7th needs instructions that 4.2 does not have** | Pi: clear, triangle, texture, blur, compute through Metal |
 | G8 | WindowServer on the GPU; `wsnogpu` stays as the way back. **On the real Pi, 2026-12-26: login screen and desktop are drawn by the GPU, no job failed. The processor load is about the same as before. `macgpu=1` is in the boot line, and a start with it works** | Pi: desktop, processor load before and after |
-| G9 | Speed, then programs (order changed by the owner, 2026-12-26). **Begun: GPU memory is used again; 20 to 30 frames per second in simple animations. Direct display (`kern.macflip`) is written and tried in QEMU, not yet on the Pi (DEVLOG, 2026-12-26, evening)** | Pi: `tests/metal/anim.m`, processor time |
+| G9 | Speed, then programs (order changed by the owner, 2026-12-26). **Begun: GPU memory is used again; 20 to 30 frames per second in simple animations. Direct display (`kern.macflip`) on the Pi: the pointer works, the pictures are still copied, because WindowServer's are not half floats (DEVLOG, 2026-12-26, night)** | Pi: `tests/metal/anim.m`, processor time |
 
 ## How XNU gets to the GPU (G8)
 
@@ -72,9 +72,9 @@ kernel service.
 3. Metal loads the plug-in and gives it the service. WindowServer is an arm64e program, so the file has two parts
    (graphics/metal/universal.py).
 4. The plug-in opens the driver. Root and WindowServer may, others only with `macgpu=2`.
-5. WindowServer draws each picture into a surface of half floats. The plug-in has the GPU convert it into a buffer in the
-   screen's format and tells the driver (call 20). The display driver copies from there, only the lines that changed. For a
-   surface already in that format it takes the surface itself. The CPU's caches are dropped before.
+5. WindowServer draws into two surfaces of the screen's size with 4 bytes per pixel (seen on the Pi, 2026-12-26). The display
+   driver copies from there, only the lines that changed. The CPU's caches are dropped before. The plug-in could also convert
+   surfaces of half floats and hand them over (calls 20 and 21); that has not been seen to happen.
 
 **The way back to the CPU:** `userland/wsnogpu`, which is loaded into WindowServer, asks the kernel. The answer is "CPU"
 without `macgpu`, without the plug-in, when the GPU cannot be switched on, and at the fourth start in a row of which none
