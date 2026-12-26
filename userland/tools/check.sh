@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # Build the tools and check what every binary links: libSystem, plus (M8d) only port libraries
 # that our from-source builds provide in out/ports-root (build/ports.sh, build/ports-root.sh).
 #   wsl -d Ubuntu-26.04 -u root -- bash userland/tools/check.sh

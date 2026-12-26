@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # Boot American Pi(e) + a bundle on QEMU's generic `virt` board (Cortex-A72, GICv2, PL011),
 # which, unlike raspi4b, can have more than 2 GB of RAM and a virtio-net card: used to
 # reproduce memory-size problems (DEVLOG 2026-12-17) and to smoke-test the network stack (M10).

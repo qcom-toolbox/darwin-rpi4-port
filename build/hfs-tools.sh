@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # Host tools to make HFS+ RAM-disk roots without mounting them (WSL's kernel has no hfsplus):
 #   mkfs.hfsplus  from Ubuntu's hfsprogs package (Apple's newfs_hfs port)
 #   hfsplus       from mozilla/libdmg-hfsplus, built from source at a pinned commit

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
 """Take services out of a XNU root: from launchd's cache and from /System/Library/LaunchDaemons.
 
     launchd_off.py LIST CACHE-IN CACHE-OUT      write the cache without them

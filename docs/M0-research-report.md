@@ -1,7 +1,7 @@
 # M0: Technical research and feasibility report
 ## Darwin / XNU 27 "Golden Gate" on Raspberry Pi 4 Model B (8 GB), booted by American Pi(e)
 
-Date: 2026-12-16. Status: M0 draft 1. No code has been written yet.
+Date: 2026-12-16. Status: history. This report was written before any code and is kept as it was; what became of it is in the README and in docs/DEVLOG.md. In particular, XNU runs here on a kernel built from source, not on Apple's.
 
 ### How to read this report
 
@@ -36,7 +36,7 @@ Nothing in this report has been built or run on hardware. Local clones used: `re
    - **Blueberry Pie OS** (`blueberrypieos/xnu`): `xnu-12377.121.6` with BCM2711 support. It has a 4 KB-page kernel and IOKit drivers for SDHCI, PCIe/xHCI, GENET, GPIO, RNG, thermal, Wi-Fi SDIO and more. Its drivers are BSD-2-Clause.
    - **pieboot** (`blueberrypieos/pieboot`): a BSD-2-Clause EL2 shim that already boots XNU on the Pi 4.
    - **tansanrao/xnu-on-pi**: XNU 12377 built for the Cortex-A72 that reaches zsh on QEMU `raspi4b`.
-4. **American Pi(e) is the user's own new bootloader. It does not exist yet.** I searched the web and GitHub on 2026-12-16 and found nothing by that name. Section 4 is therefore a design specification. It treats pieboot, m1n1, GenericBooter-RPi and the Inokinoki loader as reference designs, not replacements.
+4. **American Pi(e) is this project's own new bootloader. It does not exist yet.** I searched the web and GitHub on 2026-12-16 and found nothing by that name. Section 4 is therefore a design specification. It treats pieboot, m1n1, GenericBooter-RPi and the Inokinoki loader as reference designs, not replacements.
 5. **Closest achievable target:** a reproducible **open-source Darwin 25 (xnu-12377.x) system on a real Pi 4 8 GB**, booted by American Pi(e). It would reach:
    - a serial shell,
    - then a persistent SD root,
@@ -147,7 +147,7 @@ ProjectMalum's own porting guide rates 4 KB-only ARMv8.0 cores as **"HARDER (Nee
 
 ### 4.1 Status
 
-American Pi(e) is a new project to be written by the user. No source exists. I won't describe capabilities it does not have yet. Below is what it **must** do, backed by working reference implementations.
+American Pi(e) is a new project to be written here. No source exists. I won't describe capabilities it does not have yet. Below is what it **must** do, backed by working reference implementations.
 
 ### 4.2 The Pi 4 boot chain American Pi(e) sits in
 

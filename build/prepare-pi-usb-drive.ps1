@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-2-Clause
 # Erase one USB drive and give it a single FAT32 boot partition for the Raspberry Pi 4
 # (MBR, 1 GiB, active, label PIBOOT). The rest of the drive stays unallocated.
 # DESTROYS EVERYTHING ON THE DRIVE. Needs an elevated PowerShell.

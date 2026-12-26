@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # M13: the root with XNU's GUI (WindowServer, login window, desktop), from the OWNER'S OWN XNU 26.5
 # image. It is the root of FULL=1 tests/qemu/mk-u3-sd.sh (its staging tree must be there) plus the parts
 # that need a screen, and the apps. Result: u3-gui.img, 28000 MiB.

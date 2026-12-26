@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # M12 U3 in QEMU: an HFS+ root with the real XNU layout, from the OWNER'S OWN XNU 26.5 image:
 # all of /bin, /sbin, /usr/bin, /usr/sbin, /usr/libexec, /usr/lib, the launchd property lists, and
 # /private from Apple's template of the Data volume. Two first processes, chosen by boot argument:

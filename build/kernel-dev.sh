@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # G2: a kernel development root (what Blueberry Pie's blueberry-pie-os-kernel-dev package holds)
 # for OUR kernel build: kexts such as IOSurface and PIEGfx are compiled and checked against it.
 # Same steps as the end of blueberrypieos/xnu debian/rules "install" (tag 12377.121.6+pie17,

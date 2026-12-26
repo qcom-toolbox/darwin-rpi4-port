@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # M9 in QEMU: build the disk-root image (build/rootfs-m8.sh ROOT_ON=disk) and wrap it in a
 # 128 MiB SD-card image: MBR, partition 1 of type 0xAF (-> Content "Apple_HFS") at 1 MiB.
 #   wsl -d Ubuntu-26.04 -u root -- bash tests/qemu/mk-m9-sd.sh

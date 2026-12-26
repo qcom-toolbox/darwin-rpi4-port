@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
 # M11 G2/G3: load IOSurface.kext and PIEGfx.kext (Blueberry Pie's pieosurface 2 and piegfx 3,
 # built from source against our kernel; IOSurface comes in as PIEGfx's library) with our
 # CF-free /sbin/kextload, show what PIEGfx found, then (G3) start pie-gpud, the display and GPU

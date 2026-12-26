@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # M9 QEMU checks on out/m9.bundle + out/m9-sd.img (tests/qemu/mk-m9-sd.sh makes a fresh image):
 #   1. write + clean shell exit, reboot, read back   2. write + "power cut" (no exit), reboot, read back
 set -uo pipefail

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-2-Clause
 # M12: add partition 3 (U2) or 4 (U3), MBR type 0xAF, to the Pi's USB drive for a XNU 26.5 test root,
 # WITHOUT touching the partitions before it, and write and verify the image.
 #

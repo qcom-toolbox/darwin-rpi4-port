@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # M15: collect what is new for the Pi's XNU partition into one folder: install.sh and the files it puts in place
 # (userland/update). It then goes onto a copy of the partition (tests/qemu/pi-root-update.sh prepare) or over ssh.
 #   wsl -d Ubuntu-26.04 -u root -- bash build/pi-update-tree.sh OUT [LOGIN_FILE] [AUTHORIZED_KEYS]

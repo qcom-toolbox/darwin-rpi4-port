@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # M11 G2: build Blueberry Pie's IOSurface.kext (pieosurface, tag blueberry-pie-os/2) and
 # PIEGfx.kext + piegfxctl (piegfx, tag blueberry-pie-os/3) from source, for the BCM2711 only,
 # against OUR kernel (out/kernel-dev, from build/kernel-dev.sh). Each kext's build runs

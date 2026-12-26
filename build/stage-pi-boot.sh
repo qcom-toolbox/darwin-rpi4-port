@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # Assemble the files of a Raspberry Pi 4 boot partition (FAT32, first partition of an SD
 # card or USB drive) into out/pi-boot/, ready to copy. Writes nothing to any disk.
 #
@@ -47,7 +48,7 @@ cp "$CACHE/overlays/vc4-kms-v3d-pi4.dtbo" "$OUT/overlays/"
 # find it and carries on without the overlay (its UART log, DEVLOG 2026-12-18 G2).
 cp "$CACHE/overlays/overlay_map.dtb" "$OUT/overlays/"
 # Our own overlays (bootloader/overlays/*.dts), compiled here; enabled only through EXTRA_CONFIG.
-command -v dtc >/dev/null || sudo -n apt-get install -y -q device-tree-compiler >/dev/null
+command -v dtc >/dev/null || sudo apt-get install -y -q device-tree-compiler >/dev/null
 for s in "$REPO"/bootloader/overlays/*.dts; do
 	dtc -q -@ -I dts -O dtb -o "$OUT/overlays/$(basename "${s%.dts}").dtbo" "$s"
 done

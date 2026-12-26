@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
 # Loads the Ethernet driver at boot (the Pi 4's GENET; virtio-net in QEMU). XNU has its own network family only
 # inside its kernel collection, so ours comes along: out/kexts, made by KEXTS=1 build/xnu-bcm2711.sh.
 K=/usr/local/lib/kexts

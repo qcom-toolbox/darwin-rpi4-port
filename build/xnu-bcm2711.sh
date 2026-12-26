@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # M4: fetch the pinned Blueberry Pie OS kernel source and build kernel.development.bcm2711.
 #
 #   wsl -d Ubuntu-26.04 -u root -- bash build/xnu-bcm2711.sh

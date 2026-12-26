@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-2-Clause
 # M9: add the HFS+ root partition to the Pi's USB drive WITHOUT touching its boot partition.
 # Creates MBR partition 2 (type 0xAF, which the kernel maps to Content "Apple_HFS") in the
 # drive's free space, the size of the image, writes the image into it raw, and verifies the

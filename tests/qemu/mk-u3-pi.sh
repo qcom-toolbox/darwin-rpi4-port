@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # M12 U3 for the real Pi, from the image of tests/qemu/mk-u3-sd.sh and U2's three-partition card
 # (tests/qemu/mk-u2-sd.sh PI=1): u3-hw.bundle, pi4-sd.img (the drive's four-partition layout for QEMU)
 # and the root image for build/add-u2-partition.ps1.
@@ -13,7 +14,9 @@ OUT=${OUT:-/root/build/u2}
 S=$OUT/pi4-sd.img CARD=32G
 if [ -n "${GUI:-}" ]; then MB=${MB:-28000} SRC=u3-gui.img N=u3-gui-root S=$OUT/pi4-gui-sd.img CARD=64G; [ -n "${SDIMG:-}" ] || S=
 elif [ -n "${FULL:-}" ]; then MB=${MB:-12000} SRC=u3-full.img N=u3-full-root; else MB=${MB:-8000} SRC=u3-sd.img N=u3-root; fi
-PIROOT=${PIROOT:-/mnt/d/darwin-rpi4-work/macos-26.5/$N.hfs}
+[ ! -f "$REPO/build/local.env" ] || . "$REPO/build/local.env"
+PIE_WORK=${PIE_WORK:-$REPO/out/work}; mkdir -p "$PIE_WORK/macos-26.5"
+PIROOT=${PIROOT:-$PIE_WORK/macos-26.5/$N.hfs}
 P4=9073                                   # MiB: 1 + 1024 (PIBOOT) + 2048 (M9 root) + 6000 (U2 root)
 python3 "$REPO/bootloader/american-pie/mkbundle.py" -o "$OUT/u3-hw.bundle" \
 	-k "$REPO/out/xnu/kernel.development.bcm2711" -a "debug=0x8 serial=3 -v -s rd=disk0s4" >/dev/null

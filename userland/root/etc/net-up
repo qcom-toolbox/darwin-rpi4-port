@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
 # M10: load the Ethernet stack (IONetworkingFamily + PIEEthernet: GENET on the Pi 4,
 # virtio-net on QEMU virt) with our CF-free /sbin/kextload, wait for the link, get an
 # address for en0 by DHCP, then show it.   sh /etc/net-up

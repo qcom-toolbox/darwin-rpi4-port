@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-2-Clause
 # M15: change files on the Pi's XNU partition (4, MBR type 0xAF) without writing it anew: everything the owner
 # has done there stays. Elevated, in two steps, with tests/qemu/pi-root-update.sh in between:
 #

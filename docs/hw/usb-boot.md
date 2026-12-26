@@ -4,8 +4,8 @@ The Pi 4 firmware loads everything American Pi(e) needs into RAM before it start
 firmware files, `config.txt`, `american-pie.bin` and the bundle (kernel plus HFS+ RAM disk)
 as the initramfs. American Pi(e) and the kernel never read the drive: the root filesystem is
 the RAM disk (`rd=md0`). So booting from USB changes nothing for M1–M8.
-(Persistent storage on that drive, M9, would need the kernel's PCIe + VL805 xHCI + USB mass
-storage drivers, which exist in Blueberry Pie's tree but are untested here.)
+(Since M9 the root can also be a partition of that drive: the kernel then reads it through its own PCIe, xHCI and USB storage
+drivers.)
 
 ## The Pi side (check, do not change unless needed)
 
@@ -52,9 +52,9 @@ adds the bundle's own `rd=md0 debug=0x8 serial=3 -v` after it):
 
 Everything else on the drive is left alone, so a drive that already holds other partitions keeps them.
 
-## Not yet done
+## State
 
-- Nothing here has been booted on hardware.
+- The real Pi starts from such a drive since 2026-12-17 (docs/DEVLOG.md); also with an HFS+ system on a second partition (M9).
 - build/stage-pi-boot.sh assembles this partition's files into out/pi-boot/ (pinned firmware, hashes in
   build/pi-firmware.sha256). Copying them to a drive is a separate, manual step.
 

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
 # Puts the files next to this script on the root "/" and changes single settings; run as root on the Pi itself (over
 # ssh) or by XNU in QEMU on a copy of its partition (tests/qemu/pi-root-update.sh). Can be run again.
 #   root/...              copied over "/", owned by root

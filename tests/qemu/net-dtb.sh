@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # A device tree for our QEMU's network slot (build/qemu.sh, net_slot): net-dtb.sh IN.dtb OUT.dtb
 # The card itself: QEMU_ARGS="-netdev user,id=n0,hostfwd=tcp:127.0.0.1:2222-:22 -device virtio-net-device,netdev=n0"
 # On the chip's own Ethernet controller (GENET, which QEMU lacks) only the driver class differs; the rest is the same.

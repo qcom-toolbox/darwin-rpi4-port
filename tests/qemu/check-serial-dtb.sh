@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # Check the serial routing in the Pi 4 device tree with `dtoverlay=disable-bt` applied
 # (tests/qemu/dtb/bcm2711-rpi-4-b-disable-bt.dtb from fetch-dtb.sh): serial0 must be the
 # PL011, enabled, with its pins on GPIO14/15 in alternate function 0, and Bluetooth off.

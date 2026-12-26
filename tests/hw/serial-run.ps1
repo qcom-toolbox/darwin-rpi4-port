@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-2-Clause
 # Type the lines of a file into the Pi's console, each when the prompt has come back, and log it all.
 #   powershell -ExecutionPolicy Bypass -File tests\hw\serial-run.ps1 -InputFile tests\qemu\U3-login-input.txt
 # Close serial-live.ps1 first: only one program can hold the port. Lines starting with # are skipped.

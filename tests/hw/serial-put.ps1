@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-2-Clause
 # Send a small file to the Pi through its serial console, without moving the drive: gzip + base64, typed into "cat".
 #   powershell -ExecutionPolicy Bypass -File tests\hw\serial-put.ps1 -File userland\gpurun\gpurun -To /tmp/gpurun
 # Close serial-live.ps1 first. About 100 characters a second: 6 KB of gzip take a minute and a half. A root shell must

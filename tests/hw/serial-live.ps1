@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-2-Clause
 # Live serial terminal for the Pi's console, in its own window.
 #   powershell -NoExit -ExecutionPolicy Bypass -File tests\hw\serial-live.ps1 -Port COM3
 # Shows everything the Pi sends as it arrives, sends what you type (Enter = CR), and appends

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # M8d: unpack our from-source port packages (out/ports/*.deb, made by build/ports.sh) into
 # out/ports-root: the headers and libraries the tools link against, and the dylibs that go on
 # the Pi's root. Nothing here comes from the SDK's downloaded copies.

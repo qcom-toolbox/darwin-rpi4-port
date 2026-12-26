@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # Build the Darwin cross toolchain for XNU (M4+) from source, in the dedicated
 # WSL distro Ubuntu-26.04 (clang-21 is the distro compiler there).
 #
@@ -10,7 +11,7 @@
 #   pietoolchain:      the darwin-arm64 SDK (headers, AvailabilityVersions, xnu headers);
 #                      only its architecture-independent SDK package is built here (-A)
 # Both are built from source with dpkg-buildpackage and installed as local .debs.
-# No prebuilt Blueberry Pie binaries are downloaded.
+# The SDK build downloads 43 prebuilt ports of Blueberry Pie, checked by SHA-256 (docs/adr/0002, Correction).
 set -euo pipefail
 
 HOST_TAG=0.3.4

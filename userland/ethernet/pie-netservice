@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
 # pie-netservice INTERFACE: waits for the interface, then has XNU make a network service for it (DHCP), unless it has
 # one. Without a service XNU leaves an interface switched off. The service stays in XNU's network settings.
 i=${1:?interface} n=0

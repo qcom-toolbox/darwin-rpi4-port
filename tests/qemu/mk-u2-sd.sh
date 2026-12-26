@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # M12 U2 in QEMU: an 8 GB SD card whose HFS+ root holds our static PID 1 (userland/m8-init, U2
 # flavour) and, from the OWNER'S OWN XNU 26.5 (25F71) image, dyld, the arm64e shared cache and
 # a few programs that need only libSystem. No Blueberry Pie library is on it.

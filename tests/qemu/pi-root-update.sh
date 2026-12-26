@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # M15: put files on a copy of the Pi's XNU partition, with XNU itself in QEMU (its own HFS+ code also replays the
 # journal if the Pi was switched off without shutting down), and list what changed. See build/pi-root-update.ps1.
 #   pi-root-update.sh prepare COPY.img TREE       (root, Ubuntu-26.04) TREE becomes a second partition, 64 MiB

@@ -7,6 +7,7 @@
 /bootloader/american-pie/*-test
 # QEMU test inputs/outputs
 /tests/qemu/dtb/*.dtb
+/tests/qemu/dtb/*.dtbo
 /tests/qemu/logs/
 *.macho
 # Build outputs (kernels etc.)
@@ -19,6 +20,7 @@
 /userland/sh/sh
 # Hardware serial captures (they contain board identifiers such as the MAC address)
 /tests/hw/logs/
+/userland/sync/sync
 /userland/smptest/smptest
 /userland/kextload/kextload
 /userland/net/obj/
@@ -49,3 +51,5 @@ __pycache__/
 # the test account of the GUI image (tools/mac_user.py writes it when it is missing)
 tests/qemu/test-user.txt
 /userland/growfs/growfs
+# settings of this PC (build/local.env.example)
+/build/local.env

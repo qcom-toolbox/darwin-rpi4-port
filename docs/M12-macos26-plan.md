@@ -1,6 +1,6 @@
 # M12: Apple's XNU 26.5 userland on our Darwin kernel on the Pi 4: plan
 
-Date: 2026-12-21. Status: U0–U1 done; U2 done, in QEMU and on the Pi (2026-12-22).
+Date: 2026-12-21. Status: U0 to U3 done, in QEMU and on the Pi; U4 (replacing instructions in memory) done in the kernel instead of beforehand (patches 0013 and 0018). What came after: M13-macos-gui.md.
 
 The owner chose this path after the census (docs/M12-census.md) and the survey of other projects (docs/M12-other-projects.md).
 

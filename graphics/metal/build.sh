@@ -4,12 +4,14 @@
 #   wsl -d Ubuntu-26.04 -u root -- bash graphics/metal/build.sh [llvm|plugin|tests]...      default: plugin tests
 # llvm: LLVM's libraries for XNU (3 minutes), once. Before plugin: graphics/build.sh (Mesa for this PC and for XNU).
 # The plug-in's file has two parts: for ordinary programs (arm64) and for Apple's own, such as WindowServer (arm64e).
-# Needs: llvm-project-23.1.7.src.tar.xz (LLVM_SRC=...), ld64.lld and clang 21 of this PC, Blueberry Pie's toolchain.
+# Needs: llvm/llvm-project-23.1.7.src.tar.xz in PIE_WORK (build/local.env.example), ld64.lld and clang 21 of this PC, Blueberry Pie's toolchain.
 # Results: $B/metal/MalumV3DMetal.bundle and $B/metal/tests. On the Pi, as root: PIE_METAL_PLUGIN=.../MacOS/MalumV3DMetal ./queue
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); repo=$here/../..; up=$repo/refs/Cam396_ProjectMalum
 B=${BUILD:-/root/build/v3d42}; L=${LLVM_BUILD:-/root/build/llvm23}; P=$B/metal; TC=${TC:-/usr/lib/pietoolchain/toolchain}
-LLVM_SRC=${LLVM_SRC:-/mnt/d/darwin-rpi4-work/llvm/llvm-project-23.1.7.src.tar.xz}
+[ ! -f "$repo/build/local.env" ] || . "$repo/build/local.env"
+PIE_WORK=${PIE_WORK:-$repo/out/work}
+LLVM_SRC=${LLVM_SRC:-$PIE_WORK/llvm/llvm-project-23.1.7.src.tar.xz}
 sum=dad1251bcc0b96000c6dc68097b571b7de9794cb77c30c0adbd35d297de6923c
 export PIE_SDKROOT=${PIE_SDKROOT:-$TC/sdk/MacOSX.platform/Developer/SDKs/MacOSX.sdk}
 mac="-target arm64-apple-macosx15.0 -mcpu=cortex-a72+nocrypto -fno-stack-protector"

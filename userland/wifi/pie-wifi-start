@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
 # Loads the Wi-Fi driver at boot (the Pi 4's CYW43455, on the kernel's SDIO bus) and gives it the stored networks.
 # The driver reads its firmware from /usr/share/firmware/brcm. "pie-wifi join NAME" stores a network and asks for its
 # password; from then on "pie-wifi watch" here joins it at every boot, and XNU asks for an address.

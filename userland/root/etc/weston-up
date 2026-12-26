@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
 # M11 G4: a Weston session without a login manager (G6 brings pie-login). Run sh /etc/gfx-up
 # first on the Pi (kexts + pie-gpud). Then:   sh /etc/weston-up [pie|headless]
 #   - seatd (libseat's daemon) hands Weston the input devices;

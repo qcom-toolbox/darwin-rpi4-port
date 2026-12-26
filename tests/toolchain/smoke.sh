@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # Smoke test for the Darwin cross toolchain (build/darwin-toolchain.sh), run in Ubuntu-26.04:
 #   wsl -d Ubuntu-26.04 -u root -- bash tests/toolchain/smoke.sh
 # Builds a user-space C program against the SDK's libSystem and checks the Mach-O it gets.

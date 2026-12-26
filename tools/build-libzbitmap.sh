@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # M12 phase 2: build eafer/libzbitmap (MIT, (c) 2022 Corellium LLC, Ernesto A. Fernández), the
 # LZBITMAP decoder that APFS transparent compression type 14 needs (tools/decmpfs.py), as a shared
 # library, from source at a pinned commit. Nothing of it is committed to this repository.

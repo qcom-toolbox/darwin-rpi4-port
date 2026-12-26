@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # M8: HFS+ RAM-disk root with dyld, the libSystem closure of the programs on it, our static
 # PID 1 (userland/m8-init), /bin/hello (userland/hello) and /bin/sh (userland/sh), bundled with the BCM2711 kernel.
 #

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # M12 U3: the first normal boot of u3-full.img, in QEMU and written into a copy of it. XNU services build
 # databases at their first start; lsd (LaunchServices) registers every app and plug-in and checks their
 # signatures, more than half an hour of a whole core on the Pi. Done once here, the Pi finds them ready.
@@ -25,5 +26,5 @@ finish)
 	sed -n '/-fn/,$p;/Checking volume/,$p' "$OUT/u3-first-fsck.log" | grep -q 'appears to be OK\|Volume header needs minor repair' || { echo "the image is not clean" >&2; exit 1; }
 	losetup -d "$L"; trap - EXIT
 	sync "$OUT/u3-first.img"; mv -f "$OUT/u3-first.img" "$OUT/u3-full.img"; ls -las "$OUT/u3-full.img" ;;
-*)	sed -n '2,12p' "$0"; exit 2 ;;
+*)	sed -n '3,13p' "$0"; exit 2 ;;
 esac

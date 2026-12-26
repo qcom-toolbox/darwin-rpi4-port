@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # M8d: build Blueberry Pie's darwin-arm64 ports from source, at the exact versions whose
 # prebuilt .debs pietoolchain downloads (its userland/<port>/debs), and compare the results
 # with those downloads.

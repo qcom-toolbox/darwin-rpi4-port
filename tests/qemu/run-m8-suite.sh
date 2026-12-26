@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # Run every M8 QEMU check against out/m8.bundle, one cold boot each, and summarise.
 #   tests/qemu/run-m8-suite.sh            (in the WSL distro with QEMU)
 set -uo pipefail

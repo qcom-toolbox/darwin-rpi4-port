@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # G3: the cross-root that pietoolchain's package builds read their darwin-arm64 build
 # dependencies from (rules.mk: PIE_CROSS_ROOT, normally filled by pie-cross-deps with packages
 # DOWNLOADED from Blueberry Pie's repository). Ours holds only what we built from source:

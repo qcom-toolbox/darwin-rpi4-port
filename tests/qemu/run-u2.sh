@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # M12 U2: boot the image of tests/qemu/mk-u2-sd.sh (Apple's dyld, cache and programs) on raspi4b.
 #   wsl -d Ubuntu-26.04 -u root -- bash tests/qemu/u2-share.sh 120 &     (shares the image)
 #   wsl -d Ubuntu -- bash tests/qemu/run-u2.sh [seconds]

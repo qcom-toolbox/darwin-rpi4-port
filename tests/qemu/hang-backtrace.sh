@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # Where is a silent kernel stuck? Boot on QEMU virt, wait, then read CPU 0's registers and
 # walk its frame-pointer chain through the QEMU monitor, and print the raw addresses
 # (symbolize them with tools/symbolize.sh in the Ubuntu-26.04 distro).

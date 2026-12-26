@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # M15: the Wi-Fi driver for the Pi 4's CYW43455 (Blueberry Pie's piewifi: OpenBSD's net80211 and bwfm as kexts, and the
 # tool pie-wifi) and the chip's firmware, for our kernel. Output: out/wifi.
 #   wsl -d Ubuntu-26.04 -u root -- bash build/wifi.sh        (after build/xnu-bcm2711.sh KEXTS=1 and build/kernel-dev.sh)

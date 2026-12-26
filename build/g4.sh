@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # M11 G4: build Weston and its darwin-arm64 dependency closure from source, in dependency order
 # (computed from the repos' debian/control Build-Depends, :native build tools left out), each
 # against the cross-root of everything built before it (build/cross-root.sh; CROSS=1 ports.sh).

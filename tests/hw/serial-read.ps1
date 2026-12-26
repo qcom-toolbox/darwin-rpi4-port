@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-2-Clause
 # Read the Pi's serial console from Windows and save it under tests\hw\logs\.
 #   powershell -File tests\hw\serial-read.ps1 -Port COM3 [-Seconds 10] [-Send ENTER,"uname -a"] [-AfterSend 6]
 # Listens for -Seconds, then types each -Send line (with Enter) and listens -AfterSend

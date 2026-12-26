@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
 # launchd runs /etc/rc.server at each boot, after its own dirs_cleaner. That one empties /tmp and /var/run by
 # swapping them with new folders (RENAME_SWAP), which only APFS can do: on HFS+ everything stays, also
 # markers like /var/run/com.apple.logind.didRunThisBoot, with which logind starts no graphical session.

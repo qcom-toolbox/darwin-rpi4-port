@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # Symbolize xnu panic backtrace addresses with the kernel's own symbol table (unslid kernel:
 # American Pi(e) loads it at its link address, "Kernel text base 0xfffffff007004000").
 #   tools/symbolize.sh KERNEL < panic.txt        (reads lr:/caller/PC= addresses from a panic log)

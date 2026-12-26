@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # Boot American Pi(e) on QEMU's raspi4b and check its UART output.
 #
 #   tests/qemu/run-raspi4b.sh [expected-file] [seconds] [-- extra qemu args]

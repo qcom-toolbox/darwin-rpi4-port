@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # Build a pinned QEMU with the raspi4b machine (QEMU >= 9.0) for American Pi(e) smoke tests.
 # Ubuntu 24.04 ships QEMU 8.2, which has no raspi4b.
 #

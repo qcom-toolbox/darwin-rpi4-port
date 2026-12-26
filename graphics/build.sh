@@ -4,12 +4,14 @@
 #   wsl -d Ubuntu-26.04 -u root -- bash graphics/build.sh [pc|mac|air]...      default: pc mac
 # pc: runs on this PC, for tests (tests/v3d42). mac: static libraries for XNU on the Pi.
 # air: the translator from Apple's shader format (AIR) and tests/v3d42/survey.c, on this PC, after pc. Needs LLVM.
-# Needs: refs/Cam396_ProjectMalum (MIT); mesa-26.3.2.tar.xz (MESA=...), checksum below as in ProjectMalum's
+# Needs: refs/Cam396_ProjectMalum (MIT); mesa/mesa-26.3.2.tar.xz in PIE_WORK (build/local.env.example), checksum below as in ProjectMalum's
 # mesa/build.sh; meson, ninja, python3-mako; for mac Blueberry Pie's toolchain.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); malum=$here/../refs/Cam396_ProjectMalum/malum-metal
 B=${BUILD:-/root/build/v3d42}; TC=${TC:-/usr/lib/pietoolchain/toolchain}
-MESA=${MESA:-/mnt/d/darwin-rpi4-work/mesa/mesa-26.3.2.tar.xz}
+[ ! -f "$here/../build/local.env" ] || . "$here/../build/local.env"
+PIE_WORK=${PIE_WORK:-$here/../out/work}
+MESA=${MESA:-$PIE_WORK/mesa/mesa-26.3.2.tar.xz}
 sum=a517285df253e605b5f5cb3ed600c2b2d44540e32ce46aa118d244bec89b103d
 mkdir -p "$B"
 

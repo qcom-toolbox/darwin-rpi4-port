@@ -1,10 +1,13 @@
 # Development log
 
+What was tried, measured and got wrong, in order of time; the newest entry is at the end. "The owner" is the person who runs the
+project. Names such as `raspi4b-20261224T191333.log` or `out/...` are files on the owner's computer, not in the repository.
+
 ## 2026-12-16: M0 research, day 1
 
 - Created the project folder and `refs/` with shallow clones: blueberrypieos/pieboot, blueberrypieos/xnu, Cam396/ProjectMalum, HackSucks/HackintARM, Inokinoki/xnu-bcm2837-hackintosh, A64Core/A64CorePkg, steventroughtonsmith/GenericBooter-RPi, apple-oss-distributions/xnu.
 - Confirmed: XNU 27 "Golden Gate" is real (announced at WWDC, June 2026).
-- Confirmed: no existing project is called "American Pi(e)". It is the user's own bootloader, to be written.
+- Confirmed: no existing project is called "American Pi(e)". It is this project's own bootloader, to be written.
 - Newest public XNU source tag: xnu-12377.121.6 (Darwin 25 line). No XNU 27 kernel source is public.
 - QEMU Cortex-A72 model: ID_AA64MMFR0 = 0x00001124 (no 16 KB granule), ID_AA64ISAR0 = 0x00011120 (no LSE). To be checked on real silicon in M2.
 - Main finding: Blueberry Pie OS (xnu-12377.121.6 plus BCM2711 patches, BSD-2 drivers) and pieboot (BSD-2) already boot XNU on the Pi 4. tansanrao/xnu-on-pi reached zsh on QEMU raspi4b.
@@ -427,7 +430,7 @@
 - Cable from the Pi to the owner's router; partition 2 = the network root (d8db4d0e…); `sh /etc/net-up`.
 - `kextload: com.blueberrypieos.driver.Ethernet: result 0x0 (loaded)`, then `RPiGENET: PHY 600d:84a2 at MDIO address 1` (the BCM54213PE) and `RPiGENET: GENET v5, <the Pi's MAC>, rgmii-rxid`; en0 attached.
 - First attempt: `dhcpc: en0: link down` and `no DHCP lease`. The PHY's autonegotiation outlasted dhcpc's own 10 s wait for the link. The owner then saw no switch light, and the ping gave `No route to host`. Later the log showed `RPiGENET: link up, 1000 Mb/s, full duplex`.
-- `/sbin/dhcpc -1 -t 30 en0` run again: `en0: 192.168.1.100/24, router 192.168.1.1, 2 name server(s), lease 86400 s`. `ping -c 3 192.168.1.1`: **3/3, 0% loss, 0.94-2.16 ms**. Gigabit Ethernet with DHCP works on hardware.
+- `/sbin/dhcpc -1 -t 30 en0` run again: `en0: 192.168.x.100/24, router 192.168.x.1, 2 name server(s), lease 86400 s`. `ping -c 3 192.168.x.1`: **3/3, 0% loss, 0.94-2.16 ms**. Gigabit Ethernet with DHCP works on hardware.
 - Fix: /etc/net-up now brings en0 up and waits up to 60 s for `status: active` in ifconfig's output (shell `case`, since there is no grep on the root) before dhcpc. QEMU virt: `net-up: en0 link up after 0 s`, 5/5 PASS.
   - The hardware image with it is built (out/m9-hw-root.hfs), but **not yet on the drive** and not yet re-tested on hardware.
 - Not yet known: why the link took that long. It may have been the owner re-seating the cable; no timestamps.
@@ -493,7 +496,7 @@
   - `wc -w` printed 3;
   - `du -s /usr/lib/system` printed 12168;
   - `df /` printed `root_device 4194304 512-blocks, 100752 used, 3%`, mounted on /.
-- `sh /etc/net-up`: `RPiGENET: link up, 1000 Mb/s, full duplex`, then `net-up: en0 link up after 4 s`, then the DHCP lease 192.168.1.100/24 from 192.168.1.1 on the **first attempt** (earlier, dhcpc had started before the link was up). The link-wait fix is confirmed on hardware.
+- `sh /etc/net-up`: `RPiGENET: link up, 1000 Mb/s, full duplex`, then `net-up: en0 link up after 4 s`, then the DHCP lease 192.168.x.100/24 from 192.168.x.1 on the **first attempt** (earlier, dhcpc had started before the link was up). The link-wait fix is confirmed on hardware.
 - tests/hw/m8d-expected.txt: all lines found in the log.
 
 ## 2026-12-18: M11 investigation: a Wayland desktop is feasible with Blueberry Pie's stack
@@ -912,7 +915,7 @@
 
 ### To continue
 
-1. `wsl -d Ubuntu-26.04 -u root -- bash -c 'cd /mnt/c/Users/user/darwin-rpi4-port && make -C userland/hwdiag'`, then the hardware root:
+1. `wsl -d Ubuntu-26.04 -u root -- bash -c 'cd /mnt/c/.../darwin-rpi4-port && make -C userland/hwdiag'`, then the hardware root:
    `ROOT_ON=disk IMG=$PWD/out/m9-hw-root.hfs BUNDLE=$PWD/out/m9-hw.bundle MANIFEST=$PWD/out/m9-hw-root.manifest LABEL=M9Root SIZE=2G bash build/rootfs-m8.sh`;
    PIBOOT: `FALLBACK_BUNDLE=out/m8.bundle bash build/stage-pi-boot.sh out/m9-hw.bundle`.
 2. Write the drive (prepare-m9-partition.ps1 -Rewrite, elevated; copy out/pi-boot, verify the manifest). Keep the Android SD card out of the Pi.

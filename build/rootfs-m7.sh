@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
 # M7: an HFS+ RAM-disk root holding only /sbin/launchd (userland/m7-init) and /dev,
 # packed with the BCM2711 kernel into an American Pi(e) bundle with rd=md0.
 #
