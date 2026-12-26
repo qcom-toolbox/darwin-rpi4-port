@@ -1,0 +1,308 @@
+GPU memory that was given back is used again.
+
+Half of WindowServer's processor time while windows change was spent in our own driver, making memory for pictures that
+live for one frame, mapping it, and taking it down. The plug-in keeps it now: for 20 seconds, 64 MB at most. The way back:
+MALUM_OFF=keepbo. Test: tests/metal/reuse.m.
+
+--- a/v3d/mfv3d_iokit.h
++++ b/v3d/mfv3d_iokit.h
+@@ -101,6 +101,10 @@
+ bool mf_iokit_finish_cl(struct mf_iokit *k, const struct mf_submit_cl *s, uint64_t seqno, bool post);
+ /* uAPI v2 wait for a submitted seqno; false on timeout or GPU failure. */
+ bool mf_iokit_wait_seqno(struct mf_iokit *k, uint64_t seqno);
++/* The last job of this process that the kernel took, and the last one before which all are over, however they ended:
++ * as far as this process knows, or as the kernel says now. */
++uint64_t mf_iokit_sent(void);
++uint64_t mf_iokit_over(uint32_t conn, bool ask);
+ /* uAPI v2 TFU (SUBMIT_TFU2): queued behind this client's earlier jobs, so it
+  * reads what they wrote and later jobs read what it writes, without a wait.
+  * Pre-syncs the BOs outside s->bo_pre_nosync_mask now. A job that needs a
+--- a/v3d/mfv3d_iokit.c
++++ b/v3d/mfv3d_iokit.c
+@@ -127,7 +127,24 @@
+ /* What the last answers said: every job up to 'done' has retired, and none after 'failed' has failed.
+  * 'failed' is written first and read last, so a pair of two answers is only more careful. */
+ bool mf_iokit_seq_cache;
+-static uint64_t g_seq_done, g_seq_failed;
++static uint64_t g_seq_done, g_seq_failed, g_seq_sent, g_seq_over;
++static void seq_raise(uint64_t *at, uint64_t to) {
++    uint64_t had = __atomic_load_n(at, __ATOMIC_RELAXED);
++    while (had < to && !__atomic_compare_exchange_n(at, &had, to, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
++    }
++}
++uint64_t mf_iokit_sent(void) {
++    return __atomic_load_n(&g_seq_sent, __ATOMIC_ACQUIRE);
++}
++uint64_t mf_iokit_over(uint32_t conn, bool ask) {
++    uint64_t q[MALUM_QUEUE_WORDS] = {0}; /* [0] completed, [1] submitted */
++    uint32_t n = MALUM_QUEUE_WORDS;
++    if (ask && IOConnectCallScalarMethod(conn, MALUM_QUERY_QUEUE, NULL, 0, q, &n) == KERN_SUCCESS && n >= 2)
++        seq_raise(&g_seq_over, q[0]);
++    const uint64_t done = __atomic_load_n(&g_seq_done, __ATOMIC_ACQUIRE),
++                   over = __atomic_load_n(&g_seq_over, __ATOMIC_ACQUIRE);
++    return done > over ? done : over;
++}
+ static bool seq_known(uint64_t seqno) {
+     return mf_iokit_seq_cache && seqno <= __atomic_load_n(&g_seq_done, __ATOMIC_ACQUIRE) &&
+            seqno > __atomic_load_n(&g_seq_failed, __ATOMIC_ACQUIRE);
+@@ -393,6 +410,7 @@
+         *seqno = 0;
+         const kern_return_t kr = IOConnectCallMethod(k->conn, malum_request(k->conn, method), NULL, 0,
+                                                      request, bytes, seqno, &oc, NULL, NULL);
++        if (kr == KERN_SUCCESS) seq_raise(&g_seq_sent, *seqno);
+         if (kr != kIOReturnBusy) return kr;
+         mf_perf_record_kcall(MF_PERF_K_BUSY, 0, 0);
+         if (mf_iokit_wait_room) {
+--- a/compositor/mfws.c
++++ b/compositor/mfws.c
+@@ -4269,7 +4269,8 @@
+             g_batches[k].twin_bo.handle == bgra_handle)
+             flush_locked(); /* its job names the memory that is about to go */
+     for (uint32_t i = 0; i < sizeof(g_twins) / sizeof(g_twins[0]); i++)
+-        if (g_twins[i].bgra.handle == bgra_handle) memset(&g_twins[i], 0, sizeof(g_twins[i]));
++        if (g_twins[i].bgra.handle == bgra_handle || g_twins[i].src.handle == bgra_handle)
++            memset(&g_twins[i], 0, sizeof(g_twins[i]));
+     pthread_mutex_unlock(&g_lock);
+ }
+ 
+--- a/plugin/buffers.inc
++++ b/plugin/buffers.inc
+@@ -39,6 +39,136 @@
+         if (attempt || !mfrp_reclaim()) return NO;
+     }
+ }
++/* GPU memory that was given back is kept, mapped as it is, for the next buffer or texture of about that size. XNU
++ * makes a picture for every shadow and every blur and drops it again. On the Pi 4 new memory costs 0.25 ms for one page
++ * and 37 ms for a picture as large as the screen, most of it for page faults; clearing old memory, 0.02 and 6.5 ms.
++ * Memory is kept only when no job is left to be sent that uses it, and taken only when all that were sent are over,
++ * as the kernel does with memory it gets back. It is always cleared: no program sees what was in it. */
++enum { RV_KEEP_BOS = 96, RV_KEEP_HANDLES = 16384, RV_KEEP_PAGE = 16384 };
++static const uint64_t RV_KEEP_LARGEST = 20ull << 20, RV_KEEP_BYTES = 64ull << 20, RV_KEEP_NS = 20000000000ull;
++struct rv_kept_bo {
++    mach_vm_address_t at; /* 0: not mapped by rv_map_bo */
++    uint64_t bytes, sent, since;
++    uint32_t va;
++};
++void mfws_onepass_forget(uint32_t handle);
++uint64_t mf_iokit_sent(void);
++uint64_t mf_iokit_over(uint32_t conn, bool ask);
++static struct rv_kept_bo gRvBos[RV_KEEP_HANDLES]; /* all that rv_take_bo made, by handle */
++static uint32_t gRvKept[RV_KEEP_BOS], gRvKeptN;   /* those that nobody has, the longest kept first */
++static uint64_t gRvKeptBytes;
++static rv_lock_t gRvKeepLock;
++static void rv_free_bo(mach_port_t conn, uint32_t handle, mach_vm_address_t at) {
++    if (at) rv_unmap_owned_bo(conn, handle, at);
++    uint64_t fh = handle;
++    IOConnectCallScalarMethod(conn, malum_request(conn, MALUM_RELEASE_BUFFER), &fh, 1, NULL, NULL);
++}
++/* gives the kernel what was kept too long, or is over 'bytes' in all */
++static void rv_keep_only(uint64_t bytes, uint32_t count) {
++    const uint64_t now = rv_uptime_ns();
++    for (;;) {
++        rv_heap_lock(&gRvKeepLock);
++        const uint32_t h = gRvKeptN ? gRvKept[0] : 0;
++        if (!h || (gRvKeptBytes <= bytes && gRvKeptN <= count && now - gRvBos[h].since < RV_KEEP_NS)) {
++            rv_heap_unlock(&gRvKeepLock);
++            return;
++        }
++        const mach_vm_address_t at = gRvBos[h].at;
++        gRvKeptBytes -= gRvBos[h].bytes;
++        gRvBos[h] = (struct rv_kept_bo){0};
++        memmove(gRvKept, gRvKept + 1, --gRvKeptN * sizeof(gRvKept[0]));
++        rv_heap_unlock(&gRvKeepLock);
++        rv_free_bo(gDev.conn, h, at);
++    }
++}
++/* rv_create_bo for memory that the CPU sees as well: then rv_map_bo, and rv_give_bo at the end */
++static BOOL rv_take_bo(mach_port_t conn, uint64_t bytes, uint64_t out3[3]) {
++    const uint64_t need = (bytes + RV_KEEP_PAGE - 1) & ~(uint64_t)(RV_KEEP_PAGE - 1);
++    const BOOL keeps = conn == gDev.conn && need && need <= RV_KEEP_LARGEST && !rv_off("keepbo");
++    if (keeps) {
++        uint32_t best = RV_KEEP_BOS, h = 0;
++        rv_heap_lock(&gRvKeepLock);
++        for (int ask = 0; ask < 2 && best == RV_KEEP_BOS; ++ask) {
++            const uint64_t over = gRvKeptN ? mf_iokit_over(conn, ask) : 0;
++            BOOL busy = NO;
++            for (uint32_t i = 0; i < gRvKeptN; ++i) {
++                const struct rv_kept_bo *k = &gRvBos[gRvKept[i]];
++                if (k->bytes < need || k->bytes > need + need / 4) continue;
++                if (k->sent > over)
++                    busy = YES;
++                else if (best == RV_KEEP_BOS || k->bytes < gRvBos[gRvKept[best]].bytes)
++                    best = i;
++            }
++            if (!busy) break;
++        }
++        if (best < RV_KEEP_BOS) {
++            h = gRvKept[best];
++            gRvKeptBytes -= gRvBos[h].bytes;
++            memmove(gRvKept + best, gRvKept + best + 1, (--gRvKeptN - best) * sizeof(gRvKept[0]));
++        }
++        rv_heap_unlock(&gRvKeepLock);
++        if (h) {
++            const struct rv_kept_bo *k = &gRvBos[h];
++            memset((void *)(uintptr_t)k->at, 0, k->bytes);
++            uint64_t sh = h;
++            if (IOConnectCallScalarMethod(conn, MALUM_SYNC_BUFFER, &sh, 1, NULL, NULL) == KERN_SUCCESS) {
++                out3[0] = h;
++                out3[1] = k->va;
++                out3[2] = k->bytes;
++                return YES;
++            }
++            const mach_vm_address_t at = k->at;
++            gRvBos[h] = (struct rv_kept_bo){0};
++            rv_free_bo(conn, h, at);
++        }
++    }
++    if (!rv_create_bo(conn, bytes, out3)) {
++        rv_keep_only(0, 0);
++        if (!rv_create_bo(conn, bytes, out3)) return NO;
++    }
++    if (out3[0] < RV_KEEP_HANDLES)
++        gRvBos[out3[0]] = (struct rv_kept_bo){.bytes = keeps ? need : 0, .va = (uint32_t)out3[1]};
++    return YES;
++}
++static kern_return_t rv_map_bo(mach_port_t conn, uint32_t handle, mach_vm_address_t *at, mach_vm_size_t *size) {
++    struct rv_kept_bo *k = handle < RV_KEEP_HANDLES && gRvBos[handle].bytes ? &gRvBos[handle] : NULL;
++    if (k && k->at) {
++        *at = k->at;
++        *size = k->bytes;
++        return KERN_SUCCESS;
++    }
++    const kern_return_t kr =
++        IOConnectMapMemory64(conn, handle, mach_task_self(), at, size, kIOMapAnywhere | 0x300u);
++    if (k && kr == KERN_SUCCESS && *size >= k->bytes) k->at = *at;
++    return kr;
++}
++/* Its owner has waited for the passes that use it. */
++static void rv_give_bo(mach_port_t conn, uint32_t handle, mach_vm_address_t at) {
++    struct rv_kept_bo *k = handle < RV_KEEP_HANDLES && gRvBos[handle].bytes ? &gRvBos[handle] : NULL;
++    if (!k || !at || k->at != at || conn != gDev.conn) {
++        if (handle < RV_KEEP_HANDLES) gRvBos[handle] = (struct rv_kept_bo){0};
++        rv_free_bo(conn, handle, at);
++        return;
++    }
++    /* what is known under this handle: jobs, tiled copies, pairs, marks */
++    mfcs_invalidate_bo(handle);
++    if (gIsWindowServer) mfws_onepass_forget(handle);
++    rv_cs_mark((void *)(uintptr_t)at, 0);
++    rv_keep_only(RV_KEEP_BYTES - k->bytes, RV_KEEP_BOS - 8);
++    rv_heap_lock(&gRvKeepLock);
++    k->sent = mf_iokit_sent();
++    k->since = rv_uptime_ns();
++    const BOOL kept = gRvKeptN < RV_KEEP_BOS;
++    if (kept) {
++        gRvKept[gRvKeptN++] = handle;
++        gRvKeptBytes += k->bytes;
++    }
++    rv_heap_unlock(&gRvKeepLock);
++    if (!kept) {
++        *k = (struct rv_kept_bo){0};
++        rv_free_bo(conn, handle, at);
++    }
++}
+ static rv_lock_t gRvRebackLock;
+ /* A texture made in host memory because the kernel refused its BO (a transient shortage) moves into
+  * a BO the next time the GPU needs it, so one refusal does not leave it without GPU memory for good.
+@@ -56,11 +186,10 @@
+     t->_rvBoRetryNs = now + 100000000ull;
+     const NSUInteger bytes = t->_allocationBytes ? t->_allocationBytes : 4096u;
+     uint64_t out3[3];
+-    if (rv_create_bo(gDev.conn, bytes, out3)) {
++    if (rv_take_bo(gDev.conn, bytes, out3)) {
+         mach_vm_address_t addr = 0;
+         mach_vm_size_t sz = 0;
+-        if (IOConnectMapMemory64(gDev.conn, (uint32_t)out3[0], mach_task_self(), &addr, &sz,
+-                                 kIOMapAnywhere | 0x300u) == KERN_SUCCESS &&
++        if (rv_map_bo(gDev.conn, (uint32_t)out3[0], &addr, &sz) == KERN_SUCCESS &&
+             addr && sz >= bytes) {
+             if (t->_csMirH) {
+                 /* the compute mirror it ran from meanwhile is not needed any more */
+@@ -187,7 +316,7 @@
+     _device = dev; _conn = conn; _length = len ? len : 4096;
+     if (gDev.useHwBo && _conn) {
+         uint64_t out3[3] = {0, 0, 0};
+-        if (rv_create_bo(_conn, _length, out3)) {
++        if (noMap ? rv_create_bo(_conn, _length, out3) : rv_take_bo(_conn, _length, out3)) {
+             _boHandle = (uint32_t)out3[0]; _gpuVa = (uint32_t)out3[1];
+             if (noMap && _boHandle && _gpuVa) {
+                 _rvNoMap = YES;
+@@ -195,7 +324,7 @@
+                 return self;
+             }
+             mach_vm_address_t addr = 0; mach_vm_size_t sz = 0;
+-            if (IOConnectMapMemory64(_conn, _boHandle, mach_task_self(), &addr, &sz, kIOMapAnywhere | 0x300u) == KERN_SUCCESS && addr) {
++            if (rv_map_bo(_conn, _boHandle, &addr, &sz) == KERN_SUCCESS && addr) {
+                 _ownedBoMap = addr;
+                 _contents = (void *)(uintptr_t)addr;
+                 rv_note_alloc((int64_t)_length);
+@@ -237,12 +366,7 @@
+     if (!_isNoCopy && !_iosurface && (_boHandle || _contents)) rv_note_alloc(-(int64_t)_length);
+     if (_mirHandle) {
+         mfrp_wait_resource(_mirHandle);
+-        if (_mirMap)
+-            IOConnectUnmapMemory64(gDev.conn, _mirHandle, mach_task_self(),
+-                                   (mach_vm_address_t)(uintptr_t)_mirMap);
+-        uint64_t fh = _mirHandle;
+-        IOConnectCallScalarMethod(gDev.conn, malum_request(gDev.conn, MALUM_RELEASE_BUFFER), &fh, 1, NULL,
+-                                  NULL);
++        rv_give_bo(gDev.conn, _mirHandle, (mach_vm_address_t)(uintptr_t)_mirMap);
+         _mirHandle = 0;
+         _mirVa = 0;
+         _mirMap = NULL;
+@@ -275,9 +399,7 @@
+         _contents = NULL;
+     } else if (_boHandle && _conn) {
+         mfrp_wait_resource(_boHandle);
+-        if (_ownedBoMap) rv_unmap_owned_bo(_conn, _boHandle, _ownedBoMap);
+-        uint64_t fh = _boHandle;
+-        IOConnectCallScalarMethod(_conn, malum_request(_conn, MALUM_RELEASE_BUFFER), &fh, 1, NULL, NULL);
++        rv_give_bo(_conn, _boHandle, _ownedBoMap);
+     } else if (_contents) {
+         free(_contents); _contents = NULL;
+     }
+@@ -443,11 +565,10 @@
+          * a CoreImage kernel - needs the mirror as much as an application's buffer does */
+         if (!b->_mirHandle && (gDev.useHwBo || gDev.isWindowServer) && gDev.conn) {
+             uint64_t out3[3] = {0, 0, 0};
+-            if (rv_create_bo(gDev.conn, b->_length, out3)) {
++            if (rv_take_bo(gDev.conn, b->_length, out3)) {
+                 mach_vm_address_t addr = 0;
+                 mach_vm_size_t sz = 0;
+-                if (IOConnectMapMemory64(gDev.conn, (uint32_t)out3[0], mach_task_self(), &addr, &sz,
+-                                         kIOMapAnywhere | 0x300u) == KERN_SUCCESS &&
++                if (rv_map_bo(gDev.conn, (uint32_t)out3[0], &addr, &sz) == KERN_SUCCESS &&
+                     addr && sz >= b->_length) {
+                     b->_mirHandle = (uint32_t)out3[0];
+                     b->_mirVa = (uint32_t)out3[1];
+--- a/plugin/textures.inc
++++ b/plugin/textures.inc
+@@ -68,9 +68,7 @@
+     if (_boHandle && _conn) {
+         mfcs_invalidate_bo(_boHandle);
+         /* mfws_flush above has retired draws using this texture. */
+-        if (_ownedBoMap) rv_unmap_owned_bo(_conn, _boHandle, _ownedBoMap);
+-        uint64_t fh = _boHandle;
+-        IOConnectCallScalarMethod(_conn, malum_request(_conn, MALUM_RELEASE_BUFFER), &fh, 1, NULL, NULL);
++        rv_give_bo(_conn, _boHandle, _ownedBoMap);
+         _boHandle = 0;
+         _gpuVa = 0;
+     }
+--- a/plugin/device.inc
++++ b/plugin/device.inc
+@@ -722,13 +722,12 @@
+            h >= 8 && bytes <= 40u * 1024u * 1024u)));
+     if (wantHwBo && gDev.conn) {
+         uint64_t out3[3] = {0, 0, 0};
+-        if (rv_create_bo(gDev.conn, bytes, out3)) {
++        if (rv_take_bo(gDev.conn, bytes, out3)) {
+             tex->_boHandle = (uint32_t)out3[0];
+             tex->_gpuVa = (uint32_t)out3[1];
+             mach_vm_address_t addr = 0;
+             mach_vm_size_t sz = 0;
+-            if (IOConnectMapMemory64(gDev.conn, tex->_boHandle, mach_task_self(), &addr, &sz,
+-                                     kIOMapAnywhere | 0x300u) == KERN_SUCCESS &&
++            if (rv_map_bo(gDev.conn, tex->_boHandle, &addr, &sz) == KERN_SUCCESS &&
+                 addr) {
+                 tex->_ownedBoMap = addr;
+                 tex->_contents = (void *)(uintptr_t)addr;

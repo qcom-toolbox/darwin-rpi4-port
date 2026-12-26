@@ -1,0 +1,57 @@
+The memory of the last four passes is kept for the next ones, instead of being fetched from the system each time.
+
+--- a/mfcs/render_jobs.inc
++++ b/mfcs/render_jobs.inc
+@@ -29,6 +29,25 @@
+         }
+     }
+     ps->nshadow = ps->nshadow_copied = ps->old_shadows = 0;
++}
++
++/* The memory of the last passes. A pass is large enough for the allocator to give its pages back to the system
++ * each time, and to fetch new ones for the next pass. */
++static struct mfrp_pass *g_rp_spare[4];
++static struct mfrp_pass *rp_pass_memory(void) {
++    for (unsigned i = 0; i < 4; i++) {
++        struct mfrp_pass *ps = __atomic_exchange_n(&g_rp_spare[i], NULL, __ATOMIC_ACQUIRE);
++        if (ps) return memset(ps, 0, sizeof(*ps));
++    }
++    return calloc(1, sizeof(struct mfrp_pass));
++}
++static void rp_pass_memory_give(struct mfrp_pass *ps) {
++    for (unsigned i = 0; i < 4 && ps; i++) {
++        struct mfrp_pass *none = NULL;
++        if (__atomic_compare_exchange_n(&g_rp_spare[i], &none, ps, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED))
++            return;
++    }
++    free(ps);
+ }
+ 
+ static void rp_pass_free_locked(struct mfrp_pass *ps) {
+@@ -50,7 +69,7 @@
+     }
+     free(ps->counters);
+     free(ps->counts);
+-    free(ps);
++    rp_pass_memory_give(ps);
+ }
+ 
+ /* Damage brackets the actual GPU write, including a queued job's lifetime.
+@@ -780,7 +799,7 @@
+ 
+ static struct mfrp_pass *cs_pass_new_locked(uint32_t unif_bytes, struct mf_bo **scratch,
+                                             struct mf_bo **unif) {
+-    struct mfrp_pass *ps = calloc(1, sizeof(*ps));
++    struct mfrp_pass *ps = rp_pass_memory();
+     if (!ps) return NULL;
+     ps->compute = true;
+     struct mf_bo *mem[2];
+@@ -1056,7 +1075,7 @@
+                  layers, MF_MAX_LAYERS);
+         return NULL;
+     }
+-    struct mfrp_pass *ps = calloc(1, sizeof(*ps));
++    struct mfrp_pass *ps = rp_pass_memory();
+     if (!ps) {
+         snprintf(err, err_size, "out of memory");
+         return NULL;

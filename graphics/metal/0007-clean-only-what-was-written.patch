@@ -1,0 +1,24 @@
+After an upload the CPU's cache is written back only for the bytes that were written, not for the whole buffer.
+
+--- a/plugin/desktop_air.inc
++++ b/plugin/desktop_air.inc
+@@ -636,6 +636,7 @@
+  * 'ordered' (an application's pass, asyncpass): a mirror a queued pass still reads keeps the bytes
+  * host memory holds as well, and is otherwise written once that pass is done
+  * (rv_buf_upload_range_ordered); only mirrors written to are synced. */
++extern uint32_t mf_iokit_clean(uint32_t conn, uint32_t handle, uint32_t va, uint32_t bytes, unsigned who); /* mfv3d_iokit.h */
+ static void rv_mirror_upload_ranged(struct rv_mirror_set *ms, int ranged, int ordered) {
+     const NSUInteger from = ms->uploaded;
+     ms->exact = 0;
+@@ -715,8 +716,9 @@
+         gRvAirStat.mirCopied += copied;
+         gRvAirStat.mirSkipped += b->_length - copied;
+         if (!wrote[i]) continue;
+-        uint64_t sh = b->_mirHandle;
+-        IOConnectCallScalarMethod(gDev.conn, MALUM_SYNC_BUFFER, &sh, 1, NULL, NULL);
++        /* only what was written: WindowServer's vertex buffers are large, a draw's part of them is small */
++        (void)mf_iokit_clean(gDev.conn, b->_mirHandle, b->_mirVa + (uint32_t)done[i].lo, (uint32_t)copied,
++                             5 /* MF_CLEAN_APP */);
+     }
+     if (ordered) {
+         memcpy(ms->rng + from, done + from, (ms->n - from) * sizeof(*done));
