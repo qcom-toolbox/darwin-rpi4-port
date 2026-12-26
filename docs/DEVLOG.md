@@ -1758,3 +1758,24 @@ The mistake is also there on a Pi 5, but ProjectMalum's kernel driver lets a job
 So what is left is mostly not the painting of pixels. Where it goes has to be measured before anything is made faster.
 
 **The GPU from the start:** cmdline.txt on PIBOOT is now `-v macgpu=1` (was `-v`), read back. A start with it has not been tried yet. The automatic way back to the CPU after more than three failed starts in a row stays on.
+
+## 2026-12-26, 01:05 to 01:45: The Pi's system partition enlarged; first start with the GPU
+
+**Why the disk was full:** the partition had 28.7 GB, XNU needs 24.2 GB of them (/System 21.3 GB, of which about 11.3 GB are the shared program cache; /usr 1.2; /private 0.5; /Library 0.5; /Users 0.2). The drive is not a 128 GB one: it has 234439535 sectors, 120.0 GB, and 81.2 GB behind the partition were unused.
+
+**The tool:** userland/growfs. `growfs table` makes the last entry of the partition table longer, nothing else, and keeps the old first sector in a file. `growfs volume` asks the kernel's HFS driver to use the new room (HFSIOC_RESIZE_VOLUME), while the system runs. Test of the table part on the PC: 12 of 12 (`make test`).
+
+**Rehearsal in QEMU** on a copy of the Pi's system, 120 GB: 29.4 to 120.0 GB without a restart; after a restart the size is kept and 700 files have the same checksums; fsck_hfs -fn: "appears to be OK".
+
+**On the Pi:**
+
+| | Before | After |
+|---|---|---|
+| partition 4 | sector 18581504 to 75925504, 29.4 GB | sector 18581504 to 234438656, 110.5 GB |
+| free (df) | 4.7 GB | 80 GiB |
+
+The kernel took the new length at once. 110.5 GB is the most that is possible behind the other partitions; M9Root and U2Root, 8.4 GB in front of it, are old test systems. fsck_hfs -fl on the running system: "The volume U3Root appears to be OK". The old first sector is in /private/var/root/mbr-before-growing on the Pi and in out/ here.
+
+**A trap: `fsck_hfs -l` stops all writing to the drive while it runs.** The first time its output went to a file on that same drive: it waited for itself for three minutes, until it was killed. The second time it printed its result and then hung again, probably at its own log file, and could not be killed any more. The Pi was restarted without saving (`reboot -nq`). The journal was replayed: "Removed 1 orphaned / unlinked files and 56 directories". So: do not use `-l` on the running system's drive.
+
+**The start with `macgpu=1` works:** "WindowServer's start 1: it draws with the GPU", 62 s after the kernel's start. Login screen right, no failed job.

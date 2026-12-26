@@ -48,3 +48,4 @@
 __pycache__/
 # the test account of the GUI image (tools/mac_user.py writes it when it is missing)
 tests/qemu/test-user.txt
+/userland/growfs/growfs
