@@ -82,7 +82,7 @@ same size there. Boot argument a72_patch=0 turns it off. sysctl kern.a72 shows w
  	proc_transstart(p, 1, 0);
 --- /dev/null
 +++ b/xnu/osfmk/arm64/a72_patch.c
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,169 @@
 +/*
 + * SPDX-License-Identifier: BSD-2-Clause
 + * darwin-rpi4 M13 (U4, first step): replaces instructions the Cortex-A72 lacks instead of emulating them.
@@ -120,6 +120,7 @@ same size there. Boot argument a72_patch=0 turns it off. sysctl kern.a72 shows w
 +static TUNABLE(uint32_t, a72_patch_mode, "a72_patch", 1);
 +static uint64_t a72_patched[4];         /* replaced; another CPU was faster; the page had gone; objc_msgSend's lookups */
 +
++extern bool pie_macos12;                 /* boot argument macos12, osfmk/ipc/ipc_policy.c */
 +bool a72_crypto_checked;                /* cc_fips_test has ended */
 +extern uint64_t a72_shared_region_slide(task_t);
 +
@@ -167,6 +168,9 @@ same size there. Boot argument a72_patch=0 turns it off. sysctl kern.a72 shows w
 +		return false;
 +	}
 +	n = a72_equivalent(w);
++	if (pie_macos12 && (w & 0xFFFFFFE0) == 0xD53B42A0) {    /* its libcorecrypto aborts unless DIT can be switched on */
++		n = A72_DIT_ON | (w & 31);
++	}
 +	if (n == 0) {
 +		if (!a72_is_replacement(w)) {
 +			return a72_patch_mode == 1 && (os_atomic_load(&a72_crypto_checked, relaxed) || !a72_in_corecrypto(pc)) &&
@@ -250,7 +254,7 @@ same size there. Boot argument a72_patch=0 turns it off. sysctl kern.a72 shows w
 +#endif /* BCM2711 */
 --- /dev/null
 +++ b/xnu/osfmk/arm64/a72_equivalent.h
-@@ -0,0 +1,110 @@
+@@ -0,0 +1,112 @@
 +/*
 + * SPDX-License-Identifier: BSD-2-Clause
 + * darwin-rpi4: instructions the Cortex-A72 lacks that have an equivalent of the same size. No key signs
@@ -263,6 +267,7 @@ same size there. Boot argument a72_patch=0 turns it off. sysctl kern.a72 shows w
 +#define A72_NOP 0xD503201Fu
 +#define A72_RET 0xD65F03C0u
 +#define A72_ISB 0xD5033FDFu
++#define A72_DIT_ON 0xD2A02000u                          /* MOVZ Xt, #0x100, LSL #16: DIT is on, for XNU 12 */
 +
 +/* The replacement for w, or 0: w has none (or none is needed). */
 +static inline uint32_t
@@ -332,6 +337,7 @@ same size there. Boot argument a72_patch=0 turns it off. sysctl kern.a72 shows w
 +	       (w & 0xFFE00400) == 0xF8400000 ||                /* LDUR */
 +	       (w & 0xFFE00C00) == 0xF8400C00 ||                /* LDR, pre-index */
 +	       (w & 0xFFFFFFE0) == 0xD2800000 ||                /* MOVZ Xt, #0 */
++	       (w & 0xFFFFFFE0) == A72_DIT_ON ||
 +	       (w & 0xFFFFFC00) == 0xD3607C00 ||                /* LSL #32 */
 +	       (w & 0x3FBFFC00) == 0x089FFC00;                  /* LDAR, STLR */
 +}

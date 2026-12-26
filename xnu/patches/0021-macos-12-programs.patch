@@ -1,0 +1,175 @@
+darwin-rpi4: Apple's programs of XNU 12 on this kernel (boot argument macos12=1, off by default)
+
+Since XNU 13 this kernel ends Apple's own programs when they use mach_msg_trap() (EXC_GUARD, invalid options). Those of
+XNU 12 know nothing else. With macos12=1 no program gets the stricter rules. Without it nothing changes.
+
+mach_ports_register() and mach_ports_lookup() kept their numbers and changed their messages since XNU 12 (one list of ports,
+now three single ports): with macos12=1 the old form is translated. Of the 333 routines in Monterey's .defs files these are the
+only two still in use whose messages differ.
+
+The Cortex-A72 has no DIT (timing that does not depend on the data). XNU 12's libcorecrypto switches it on without asking
+whether it exists and aborts when it reads as off. With macos12=1 it reads as on. That does not make the timing independent.
+(The code is in 0003 and 0013.)
+
+--- a/xnu/osfmk/ipc/ipc_policy.c
++++ b/xnu/osfmk/ipc/ipc_policy.c
+@@ -76,6 +76,11 @@
+ #if IPC_HAS_LEGACY_MACH_MSG_TRAP
+ #if DEVELOPMENT || DEBUG
+ static TUNABLE(bool, allow_legacy_mach_msg, "allow_legacy_mach_msg", false);
++/*
++ * darwin-rpi4: the system on the drive is XNU 12. Its own programs use the older mach_msg_trap() and do not
++ * know the rules that later kernels have for Apple's programs, so all programs get those for others.
++ */
++TUNABLE(bool, pie_macos12, "macos12", false);
+ #endif /* DEVELOPMENT || DEBUG */
+ #endif /* IPC_HAS_LEGACY_MACH_MSG_TRAP */
+ 
+@@ -120,6 +125,9 @@
+ 
+ 	if (task == kernel_task) {
+ 		return policy | IPC_SPACE_POLICY_KERNEL;
++	}
++	if (pie_macos12) {
++		return policy;
+ 	}
+ 
+ 	ro_flags = task_ro_flags_get(task);
+@@ -429,7 +437,7 @@
+ 		}
+ #endif
+ #if DEVELOPMENT || DEBUG
+-		if (allow_legacy_mach_msg) {
++		if (allow_legacy_mach_msg || pie_macos12) {
+ 			/* Honor boot-arg */
+ 			return MACH_MSG_SUCCESS;
+ 		}
+--- a/xnu/osfmk/kern/ipc_kobject.c
++++ b/xnu/osfmk/kern/ipc_kobject.c
+@@ -446,6 +446,98 @@
+ }
+ 
+ /*
++ * darwin-rpi4: XNU 12 sends mach_ports_register() with one list of ports and wants such a list from
++ * mach_ports_lookup(). In this kernel both carry three single ports, under the same message numbers.
++ * With the boot argument macos12=1 (ipc_policy.c) they are translated here.
++ */
++extern bool pie_macos12;
++#define PIE_PORTS_REGISTER      3403
++#define PIE_PORTS_LOOKUP        3404
++
++typedef struct {
++	NDR_record_t            NDR;
++	mach_msg_type_number_t  count;
++} pie_ports_udata_t;
++
++#define PIE_PORTS_LOOKUP_SIZE \
++	((mach_msg_size_t)(sizeof(mach_msg_base_t) + sizeof(mach_msg_kdescriptor_t) + sizeof(pie_ports_udata_t)))
++
++static kern_return_t
++pie_ports_register(mach_msg_header_t *hdr)
++{
++	mach_msg_kbase_t *req = mach_msg_header_to_kbase(hdr);
++	mach_msg_ool_ports_descriptor_t *dsc = &req->msgb_dsc_array[0].kdesc_port_array;
++	mach_port_t port[TASK_PORT_REGISTER_MAX] = { };
++	mach_port_array_t list;
++	mach_msg_size_t count;
++	task_t task;
++	kern_return_t kr;
++
++	if (!(hdr->msgh_bits & MACH_MSGH_BITS_COMPLEX) || req->msgb_dsc_count != 1 ||
++	    dsc->type != MACH_MSG_OOL_PORTS_DESCRIPTOR || dsc->disposition != MACH_MSG_TYPE_PORT_SEND) {
++		return MIG_BAD_ARGUMENTS;
++	}
++	list = dsc->address;
++	count = dsc->count;
++	if (count > TASK_PORT_REGISTER_MAX || (count != 0 && list == NULL)) {
++		return KERN_INVALID_ARGUMENT;
++	}
++	for (mach_msg_size_t i = 0; i < count; i++) {
++		port[i] = list[i].port;
++	}
++	task = convert_port_to_task_mig(hdr->msgh_remote_port);
++	kr = _kernelrpc_mach_ports_register3(task, port[0], port[1], port[2]);
++	task_deallocate_mig(task);
++	if (kr == KERN_SUCCESS && list != NULL) {
++		mach_port_array_free(list, count);      /* the rights are the task's now; after an error the caller frees all */
++	}
++	return kr;
++}
++
++static kern_return_t
++pie_ports_lookup(mach_msg_header_t *hdr, mach_msg_header_t *reply_hdr, pie_ports_udata_t *data)
++{
++	mach_msg_kbase_t *reply = mach_msg_header_to_kbase(reply_hdr);
++	mach_msg_ool_ports_descriptor_t *dsc = &reply->msgb_dsc_array[0].kdesc_port_array;
++	mach_port_t port[TASK_PORT_REGISTER_MAX] = { };
++	mach_port_array_t list;
++	task_t task;
++	kern_return_t kr;
++
++	if (hdr->msgh_bits & MACH_MSGH_BITS_COMPLEX) {
++		return MIG_BAD_ARGUMENTS;
++	}
++	list = mach_port_array_alloc(TASK_PORT_REGISTER_MAX, Z_WAITOK | Z_ZERO);
++	if (list == NULL) {
++		return KERN_RESOURCE_SHORTAGE;
++	}
++	task = convert_port_to_task_mig(hdr->msgh_remote_port);
++	kr = _kernelrpc_mach_ports_lookup3(task, &port[0], &port[1], &port[2]);
++	task_deallocate_mig(task);
++	if (kr != KERN_SUCCESS) {
++		mach_port_array_free(list, TASK_PORT_REGISTER_MAX);
++		return kr;
++	}
++	for (int i = 0; i < TASK_PORT_REGISTER_MAX; i++) {
++		list[i].port = port[i];
++	}
++	*dsc = (mach_msg_ool_ports_descriptor_t){
++		.address = list,
++		.count = TASK_PORT_REGISTER_MAX,
++		.deallocate = FALSE,
++		.copy = MACH_MSG_PHYSICAL_COPY,
++		.disposition = MACH_MSG_TYPE_PORT_SEND,
++		.type = MACH_MSG_OOL_PORTS_DESCRIPTOR,
++	};
++	data->NDR = NDR_record;
++	data->count = TASK_PORT_REGISTER_MAX;
++	reply->msgb_dsc_count = 1;
++	reply_hdr->msgh_bits |= MACH_MSGH_BITS_COMPLEX;
++	reply_hdr->msgh_size = PIE_PORTS_LOOKUP_SIZE;
++	return KERN_SUCCESS;
++}
++
++/*
+  *	Routine:	ipc_kobject_server_internal
+  *	Purpose:
+  *		Handle a message sent to the kernel.
+@@ -487,6 +579,10 @@
+ 	} else {
+ 		reply_size = ptr->kreply_size;
+ 		reply_desc_cnt = ptr->kreply_desc_cnt;
++	}
++	if (pie_macos12 && request_msgh_id == PIE_PORTS_LOOKUP) {
++		reply_size = PIE_PORTS_LOOKUP_SIZE;
++		reply_desc_cnt = 1;
+ 	}
+ 
+ 	assert(reply_size >= sizeof(mig_reply_error_t));
+@@ -578,7 +674,15 @@
+ 
+ 	__BeforeKobjectServerTrace(idx);
+ 	/* See contract in header doc for ipc_kobject_reply_status() */
+-	(*ptr->kroutine)(req_hdr, req_data, req_trailer, reply_hdr, reply_data);
++	if (pie_macos12 && (request_msgh_id == PIE_PORTS_REGISTER || request_msgh_id == PIE_PORTS_LOOKUP)) {
++		kern_return_t pkr = request_msgh_id == PIE_PORTS_REGISTER ? pie_ports_register(req_hdr) :
++		    pie_ports_lookup(req_hdr, reply_hdr, reply_data);
++		if (pkr != KERN_SUCCESS) {
++			ipc_kobject_set_reply_error_status(reply, pkr);
++		}
++	} else {
++		(*ptr->kroutine)(req_hdr, req_data, req_trailer, reply_hdr, reply_data);
++	}
+ 	__AfterKobjectServerTrace(idx);
+ 
+ #if CONFIG_MACF

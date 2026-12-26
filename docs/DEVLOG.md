@@ -1953,3 +1953,59 @@ the kept copy, copying, writing the framebuffer). The four cores together were i
 **Next:** the display should read WindowServer's own two buffers. PIEMacSurface.cpp allocates them, so it can take them from the memory
 that the HVS reaches (American Pi(e)'s 96 MB). Then a swap only names the other buffer in the list. To solve: the picture may be shown only
 when the GPU is done with it, and WindowServer may get the old buffer back only when the display has left it. The switch stays off until then.
+
+## 2026-12-26, late: XNU 12 next to XNU 26? First its programs in QEMU
+
+The owner asked for a second system, XNU 12 Monterey, chosen by a menu in American Pi(e) and installed over SSH. Before anything is built for
+that: do Monterey's own programs run on this kernel (xnu-12377.121.6) at all? Nothing of this is on the Pi.
+
+**Source:** UniversalMac_12.6_21G115_Restore.ipsw from updates.cdn-apple.com. Only its system image was fetched (078-70950-018.dmg, 12,513,842,166 bytes,
+the checksum in the archive's index matches). It is not encrypted. The APFS volume in it has 367,099 files, 16.0 GB. Apple's files stay outside the repository.
+
+**What differs from XNU 26.5, by looking:**
+
+| | XNU 26.5 | XNU 12.6 |
+|---|---|---|
+| arm64e shared cache | 13 files, 5.6 GB, in a cryptex | 2 files, 2.9 GB, in /System/Library/dyld |
+| BSD calls of its own kernel source that ours lacks | none | 2: `__old_semwait_signal` (370), `shared_region_map_and_slide_np` (438) |
+| mach traps of its own kernel source that ours lacks | none | none of 128 |
+
+(Counted in the public sources, xnu-8020.140.41 against xnu-12377.121.6. A call with the same number can still behave differently.)
+
+**What stopped the first programs,** one after the other (tests/qemu/mk-u2-sd.sh and run-u2.sh, on 4 KB pages, A72 without crypto):
+
+| Stop | Cause | Change |
+|---|---|---|
+| all four killed, `EXC_GUARD` invalid options, message 200 | since XNU 13 the kernel ends Apple's own programs when they use `mach_msg_trap()`. Monterey's libsystem_kernel has only that | boot argument `macos12=1` (patch 0021): no program gets the stricter rules |
+| all four abort in libcorecrypto, "DIT not enabled" | it switches DIT on without asking whether the processor has it, reads it back and aborts. Ours always read 0 | with `macos12=1` it reads as on. The timing does not become independent of the data |
+
+`macos12` is off unless given: XNU 26 starts by the rules it had.
+
+**What runs now:**
+
+| Test | Result |
+|---|---|
+| `/usr/bin/true`, `/bin/echo`, `/usr/bin/uname`, `/bin/ls` (run-u2.sh) | 5/5 |
+| Apple's shell and tools: bash, zsh, awk, `sw_vers` says 21G115 (U3-shell-12-expected.txt) | 8/8 |
+| Apple's `launchd` 7.0.0 as process 1, single-user (U3-launchd-12-expected.txt) | 9/9 |
+| Normal boot, 106 s | fsck, both mount phases, swap, all 21 FIPS self-tests, feature flags; at the EndpointSecurity task the time was up |
+
+`launchd` first ended with "could not set up inheritance port". `mach_ports_register()` and `mach_ports_lookup()` kept their numbers (3403, 3404) but
+changed their messages: one list of ports in XNU 12, three single ports now. With `macos12=1` ipc_kobject.c translates the old form.
+
+**So that the next such stop does not come as a surprise,** all interfaces were compared in the sources: of the 333 message routines in Monterey's .defs
+files 290 are identical, and these two are the only ones still in use whose messages differ. (Some send-only routines of removed subsystems are gone, and
+the path length in vfs_nspace.defs grew.) No BSD call has another number of arguments. What the calls *do* was not compared.
+
+**Without the switch nothing changed:** M8 suite 9 + 6 + 6 + 7 checks pass; tests/a72patch passes; XNU 26.5's shell 8/8 and launchd 9/9.
+(A first try of these two, side by side on a busy PC, was too slow and ended once in a spinlock timeout with the lock already free, the known
+effect in the emulator. Repeated one after the other with `ml-timeout-global-scale=20`.)
+
+**On the way:** a disk image on a Windows drive, mounted in WSL through a loop device, lost data under memory pressure ("I/O error", dev loop0). At least seven
+unpacked files were damaged. The system was unpacked again on WSL's own disk and compared; the tests above except the first use that copy.
+
+**What this says about two systems on one drive:** the kernel is no obstacle, one kernel serves both with a boot argument. Not shown yet: Monterey's
+services after the boot tasks, and its desktop. The desktop is the larger part: PIEMacSurface, PIEMacDisplay, PIEMacInput, userland/wsnogpu and the Metal
+plug-in are made for 26.5. After that come the menu in American Pi(e), which has no input yet, and room on the drive (all four MBR slots are in use).
+
+Kernel 387de44f... Not on the Pi.

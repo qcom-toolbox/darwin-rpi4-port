@@ -6,6 +6,7 @@
 #   launchdsuffix=pie   our static init, which runs Apple's /bin/sh on the console
 #   (nothing)           Apple's /sbin/launchd
 #   wsl -d Ubuntu-26.04 -u root -- bash tests/qemu/mk-u3-sd.sh
+# STAGE: a folder on the same file system as OS, if OUT is on another. XNU 12: OS, DSC, OUT, STAGE and CACHE.
 # FULL=1: a root for the normal (multi-user) boot, u3-full.img: also CoreServices, Frameworks and
 # PrivateFrameworks without pictures, translations and models (FW, see docs/DEVLOG.md), and Apple's own
 # com.apple.getty switched on, with root logged in automatically. A development setting: no password.
@@ -18,6 +19,7 @@ DSC=${DSC:-/root/build/m12/dsc265/System/Library/dyld}
 OUT=${OUT:-/root/build/u2}
 FW=${FW:-/root/build/m12/os265fw}
 SL=${SL:-/root/build/m12/os265sl}
+CACHE=${CACHE:-/System/Cryptexes/OS/System/Library/dyld}   # where XNU 13+ has it; XNU 12: /System/Library/dyld
 HFSPLUS=${HFSPLUS:-/root/opt/libdmg-hfsplus/bin/hfsplus}
 T=$OS/System/Library/Templates/Data
 make -s -C "$REPO/userland/m8-init" launchd-u3
@@ -28,7 +30,7 @@ find "$OS" -type l -lname "$OS/*" -print0 | while IFS= read -r -d '' l; do
 done
 
 # A staging tree of hard links on the same file system: no data is copied twice.
-R=$OUT/u3-stage${FULL:+-full}; rm -rf "$R"; mkdir -p "$R"
+R=${STAGE:-$OUT}/u3-stage${FULL:+-full}; rm -rf "$R"; mkdir -p "$R"
 # No System/Volumes/Preboot: CarbonCore registers "/" and that path as two volumes, and aborts when both are the
 # same one (init_featureflags at boot did, and then every program read the feature flags from their files).
 mkdir -p "$R"/{dev,Volumes,cores,Users,Applications,opt,usr/share,System/Library,System/Volumes/{Data,VM,Update}}
@@ -43,14 +45,14 @@ rm -f "$R/private/etc/localtime"; ln -s /var/db/timezone/zoneinfo/US/Pacific "$R
 rm -f "$R/usr/share/zoneinfo"; ln -s /var/db/timezone/zoneinfo "$R/usr/share/zoneinfo"
 mkdir -p "$R/private/var/run" "$R/private/var/tmp" "$R/private/var/root"; chmod 1777 "$R/private/tmp" "$R/private/var/tmp"
 install -D -m 755 "$REPO/userland/m8-init/launchd-u3" "$R/usr/appleinternal/sbin/launchd.pie"
-C=$R/System/Cryptexes/OS/System/Library/dyld; mkdir -p "$C"
+C=$R$CACHE; mkdir -p "$C"
 for f in "$DSC"/dyld_shared_cache_arm64e*; do
 	case "$f" in *:*|*.map) continue ;; esac        # .atlas: without it logd_helper reads the whole cache at each boot
 	ln "$f" "$C/" 2>/dev/null || cp "$f" "$C/"
 done
 # dyld's boot stage (libignition) needs an APFS Preboot volume and fails without it (error 25). dyld then
 # falls back to the cache in /System/Library/dyld (dyld source, CacheFinder).
-ln -s ../Cryptexes/OS/System/Library/dyld "$R/System/Library/dyld"
+[ "$CACHE" = /System/Library/dyld ] || ln -s ../Cryptexes/OS/System/Library/dyld "$R/System/Library/dyld"
 if [ -n "${FULL:-}" ]; then
 	for d in CoreServices Frameworks PrivateFrameworks; do cp -al --remove-destination "$FW/System/Library/$d" "$R/System/Library/"; done
 	# Half of these files are Siri's dialogue templates and Ruby: not needed for a login prompt, and

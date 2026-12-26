@@ -35,6 +35,7 @@ int a72_report(char *buf, size_t size);
 static TUNABLE(uint32_t, a72_patch_mode, "a72_patch", 1);
 static uint64_t a72_patched[4];         /* replaced; another CPU was faster; the page had gone; objc_msgSend's lookups */
 
+extern bool pie_macos12;                 /* boot argument macos12, osfmk/ipc/ipc_policy.c */
 bool a72_crypto_checked;                /* cc_fips_test has ended */
 extern uint64_t a72_shared_region_slide(task_t);
 
@@ -82,6 +83,9 @@ a72_patch(arm_saved_state_t *ss, uint32_t w)
 		return false;
 	}
 	n = a72_equivalent(w);
+	if (pie_macos12 && (w & 0xFFFFFFE0) == 0xD53B42A0) {    /* its libcorecrypto aborts unless DIT can be switched on */
+		n = A72_DIT_ON | (w & 31);
+	}
 	if (n == 0) {
 		if (!a72_is_replacement(w)) {
 			return a72_patch_mode == 1 && (os_atomic_load(&a72_crypto_checked, relaxed) || !a72_in_corecrypto(pc)) &&

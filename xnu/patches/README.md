@@ -29,6 +29,7 @@ or adapted here, their source is also in `xnu/a72`, `xnu/graphics` or `xnu/sandb
 | 0018 | atomic instructions run in the program | ours (BSD-2-Clause) |
 | 0019 | root can read the screen, for tests | ours (BSD-2-Clause) |
 | 0020 | pictures and pointer go to the screen without a copy, off by default | ours, logic from ProjectMalum (MIT) |
+| 0021 | XNU 12's own programs run, with the boot argument `macos12=1`, off by default (parts of it in 0003 and 0013) | ours (BSD-2-Clause) |
 
 **These patches switch protections off** (0005, 0007, 0009). They are made for running XNU's programs on a test system, not
 for a kernel that should keep anyone out.

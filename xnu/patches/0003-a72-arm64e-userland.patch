@@ -41,7 +41,7 @@ diff -ruN a/xnu/bsd/dev/arm/kern_machdep.c b/xnu/bsd/dev/arm/kern_machdep.c
 diff -ruN a/xnu/osfmk/arm64/a72_a64e.c b/xnu/osfmk/arm64/a72_a64e.c
 --- a/xnu/osfmk/arm64/a72_a64e.c	1970-01-01 01:00:00.000000000 +0100
 +++ b/xnu/osfmk/arm64/a72_a64e.c	2026-12-22 20:24:42.570242307 +0100
-@@ -0,0 +1,819 @@
+@@ -0,0 +1,820 @@
 +/*
 + * darwin-rpi4 M12 port: from starbite (github.com/starbite-project/starbite, xnu/series-12377
 + * patches 0319, 0333, 0342-0344, 0350-0352, 0355; MIT: starbite's files without a header are MIT),
@@ -761,7 +761,8 @@ diff -ruN a/xnu/osfmk/arm64/a72_a64e.c b/xnu/osfmk/arm64/a72_a64e.c
 +		return true;
 +	}
 +	/* FEAT_DIT (ARMv8.4; XNU's corecrypto sets and restores it around every operation): data-
-+	 * independent timing is a hint, so MSR DIT is dropped and MRS DIT reads 0. */
++	 * independent timing is a hint, so MSR DIT is dropped and MRS DIT reads 0. For XNU 12 it reads as on (0021). */
++	extern bool pie_macos12;
 +	if ((w & 0xFFFFF0FF) == 0xD503405F ||                   /* MSR DIT, #imm */
 +	    (w & 0xFFFFFFE0) == 0xD51B42A0) {                   /* MSR DIT, Xt */
 +		set_saved_state_pc(ss, pc + 4);
@@ -769,7 +770,7 @@ diff -ruN a/xnu/osfmk/arm64/a72_a64e.c b/xnu/osfmk/arm64/a72_a64e.c
 +		return true;
 +	}
 +	if ((w & 0xFFFFFFE0) == 0xD53B42A0) {                   /* MRS Xt, DIT */
-+		reg_set(ss, w & 31, false, 0);
++		reg_set(ss, w & 31, false, pie_macos12 ? 1u << 24 : 0);
 +		set_saved_state_pc(ss, pc + 4);
 +		sweet_a64e_counts[7]++;
 +		return true;

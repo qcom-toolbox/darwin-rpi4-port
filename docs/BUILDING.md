@@ -86,6 +86,10 @@ This part is **not automatic**. The steps, with links to the details:
 | Owners of the services' folders, which unpacking loses | `tools/mac_owners.py` |
 | Network, automatic login, SSH | `build/pi-update-tree.sh`, `userland/update/install.sh` ([M15](M15-network.md)) |
 
+**XNU 12.6 (21G115), a trial** (DEVLOG 2026-12-26, late): the same kernel with the boot argument `macos12=1` runs its programs, shell and `launchd`
+in QEMU. There is no desktop for it yet. Its cache is in /System/Library/dyld, so both image builders get
+`CACHE=/System/Library/dyld`, with OS, DSC and OUT pointing to its files; the expected results are `tests/qemu/U3-*-12-expected.txt`.
+
 ## 6. Metal on the Pi's GPU
 
 ```sh

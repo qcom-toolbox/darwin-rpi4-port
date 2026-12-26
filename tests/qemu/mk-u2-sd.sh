@@ -12,7 +12,7 @@ OS=${OS:-/root/build/m12/os265}            # 7z x of the OS image: usr/lib/dyld,
 DSC=${DSC:-/root/build/m12/dsc265/System/Library/dyld}
 OUT=${OUT:-/root/build/u2}
 HFSPLUS=${HFSPLUS:-/root/opt/libdmg-hfsplus/bin/hfsplus}
-CACHE=/System/Cryptexes/OS/System/Library/dyld      # where XNU 13+ has it (a cryptex graft)
+CACHE=${CACHE:-/System/Cryptexes/OS/System/Library/dyld}   # where XNU 13+ has it (a cryptex graft); 12: /System/Library/dyld
 mkdir -p "$OUT"
 make -s -C "$REPO/userland/m8-init" launchd-u2
 

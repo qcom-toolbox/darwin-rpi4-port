@@ -10,6 +10,7 @@
 #define A72_NOP 0xD503201Fu
 #define A72_RET 0xD65F03C0u
 #define A72_ISB 0xD5033FDFu
+#define A72_DIT_ON 0xD2A02000u                          /* MOVZ Xt, #0x100, LSL #16: DIT is on, for XNU 12 */
 
 /* The replacement for w, or 0: w has none (or none is needed). */
 static inline uint32_t
@@ -79,6 +80,7 @@ a72_is_replacement(uint32_t w)
 	       (w & 0xFFE00400) == 0xF8400000 ||                /* LDUR */
 	       (w & 0xFFE00C00) == 0xF8400C00 ||                /* LDR, pre-index */
 	       (w & 0xFFFFFFE0) == 0xD2800000 ||                /* MOVZ Xt, #0 */
+	       (w & 0xFFFFFFE0) == A72_DIT_ON ||
 	       (w & 0xFFFFFC00) == 0xD3607C00 ||                /* LSL #32 */
 	       (w & 0x3FBFFC00) == 0x089FFC00;                  /* LDAR, STLR */
 }
