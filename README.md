@@ -41,7 +41,8 @@ State of 26 December 2026. "Pi" means seen on the real board; QEMU does not coun
 | Darwin with a shell and basic tools, built from source | works | Pi, QEMU |
 | Weston (Wayland) with a terminal on Darwin, drawn by the CPU | works | Pi |
 | XNU 26.5: login and desktop with Finder, Dock, System Settings, Terminal | works, slowly | Pi, QEMU |
-| XNU 26.5: network settings, SSH, automatic login, switching off | works | Pi, QEMU |
+| XNU 26.5: network settings, SSH, automatic login | works | Pi, QEMU |
+| XNU 26.5: switching off | works in QEMU; not yet seen on the Pi | QEMU |
 | Metal on the V3D 4.2 GPU | 6 of 7 of ProjectMalum's tests; the 7th needs instructions this GPU lacks | Pi |
 | XNU's desktop drawn by the GPU | works; 20 to 30 frames per second in simple animations | Pi |
 | Safari | shows simple pages; draws with the CPU so far | Pi |

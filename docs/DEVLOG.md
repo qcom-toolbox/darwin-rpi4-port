@@ -1840,3 +1840,22 @@ xnu/graphics/PIEMacScanout.cpp is a first version. **It is not in the build and 
 5. QEMU has no HVS: `macflipdry=1` tries the code there. Then on the Pi: first only read `kern.macflip_info`, then kern.macflip=2 (pointer), then 1.
 
 A new kernel on the Pi and the restart for it need the owner's OK.
+
+## 2026-12-26, 03:05: The repository made ready for a later public release
+
+It stays private for now. New: README.md, LICENSE (BSD-2-Clause), THIRD_PARTY_NOTICES.md with the licence texts, CONTRIBUTING.md,
+docs/README.md, docs/BUILDING.md, xnu/patches/README.md, tools/check_repo.sh.
+
+**Looked for in all tracked files and in the whole history:** files of Apple, keys, tokens, e-mail addresses: none. The history's only binary
+files are two pictures, two overlays of Raspberry Pi's firmware and five programs of our own.
+
+**Found and corrected:** three binary files were tracked (`userland/sync/sync`, the two overlays); 55 scripts had no SPDX line; paths of
+one PC were in three scripts; `tests/qemu/fetch-dtb.sh` ended with an error on Ubuntu 24.04, because dtc 1.7.0 cannot apply the KMS overlay
+(1.7.2 can). The build guide says 24.04 there, so everybody would have met it.
+
+**Tested:** the quick start of the README from a fresh clone (QEMU itself was there already): 4 of 4 PASS, the same bootloader as on the Pi
+(687c4260...), nothing changed in the working tree afterwards. tests/lwcr and tests/a72patch pass; of the bootloader's four unit tests three
+pass, `dsipanel-test` fails as in the original. `check_repo.sh` was also tried on files with five planted mistakes: all five found.
+
+**Not tested:** docs/BUILDING.md from an empty system to the end. Kernel, Darwin root and Metal plug-in were not built again; in their scripts
+only comments and the default paths changed.
