@@ -12,6 +12,7 @@ G=$(dirname "$0")/growfs K=/private/var/root/mbr-one-system D=/dev/rdisk0
 stop() { echo "STOP: $1"; exit 1; }
 [ "$(id -u)" = 0 ] || stop "not root"
 [ $# = 2 ] || [ $# = 3 ] || stop "make-room.sh MIB SLOT [shrink | split | back]"
+[ -x "$G" ] || chmod 755 "$G" || stop "no growfs next to this script"             # a copy from Windows loses the mark
 mount | grep -q '^/dev/disk0s4 on / (hfs' || stop "the running system is not on disk0s4"
 mounted() { mount | grep -q "^/dev/disk0s$1 on "; }
 "$G" volume / || stop "no answer from the file system"

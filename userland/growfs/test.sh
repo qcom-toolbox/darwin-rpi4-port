@@ -69,6 +69,8 @@ P=$T/putimage D=$T/part S=$T/stream; export ASAN_OPTIONS=detect_leaks=0	# it end
 { head -c 1M /dev/zero; head -c 5M /dev/urandom; head -c 3M /dev/zero; head -c 100000 /dev/urandom; head -c 20M /dev/zero; head -c 3000000 /dev/urandom; } >"$T/image"; truncate -s 41M "$T/image"
 head -c 48M /dev/urandom >"$D"; sha256sum "$D" >"$T/before"; cp "$D" "$T/old"
 python3 -I ../../tools/image_stream.py "$T/image" 1048576 >"$S"; [ "$(stat -c %s "$S")" -lt 10000000 ]; ok "zeros are not sent"
+python3 -I ../../tools/image_stream.py "$T/image" 1048576 40 | cmp - "$S"; python3 -I ../../tools/image_stream.py "$T/image" 0 33 >"$T/s"
+head -c 33M /dev/urandom >"$T/p"; "$P" "$T/p" write <"$T/s" | grep -q 'SYSTEM WRITTEN'; cmp "$T/p" <(head -c 33M "$T/image"); ok "a length of its own"
 same() { sha256sum -c --quiet "$T/before"; }
 "$P" "$D" <"$S" | grep -q 'CHECKED, nothing written'; same; ok "putimage: checking writes nothing"
 "$P" "$D" write <"$S" | grep -q 'SYSTEM WRITTEN'; cmp -n 41943040 "$D" <(tail -c +1048577 "$T/image"); ok "written: the same as the image"

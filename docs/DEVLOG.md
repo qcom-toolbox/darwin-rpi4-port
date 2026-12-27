@@ -2127,3 +2127,64 @@ and `cmdline.txt` arguments: [bootloader/american-pie/README.md](../bootloader/a
 Only displays of other boards.
 
 **Not tested:** the real Pi (its counter, its serial input, the watchdog during the menu). Nothing was written to its drive.
+
+## 2026-12-27, 11:00 to 16:00: A Monterey image for the Pi, and the room for it, rehearsed on the PC
+
+The owner's go-ahead: build the image and prepare the drive plan, without writing anything to the Pi. Plan with all steps and ways back: docs/M16-two-systems.md.
+
+**The image** (tests/qemu/mk-mac12-sd.sh, new: `UPDATE`, `ALL`, `IMAGE`)
+
+- Has now what the Pi's 26.5 got on 2026-12-25: Ethernet driver and its job, remote login with the same key, automatic login. **In QEMU, 12.6 loads the driver
+  ("result 0x0"), gets its address by DHCP, and `sw_vers` over SSH says 12.6 (21G115)** (raspi4b-20261227T102057Z-23791.log).
+- Owners: unpacking made everything root's, as with 26.5. `tools/hfs_owners.py` writes the 93 owners of Apple's image into the catalog.
+- **The root folder "/" had no owner** (99; `mkfs.hfsplus` leaves it so). XNU shows such a file as belonging to whoever looks, and treats it so. The same is
+  true of the Pi's 26.5. My first repair in the tool did nothing: `/` has no mode either, and then XNU ignores the stored owner (`getbsdattr`, hfs_catalog.c:3862).
+  Seen only when the image ran. The tool sets both now, and `/` was the only such entry among 558514. On the Pi, `chown 0:0 /` is part of the plan.
+- The first image lacked what had been left out for the emulator: other languages, dictionaries, voices, perl, manual pages; the Pi's 26.5 has all but the last three.
+  `ALL=.../full` has them: 435470 files, 20000 MiB, 8.1 GB compressed.
+- **The first login does not end within 55 minutes in QEMU, twice.** `sample` names the reason: lsd, `createAndSeedLocalDatabase`, `gatherLocalizedStringsForCFBundle`. It
+  registers every program in all 40 languages, for root and again for the user, and the login waits for it. This is what 26.5 did on the real Pi on 2026-12-23
+  (more than 32 minutes of a whole core); I had forgotten it. After a session that was cut off, it started from the beginning. So the first start and the first login
+  happen on the PC, written into the image: `tests/qemu/mk-mac12-first.sh`, in the -fast QEMU and without a network card (XNU writes down which card is en0; the Pi's
+  would become en1).
+- After the cut-off session the journal was replayed at the next start and the volume mounted.
+- A mistake of mine: the first build overwrote mac12.img, the base of last night's overlay m1.qcow2, which is lost. Its full copy mac12-used.img is there.
+
+**The drive.** userland/growfs can shrink now (`volume ... shrink`, `table ... split`, `table ... back`); 25 checks on the PC. Rehearsal on a drive image with
+the Pi's table, the copy of its system of 2026-12-25 enlarged to the Pi's 110.5 GB, and the kernel the Pi runs:
+
+| Step | Result |
+|---|---|
+| 2102 test files (0.8 GB) placed behind the cut, up to 91.5 GB | `far`, with `F_LOG2PHYS` |
+| File system from 110.5 to 70.5 GB while the desktop runs | 3 min 14 s; "Relocated 76801 blocks from 2 files"; logins over SSH had to wait meanwhile |
+| All files before and after, read from outside (`tools/hfs_sums.py`) | 188557 the same, among them all test files; 22 changed, 7 gone, 20 new: logs, settings, caches of the running desktop |
+| Table split: entry 4 ends at sector 156207104, entry 3 is the 40.1 GB behind it | written, old sector kept |
+| Clean shutdown, `fsck` | extents, catalog and block map in order; the "minor repair" of the volume header is reported for every such image |
+| Start from the new table through the new menu | 26.5 from disk0s4 |
+| `putimage` over SSH and a pipe, 136 MB into entry 3 of the running 26.5 | written, read back; the same bytes seen from outside. A connection that breaks: "the stream ends too early". A partition in use: refused |
+| The whole image as a stream (17.3 GB without its 3.7 GB of zeros), on the PC | the same as the image, byte for byte |
+| 12.6 started from entry 3 through the menu, key 2 | root on disk0s3; the partition of 26.5 is not mounted |
+| `growfs volume / grow` in the running 12.6 | from 21.0 to 40.1 GB in 4 s |
+| 26.5 started again with 12.6 behind it | does not mount it; asked to (`diskutil mount`), it refuses because the journal is not empty, and changes nothing |
+| A backup, `tar` through a pipe and SSH | works, keeps owners and flags |
+| **The way back**: `make-room.sh ... back`, restart, `growfs volume / grow` | the old table, 26.5 at 105399 MiB again, U2Root mounts and is clean; all 2102 test files and 188353 of 188599 files as before |
+
+**Why `putimage` instead of `gunzip` and `dd`.** The first script used Apple's tools and got nowhere in QEMU, so they were measured on the Pi itself: `gunzip` 5 MB/s,
+`shasum -a 256` 10, `openssl dgst -sha256` 1, `cksum` 100. The likely reason: they are built for instructions the Cortex-A72 lacks, which the kernel then has
+to stand in for. SHA-256 in plain C, built for the A72, does 76 MB/s there. The network brings 34 MB/s. So the image goes uncompressed, without its zeros.
+
+**Small things the rehearsal showed:** a copy from Windows loses the mark that makes a program executable (both scripts set it now); XNU empties /tmp at every
+start, so the tools go to /private/var/root; the memory guard of `run-raspi4b.sh` stopped one session because another project needed the memory, as it should.
+
+**If a new boot file does not start:** config.txt can choose by a wire, `[gpio5=0]` (pins 29 and 30). Rehearsed so far: writing the files. The choice itself is
+the firmware's, so only the Pi can show it.
+
+| Other checks | Result |
+|---|---|
+| `make test` in userland/growfs (table changes against sfdisk, broken input, `putimage` with every kind of broken stream) | 35 of 35 |
+| Boot files for both steps written into a FAT32 image with the Pi's own files | right, also when run twice |
+| The third menu entry, our own text system from disk0s2, with the current kernel | its prompt |
+| Read-only on the Pi: 105399 MiB volume, 23259 in use, only disk0s4 mounted, `/` without an owner, no /etc/fstab | as the plan assumes |
+
+**Not tested:** everything that needs the Pi: keys over its serial line in the menu, the wire on GPIO 5, 12.6 on the hardware and its network there, the new kernel
+with the GPU. Nothing was written to the Pi's drive.

@@ -87,7 +87,7 @@ This part is **not automatic**. The steps, with links to the details:
 | Network, automatic login, SSH | `build/pi-update-tree.sh`, `userland/update/install.sh` ([M15](M15-network.md)) |
 
 **XNU 12.6 (21G115), a trial** (DEVLOG 2026-12-26, late, and 2026-12-27): the same kernel with the boot argument `macos12=1` runs its programs, shell,
-`launchd` and, since 2026-12-27, its desktop in QEMU; it has not been on the Pi yet. `tests/qemu/mk-mac12-sd.sh` makes its image; how it gets next to
+`launchd` and, since 2026-12-27, its desktop in QEMU; it has not been on the Pi yet. `tests/qemu/mk-mac12-sd.sh` makes its image, `mk-mac12-first.sh` does its long first login; how it gets next to
 26.5 on the drive of the Pi: [M16](M16-two-systems.md). Its cache is in /System/Library/dyld, so both image builders get
 `CACHE=/System/Library/dyld`, with OS, DSC and OUT pointing to its files; the expected results are `tests/qemu/U3-*-12-expected.txt`.
 

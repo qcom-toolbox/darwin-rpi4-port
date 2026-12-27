@@ -10,6 +10,7 @@ D=${DEVICE:-/dev/rdisk0s1}
 sum() { /usr/bin/shasum -a 256 | /usr/bin/cut -c1-64; }
 stop() { echo "STOP: $1"; exit 1; }
 [ -s LIST ] || stop "no LIST"
+[ -x fatput ] || chmod 755 fatput || stop "no fatput"             # a copy from Windows loses the mark
 while read -r n old new; do
 	[ "$(sum <"$n")" = "$new" ] || stop "$n did not arrive whole"
 	now=$(./fatput "$D" get "$n" | sum)

@@ -24,7 +24,8 @@ Entries need not be in the order of their places on the drive. 26.5 keeps its nu
 
 ## Steps
 
-Commands run on the Pi as root over the serial line, files come over SSH. The scripts check first and stop at the first
+All of this has been done once on a copy of the drive in QEMU, there and back (DEVLOG 2026-12-27). Commands run on the Pi as root
+over the serial line, files come over SSH and wait in /private/var/root (XNU empties /tmp at every start). The scripts check first and stop at the first
 thing that is not as expected; without their last word they only check.
 
 | | Step | What it writes | Way back |
@@ -46,7 +47,7 @@ partition: "Ignore" is the right answer.
 Step 0 in detail. On the Pi, as root: `mkfifo -m 600 /tmp/pipe; chown pi /tmp/pipe; tar -cf /tmp/pipe -C / Users Library private`. On
 the PC: `ssh pi@... 'cat /tmp/pipe' > pi-before.tar`.
 
-Step 4 in detail. On the Pi, as root: `mkfifo -m 600 pipe; chown pi pipe; ./putimage disk0s3 write < pipe`. On the PC:
+Step 4 in detail. On the Pi, as root: `mkfifo -m 600 pipe; chown pi pipe; chmod 755 putimage; ./putimage disk0s3 write < pipe`. On the PC:
 `tools/image_stream.py IMAGE 1048576 > STREAM`, then `ssh pi@... 'cat > .../pipe' < STREAM`. If the connection breaks, the
 program says so, and the step starts again.
 
