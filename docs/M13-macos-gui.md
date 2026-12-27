@@ -37,6 +37,11 @@ their error messages and calls, or is in the cited Apple source; what is only as
   driver the GPU copies it): black areas. PIEMacDisplay completes a new buffer from the last one and copies the
   changed lines of each frame into the others. It also keeps its own copy of each layer, because a frame that only moves
   the pointer shows the main buffer again while WindowServer is already drawing in it.
+  After a sleep of the display 26.5 goes on with the same two buffers, 12.6 makes two new ones. The driver knows the last
+  four; the oldest goes first.
+- **XNU 12.6** (`macos12=1`, QEMU only so far) uses the same three drivers. What differs: IOSurface's replies and some call
+  numbers, a shorter SwapEnd, and pointer movements as 16.16 fixed-point numbers instead of doubles. Keys, buttons and
+  scrolling are the same.
 - **Two connections.** WindowServer opens the display twice: one connection owns layer 0 (the picture, two buffers by turns),
   the other layer 1 (a 128x128 surface with the pointer). So the layers belong to the display, not to the connection.
   Lines that did not change are found by comparing them and skipped before the colour conversion.

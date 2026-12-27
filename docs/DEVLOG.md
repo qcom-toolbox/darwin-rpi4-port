@@ -2042,3 +2042,49 @@ runs of the old tool differ from each other (12440); that these are only dates w
 this kernel goes anywhere near the Pi.
 
 Kernel 659f325d... Not on the Pi.
+
+## 2026-12-27 (night): XNU 12.6's desktop in QEMU
+
+In the emulator only (QEMU raspi4b, 4 GB, `macos12=1 macgfx=1`, drawn by the processor). Nothing of this is on the Pi.
+
+**Seen:** after the login Monterey shows its desktop: menu bar, Dock, Finder with the Applications folder, TextEdit, Calculator and System Preferences,
+all at once.
+
+**The grey screen with the wheel** was neither stuck nor an error. It is `UserAccountUpdater 0 12.6 0 21G115 standard notmigrated`, the update that XNU
+does for a user it does not know a version for: about 40 plug-ins, of which DockUpdater and WidgetsUpdater took almost two minutes each, waiting for lsd to
+index the programs. About 8 minutes at the first login. The versions are then kept in the user's `loginwindow.plist` (BuildVersionStampAsNumber and
+others).
+
+**Black patches after the display has slept, and leftovers of old pictures.** WindowServer draws by turns into two buffers, into each only what changed;
+PIEMacDisplay copies the changed lines into the other one, and knows up to four buffers for that. After each sleep WindowServer makes two new ones. From the
+second sleep on the list is full, and a new buffer took the *last* place: each of the two in use drove out the other, and nothing was copied any more.
+Seen in the frame log: known buffers "1 2 39 43", one frame later "1 2 39 44". Now the oldest one goes.
+XNU 26.5 never came to that: it goes on with the same two buffers after a sleep (frame log: 1 and 2 before and after two sleeps).
+
+**The pointer** only jumped to the edges. A movement event holds x, y and z as 64-bit floating-point numbers in XNU 26.5, but as 32-bit fixed-point
+numbers (16.16) in 12.6. Read the old way, 40.0 to the right is 0 to the right and 16452 down. Keys, buttons and scrolling have the same form in both
+(compared with 12.6's IOKit: IOHIDEventCreate... and its table of sizes). PIEMacInput sends the old form with `macos12=1`.
+
+**Also seen:** Finder says at each login that iCloud Drive may not work ("Couldn't communicate with a helper application"). CalendarAgent stops with an
+exception of its own in EventKit's birthday listener, analyticsd with a libxpc API misuse; neither is needed for the desktop. The updater ran at the first
+two logins and not at the third, because the note was missing after the first session; why is not known. (On the Pi's XNU 26.5 the note of
+2026-12-23 is still there.) Until XNU has settled after the login, every reaction takes seconds in the emulator.
+
+**Tests with this kernel** (* = one build earlier, without the change for the pointer and with an extra step for new buffers that turned out not to be
+needed and was taken out; the list of buffers is the same)
+
+| Test | Result |
+|---|---|
+| Monterey: login, Finder, pointer, Calculator (click, menu), System Preferences | works |
+| Monterey: typing in TextEdit * | works |
+| Monterey: display off and on twice, then unlocked * | buffers "2 38 39 40", then "39 40 44 45", no black, no leftovers |
+| M8 suite | 9 + 6 + 6 + 7 checks pass |
+| XNU 26.5: launchd, shell | 9/9, 8/8 |
+| tests/a72patch | pass |
+| XNU 26.5: desktop | a copy of the Pi's system, drawn by the processor: automatic login, wallpaper, Dock, widgets, two display sleeps, unlocking with the keyboard, pointer, Finder's File menu |
+
+**Not tried in Monterey:** network, sound, the GPU. ProjectMalum's Metal plug-in is built for 26.5; on the Pi Monterey would first draw with the processor.
+
+**For the menu in American Pi(e):** both systems use the same kernel and differ only in boot arguments (`rd=`, `macos12=1`).
+
+Kernel 41d79ee9... Not on the Pi.

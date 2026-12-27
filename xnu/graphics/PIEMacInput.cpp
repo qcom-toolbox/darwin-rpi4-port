@@ -371,8 +371,10 @@ struct KeyEvent { EventHead head; uint16_t page, usage; uint32_t down, flags; ui
 struct ButtonEvent { EventHead head; uint32_t mask; int32_t pressure; uint8_t number, clicks, pad[2]; uint32_t down; };
 struct ScrollEvent { EventHead head; int32_t x, y, z; };               // 16.16
 struct PointerEvent { EventHead head; uint64_t x, y, z; uint32_t buttons, pad; };      // IEEE doubles
+struct PointerEvent12 { EventHead head; int32_t x, y, z; uint32_t buttons; };          // XNU 12: 16.16; the others are the same there
 static_assert(sizeof(QueueElement) == 28 && sizeof(KeyEvent) == 0x20 && sizeof(ButtonEvent) == 0x20);
-static_assert(sizeof(PointerEvent) == 0x30 && sizeof(ScrollEvent) == 0x1c);
+static_assert(sizeof(PointerEvent) == 0x30 && sizeof(PointerEvent12) == 0x20 && sizeof(ScrollEvent) == 0x1c);
+extern "C" bool pie_macos12;                            // osfmk/ipc/ipc_policy.c, xnu/patches/0021
 enum { kEventButton = 2, kEventKey = 3, kEventScroll = 6, kEventPointer = 17, kAbsolute = 1 };
 
 class IOHIDEventService final : public IOService {
@@ -615,11 +617,8 @@ PIEInputUsage(uint32_t usage, int32_t value)
 void
 PIEInputSync()
 {
-	struct __attribute__((packed)) {
-		QueueElement q;
-		PointerEvent e;
-		struct __attribute__((packed)) { QueueElement q; ButtonEvent e; } b[8];
-	} m = {};
+	struct __attribute__((packed)) Button { QueueElement q; ButtonEvent e; } buttons[8] = {};
+	uint8_t m[sizeof(QueueElement) + sizeof(PointerEvent) + sizeof(buttons)];
 	struct __attribute__((packed)) { QueueElement q; ScrollEvent e; } w = {};
 	if (!gInputLock) {
 		return;
@@ -633,7 +632,7 @@ PIEInputSync()
 		if (p.x || p.y || changed) {
 			for (uint32_t i = 0; i < 8; i++) {
 				if (changed >> i & 1) {
-					auto &b = m.b[n++];
+					auto &b = buttons[n++];
 					uint32_t down = p.buttons >> i & 1;
 					b.q = element(gMouse, now, 1, kAbsolute);
 					b.e.head.size = sizeof(b.e);
@@ -647,13 +646,22 @@ PIEInputSync()
 					b.e.down = down;
 				}
 			}
-			m.q = element(gMouse, now, 1 + n, 0);
-			m.e.head.size = sizeof(m.e);
-			m.e.head.type = kEventPointer;
-			m.e.x = asDouble(p.x);
-			m.e.y = asDouble(p.y);
-			m.e.buttons = p.buttons;
-			gMouseClient->queue->enqueue(&m, uint32_t(sizeof(m.q) + sizeof(m.e) + n * sizeof(m.b[0])));
+			PointerEvent e = {};
+			PointerEvent12 old = {};
+			uint32_t size = pie_macos12 ? sizeof(old) : sizeof(e), at = 0;
+			auto add = [&](const void *part, size_t length) { bcopy(part, m + at, length); at += uint32_t(length); };
+			e.head.size = old.head.size = size;
+			e.head.type = old.head.type = kEventPointer;
+			e.x = asDouble(p.x);
+			e.y = asDouble(p.y);
+			old.x = p.x * 65536;
+			old.y = p.y * 65536;
+			e.buttons = old.buttons = p.buttons;
+			QueueElement q = element(gMouse, now, 1 + n, 0);
+			add(&q, sizeof(q));
+			add(pie_macos12 ? static_cast<const void *>(&old) : &e, size);
+			add(buttons, n * sizeof(buttons[0]));
+			gMouseClient->queue->enqueue(m, at);
 		}
 		if (p.wheel) {
 			w.q = element(gMouse, now, 1, 0);

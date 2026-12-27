@@ -1239,7 +1239,7 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +}
 --- a/xnu/iokit/Drivers/rpi/PIEMacDisplay.cpp	1970-01-01 01:00:00.000000000 +0100
 +++ b/xnu/iokit/Drivers/rpi/PIEMacDisplay.cpp	1970-01-01 01:00:00.000000000 +0100
-@@ -0,0 +1,785 @@
+@@ -0,0 +1,796 @@
 +// SPDX-License-Identifier: MIT
 +// IOMobileFramebuffer for XNU 26.5's WindowServer on the firmware's framebuffer (boot-arg macgfx=1). The CPU puts
 +// the layers together. Derived from ProjectMalum's Big Sur version, arm64/tools/iomobile-framebuffer-arm64.cpp,
@@ -1638,26 +1638,32 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +static void
 +completeBuffer(Slot &slot, const PIESurfaceView &s, const PIESurfaceView &last)
 +{
-+	PIESurfaceView *place = &slot.buffers[kBuffers - 1];
 +	for (auto &b : slot.buffers) {
 +		if (b.object == s.object) {
 +			return;
 +		}
 +	}
++	// The oldest comes first and has to go when the list is full. (The newest must not: XNU 12 makes two new buffers after
++	// each sleep of the display. After the second sleep each would drive out the other for ever.)
++	unsigned count = 0;
 +	for (auto &b : slot.buffers) {
-+		if (b.object && !sameShape(b, s)) {
++		if (b.object && sameShape(b, s)) {
++			slot.buffers[count++] = b;
++		} else {
 +			OSSafeReleaseNULL(b.object);
 +		}
 +	}
-+	for (auto &b : slot.buffers) {
-+		if (!b.object) {
-+			place = &b;
-+			break;
++	if (count == kBuffers) {
++		slot.buffers[0].object->release();
++		for (count = 0; count < kBuffers - 1; count++) {
++			slot.buffers[count] = slot.buffers[count + 1];
 +		}
 +	}
-+	OSSafeReleaseNULL(place->object);
-+	*place = s;
-+	place->object->retain();
++	for (unsigned i = count; i < kBuffers; i++) {
++		slot.buffers[i] = {};
++	}
++	slot.buffers[count] = s;
++	s.object->retain();
 +	if (!last.object || !sameShape(s, last) || last.object == s.object) {
 +		return;
 +	}
@@ -1866,6 +1872,11 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +		clock_get_system_microtime(&sec, &us);
 +		IOLog("PIEDisplay: %lu.%03u frame %u: layers 0x%x off 0x%x, surfaces %u %u %u %u, lines %d to %d\n", (unsigned long)sec, us / 1000,
 +		    word(oTicket), updated, disabled, word(oSurface), word(oSurface + 4), word(oSurface + 8), word(oSurface + 12), from, to);
++		const Slot &slot = display->slots[0];
++		const PIESurfaceView &v = slot.now.surface;
++		IOLog("PIEDisplay:   picture %u: %ux%u, %u bytes per row, format 0x%x, %d,%d %dx%d to %d,%d %dx%d; known buffers %u %u %u %u\n", v.id, v.width,
++		    v.height, v.pitch, v.format, slot.now.from.x, slot.now.from.y, slot.now.from.w, slot.now.from.h, slot.now.to.x, slot.now.to.y,
++		    slot.now.to.w, slot.now.to.h, slot.buffers[0].id, slot.buffers[1].id, slot.buffers[2].id, slot.buffers[3].id);
 +	}
 +	done = word(oTicket);
 +	if (shown++ < 6) {
@@ -2027,7 +2038,7 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +}
 --- a/xnu/iokit/Drivers/rpi/PIEMacInput.cpp	1970-01-01 01:00:00.000000000 +0100
 +++ b/xnu/iokit/Drivers/rpi/PIEMacInput.cpp	1970-01-01 01:00:00.000000000 +0100
-@@ -0,0 +1,727 @@
+@@ -0,0 +1,735 @@
 +// SPDX-License-Identifier: MIT
 +// IOHIDSystem as XNU 26.5's WindowServer needs it to start: the shared page with the cursor, and the calls that
 +// tell it about displays (boot-arg macgfx=1). Our own code; the calls and the page's layout are those of Apple's
@@ -2401,8 +2412,10 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +struct ButtonEvent { EventHead head; uint32_t mask; int32_t pressure; uint8_t number, clicks, pad[2]; uint32_t down; };
 +struct ScrollEvent { EventHead head; int32_t x, y, z; };               // 16.16
 +struct PointerEvent { EventHead head; uint64_t x, y, z; uint32_t buttons, pad; };      // IEEE doubles
++struct PointerEvent12 { EventHead head; int32_t x, y, z; uint32_t buttons; };          // XNU 12: 16.16; the others are the same there
 +static_assert(sizeof(QueueElement) == 28 && sizeof(KeyEvent) == 0x20 && sizeof(ButtonEvent) == 0x20);
-+static_assert(sizeof(PointerEvent) == 0x30 && sizeof(ScrollEvent) == 0x1c);
++static_assert(sizeof(PointerEvent) == 0x30 && sizeof(PointerEvent12) == 0x20 && sizeof(ScrollEvent) == 0x1c);
++extern "C" bool pie_macos12;                            // osfmk/ipc/ipc_policy.c, xnu/patches/0021
 +enum { kEventButton = 2, kEventKey = 3, kEventScroll = 6, kEventPointer = 17, kAbsolute = 1 };
 +
 +class IOHIDEventService final : public IOService {
@@ -2645,11 +2658,8 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +void
 +PIEInputSync()
 +{
-+	struct __attribute__((packed)) {
-+		QueueElement q;
-+		PointerEvent e;
-+		struct __attribute__((packed)) { QueueElement q; ButtonEvent e; } b[8];
-+	} m = {};
++	struct __attribute__((packed)) Button { QueueElement q; ButtonEvent e; } buttons[8] = {};
++	uint8_t m[sizeof(QueueElement) + sizeof(PointerEvent) + sizeof(buttons)];
 +	struct __attribute__((packed)) { QueueElement q; ScrollEvent e; } w = {};
 +	if (!gInputLock) {
 +		return;
@@ -2663,7 +2673,7 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +		if (p.x || p.y || changed) {
 +			for (uint32_t i = 0; i < 8; i++) {
 +				if (changed >> i & 1) {
-+					auto &b = m.b[n++];
++					auto &b = buttons[n++];
 +					uint32_t down = p.buttons >> i & 1;
 +					b.q = element(gMouse, now, 1, kAbsolute);
 +					b.e.head.size = sizeof(b.e);
@@ -2677,13 +2687,22 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +					b.e.down = down;
 +				}
 +			}
-+			m.q = element(gMouse, now, 1 + n, 0);
-+			m.e.head.size = sizeof(m.e);
-+			m.e.head.type = kEventPointer;
-+			m.e.x = asDouble(p.x);
-+			m.e.y = asDouble(p.y);
-+			m.e.buttons = p.buttons;
-+			gMouseClient->queue->enqueue(&m, uint32_t(sizeof(m.q) + sizeof(m.e) + n * sizeof(m.b[0])));
++			PointerEvent e = {};
++			PointerEvent12 old = {};
++			uint32_t size = pie_macos12 ? sizeof(old) : sizeof(e), at = 0;
++			auto add = [&](const void *part, size_t length) { bcopy(part, m + at, length); at += uint32_t(length); };
++			e.head.size = old.head.size = size;
++			e.head.type = old.head.type = kEventPointer;
++			e.x = asDouble(p.x);
++			e.y = asDouble(p.y);
++			old.x = p.x * 65536;
++			old.y = p.y * 65536;
++			e.buttons = old.buttons = p.buttons;
++			QueueElement q = element(gMouse, now, 1 + n, 0);
++			add(&q, sizeof(q));
++			add(pie_macos12 ? static_cast<const void *>(&old) : &e, size);
++			add(buttons, n * sizeof(buttons[0]));
++			gMouseClient->queue->enqueue(m, at);
 +		}
 +		if (p.wheel) {
 +			w.q = element(gMouse, now, 1, 0);

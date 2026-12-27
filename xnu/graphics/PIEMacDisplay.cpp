@@ -396,26 +396,32 @@ sameShape(const PIESurfaceView &a, const PIESurfaceView &b)
 static void
 completeBuffer(Slot &slot, const PIESurfaceView &s, const PIESurfaceView &last)
 {
-	PIESurfaceView *place = &slot.buffers[kBuffers - 1];
 	for (auto &b : slot.buffers) {
 		if (b.object == s.object) {
 			return;
 		}
 	}
+	// The oldest comes first and has to go when the list is full. (The newest must not: XNU 12 makes two new buffers after
+	// each sleep of the display. After the second sleep each would drive out the other for ever.)
+	unsigned count = 0;
 	for (auto &b : slot.buffers) {
-		if (b.object && !sameShape(b, s)) {
+		if (b.object && sameShape(b, s)) {
+			slot.buffers[count++] = b;
+		} else {
 			OSSafeReleaseNULL(b.object);
 		}
 	}
-	for (auto &b : slot.buffers) {
-		if (!b.object) {
-			place = &b;
-			break;
+	if (count == kBuffers) {
+		slot.buffers[0].object->release();
+		for (count = 0; count < kBuffers - 1; count++) {
+			slot.buffers[count] = slot.buffers[count + 1];
 		}
 	}
-	OSSafeReleaseNULL(place->object);
-	*place = s;
-	place->object->retain();
+	for (unsigned i = count; i < kBuffers; i++) {
+		slot.buffers[i] = {};
+	}
+	slot.buffers[count] = s;
+	s.object->retain();
 	if (!last.object || !sameShape(s, last) || last.object == s.object) {
 		return;
 	}
@@ -624,6 +630,11 @@ IOMobileFramebufferUserClient::swap(const uint8_t *in)
 		clock_get_system_microtime(&sec, &us);
 		IOLog("PIEDisplay: %lu.%03u frame %u: layers 0x%x off 0x%x, surfaces %u %u %u %u, lines %d to %d\n", (unsigned long)sec, us / 1000,
 		    word(oTicket), updated, disabled, word(oSurface), word(oSurface + 4), word(oSurface + 8), word(oSurface + 12), from, to);
+		const Slot &slot = display->slots[0];
+		const PIESurfaceView &v = slot.now.surface;
+		IOLog("PIEDisplay:   picture %u: %ux%u, %u bytes per row, format 0x%x, %d,%d %dx%d to %d,%d %dx%d; known buffers %u %u %u %u\n", v.id, v.width,
+		    v.height, v.pitch, v.format, slot.now.from.x, slot.now.from.y, slot.now.from.w, slot.now.from.h, slot.now.to.x, slot.now.to.y,
+		    slot.now.to.w, slot.now.to.h, slot.buffers[0].id, slot.buffers[1].id, slot.buffers[2].id, slot.buffers[3].id);
 	}
 	done = word(oTicket);
 	if (shown++ < 6) {
