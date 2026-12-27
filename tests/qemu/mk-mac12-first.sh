@@ -21,7 +21,7 @@ boot)
 	T=$(mktemp -d); trap 'rm -r "$T"' EXIT; : >"$T/none"
 	cat >"$T/in" <<'I'
 caffeinate -dis & b() { ps -axo pcpu,comm | awk '/\/(lsd|iconservicesagent|fontworker|UserAccountUpdater)$/ && $1 > 10' | grep -c .; }
-n=0; while [ $n -lt 9 ]; do sleep 20; if pgrep -xq Finder && [ "$(b)" = 0 ]; then n=$((n+1)); else n=0; fi; done; echo LOGIN DONE; uptime
+n=0; while [ $n -lt 6 ]; do sleep 20; if pgrep -xq Finder && [ "$(b)" = 0 ]; then n=$((n+1)); else n=0; fi; done; echo LOGIN DONE; uptime
 sync; shutdown -h now
 I
 	QEMU=${QEMU:-$HOME/opt/qemu-v11.1.4/bin/qemu-system-aarch64-fast} SD=$N SNAPSHOT=off BUNDLE=$BUNDLE PIE_RASPI4B_4GB=1 \
@@ -29,6 +29,8 @@ I
 		QEMU_ARGS="-no-reboot ${QEMU_ARGS:-}" bash tests/qemu/run-u2.sh "${SECONDS_MAX:-7200}" ;;
 finish)
 	L=$(losetup --show -f -o 1048576 --sizelimit $((MB * 1048576)) "$OUT/$N"); trap 'losetup -d "$L"' EXIT
+	# fsck looks at the structure only. Bit 8 of the volume header's attributes says whether it was unmounted.
+	[ $((0x$(dd if="$L" bs=1 skip=1030 count=1 status=none | od -An -tx1 | tr -d ' ') & 1)) = 1 ] || { echo "$N was not shut down: start again with prepare" >&2; exit 1; }
 	fsck.hfsplus -fn "$L" >"$OUT/mac12-first-fsck.log" 2>&1 || true
 	grep '^   ' "$OUT/mac12-first-fsck.log" | grep -vE 'Executing fsck_hfs|The volume name is|Volume header needs minor repair' &&
 		{ echo "not clean: was it shut down?" >&2; exit 1; }

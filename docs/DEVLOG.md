@@ -2146,7 +2146,8 @@ The owner's go-ahead: build the image and prepare the drive plan, without writin
   registers every program in all 40 languages, for root and again for the user, and the login waits for it. This is what 26.5 did on the real Pi on 2026-12-23
   (more than 32 minutes of a whole core); I had forgotten it. After a session that was cut off, it started from the beginning. So the first start and the first login
   happen on the PC, written into the image: `tests/qemu/mk-mac12-first.sh`, in the -fast QEMU and without a network card (XNU writes down which card is en0; the Pi's
-  would become en1).
+  would become en1). **There the full image shows its desktop after 22 minutes: menu bar, Finder, Dock** (raspi4b-20261227T145222Z-220269.log). The memory guard then ended
+  that session before its shutdown. The script's check still said "clean": fsck looks at the structure only. It reads the "unmounted" bit of the volume header now.
 - After the cut-off session the journal was replayed at the next start and the volume mounted.
 - A mistake of mine: the first build overwrote mac12.img, the base of last night's overlay m1.qcow2, which is lost. Its full copy mac12-used.img is there.
 
