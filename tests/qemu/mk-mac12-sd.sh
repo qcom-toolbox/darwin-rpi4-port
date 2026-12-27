@@ -5,6 +5,11 @@
 #   wsl -d Ubuntu-26.04 -u root -- bash tests/qemu/mk-mac12-sd.sh
 # N: folder with os/ dsc/ (as for mk-u3-sd.sh) and all/ (the whole system volume without other languages, other processors'
 # caches, kexts of other machines; 7z x -snl -snld, log in x-all-*.log). TEXT=1: without WindowServer and login window.
+# ALL=N/full: the same with all languages, dictionaries, voices, perl and manual pages (logs x-full-*.log), for the Pi.
+# IMAGE: name of the file made in OUT. Overlays (qemu-img create -b) of an image that is made anew are lost.
+# owners.txt in N gives the services their folders back, which unpacking made root's:
+#   7z l -slt SYSTEM.apfs System/Library/Templates/Data | python3 tools/mac_owners.py list >owners.txt
+# UPDATE=folder of build/pi-update-tree.sh: network, remote login with a key, automatic login, as on the Pi's XNU 26.5.
 # Apple's files and the image stay outside the repository.
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
@@ -13,28 +18,31 @@ OUT=${OUT:-/root/build/u2m}
 USERFILE=${USERFILE:-$REPO/tests/qemu/test-user.txt}
 HFSPLUS=${HFSPLUS:-/root/opt/libdmg-hfsplus/bin/hfsplus}
 PICTURE=${PICTURE:-$N/desktop.jpg}        # stands in for XNU's own desktop picture (93 MB, HEVC, decoded by the CPU)
+ALL=${ALL:-$N/all}
+IMAGE=${IMAGE:-mac12.img}
 MB=${MB:-18000}
+UPDATE=${UPDATE:-}
 T=$N/os/System/Library/Templates/Data
 LIB=System/Library
-make -s -C "$REPO/userland/wsnogpu"; make -s -C "$REPO/userland/m8-init" launchd-u3
+make -s -C "$REPO/userland/wsnogpu"; make -s -C "$REPO/userland/growfs" growfs; make -s -C "$REPO/userland/m8-init" launchd-u3
 
 # A staging tree of hard links: no data is copied twice, and the unpacked files stay as they are.
-R=$N/stage; rm -rf "$R"; cp -al "$N/all" "$R"
+R=$N/stage; rm -rf "$R"; cp -al "$ALL" "$R"
 for d in bin sbin; do cp -al "$N/os/$d" "$R/"; done
 rm -rf "$R/Library" "$R/private"; cp -al "$T/Library" "$R/Library"; cp -al "$T/private" "$R/private"
 cp -al "$T/Applications/." "$R/Applications/"; cp -al --remove-destination "$T/usr/." "$R/usr/"
 find "$R" -name '*:com.apple.*' -delete               # what 7z writes next to compressed files; only this copy's names
 # 7z -snl puts its output directory in front of absolute link targets, and leaves out links that lead through other links.
-for d in "$N/all" "$N/os"; do
+for d in "$N/all" "$ALL" "$N/os"; do
 	find "$R" -type l -lname "$d/*" -print0 | while IFS= read -r -d '' l; do t=$(readlink "$l"); ln -sfn "${t#"$d"}" "$l"; done
 done
-sed -n 's/^ERROR: Dangerous link via another link was ignored : \(.*\) : \(.*\)$/\1\t\2/p' "$N"/x-all-*.log | while IFS=$'\t' read -r l t; do
+sed -n 's/^ERROR: Dangerous link via another link was ignored : \(.*\) : \(.*\)$/\1\t\2/p' "$N"/x-all-*.log $([ "$ALL" = "$N/all" ] || ls "$N/x-$(basename "$ALL")"-*.log) | while IFS=$'\t' read -r l t; do
 	case "$t" in "$LIB"/* | usr/* | Library/*) t=/$t ;; esac
 	mkdir -p "$R/$(dirname "$l")"; ln -sfn "$t" "$R/$l"
 done
 # Not for this machine: kexts (but for the HID plug-ins that programs load), dictionaries of other languages
 find "$R/$LIB/Extensions" -mindepth 1 -maxdepth 1 ! -name 'IOHIDFamily.kext' ! -name 'IOSurface.kext' -exec rm -rf {} +
-find "$R/$LIB/LinguisticData" -mindepth 1 -maxdepth 1 -name 'RequiredAssets_*' ! -name '*_en.bundle' ! -name '*_root.bundle' -exec rm -rf {} +
+[ "$ALL" != "$N/all" ] || find "$R/$LIB/LinguisticData" -mindepth 1 -maxdepth 1 -name 'RequiredAssets_*' ! -name '*_en.bundle' ! -name '*_root.bundle' -exec rm -rf {} +
 # No System/Volumes/Preboot: CarbonCore registers "/" and that path as two volumes and aborts when they are one.
 rm -rf "$R"/System/Volumes/*; mkdir -p "$R"/System/Volumes/{Data,VM,Update} "$R"/{dev,Volumes,cores,Users,opt}
 for l in etc var tmp; do ln -sfn private/$l "$R/$l"; done
@@ -59,6 +67,7 @@ cat >"$W/disabled" <<'P'
 <key>com.apple.getty</key><false/>
 </dict></plist>
 P
+[ ! -f "$UPDATE/authorized_keys" ] || sed -i 's|^</dict>|<key>com.openssh.sshd</key><false/>\n&|' "$W/disabled"
 put "$W/disabled" private/var/db/com.apple.xpc.launchd/disabled.plist
 
 # launchd's services: without what cannot work here or costs too much; WindowServer with userland/wsnogpu.
@@ -94,13 +103,31 @@ put("SystemConfiguration/com.apple.DiskArbitration.diskarbitrationd.plist", {"DA
 P
 tr -d '\r' <"$REPO/userland/rc.server" >"$W/rc.server"; put "$W/rc.server" private/etc/rc.server 755
 python3 "$REPO/tools/mac_user.py" "$T" "$USERFILE" "$W/user" $([ ! -f "$PICTURE" ] || echo "$PICTURE"); cp -a --remove-destination "$W/user/." "$R/"
+if [ -n "$UPDATE" ]; then          # what userland/update/install.sh does on a running system
+	(cd "$UPDATE/root" && find . -type f) | while IFS= read -r f; do
+		f=${f#./}; m=644; case /$f in */bin/* | */sbin/* | */libexec/*) m=755 ;; */kcpassword) m=600 ;; esac
+		put "$UPDATE/root/$f" "$f" $m
+	done
+	user=$(cut -d: -f1 "$USERFILE" | tr -d '\r\n')
+	[ ! -f "$UPDATE/authorized_keys" ] || { install -d -m 700 "$R/Users/$user/.ssh"; put "$UPDATE/authorized_keys" "Users/$user/.ssh/authorized_keys" 600; }
+	[ ! -f "$UPDATE/login" ] || python3 - "$R/Library/Preferences/com.apple.loginwindow.plist" "$(cat "$UPDATE/login")" <<'P'
+import os, plistlib, sys
+d = plistlib.load(open(sys.argv[1], "rb")) if os.path.exists(sys.argv[1]) else {}
+if os.path.lexists(sys.argv[1]): os.remove(sys.argv[1])       # a hard link
+plistlib.dump({**d, "autoLoginUser": sys.argv[2]}, open(sys.argv[1], "wb"))
+P
+fi
+# The other systems on the Pi's drive are not mounted by themselves; "diskutil mount disk0s4" does it, for reading only.
+printf 'LABEL=%s none hfs ro,noauto\n' U3Root M9Root >"$W/fstab"; put "$W/fstab" private/etc/fstab
+put "$REPO/userland/growfs/growfs" usr/local/sbin/growfs 755           # the volume grows to its partition on the Pi
 du -sm "$R"; find "$R" | wc -l; [ -z "${STAGE_ONLY:-}" ] || exit 0
 
-SD=$OUT/mac12.img; NEW=$SD.new; rm -f "$NEW"; truncate -s $(((MB + 1) * 1048576)) "$NEW"
+SD=$OUT/$IMAGE; NEW=$SD.new; rm -f "$NEW"; truncate -s $(((MB + 1) * 1048576)) "$NEW"
 printf 'label: dos\nstart=2048, size=%d, type=af\n' $((MB * 2048)) | sfdisk -q "$NEW"
 L=$(losetup --show -f -o 1048576 --sizelimit $((MB * 1048576)) "$NEW"); trap 'losetup -d "$L"; rm -rf "$W"' EXIT
 mkfs.hfsplus -J -v Monterey "$L" >/dev/null
 "$HFSPLUS" -s clone_link -m no "$L" addall "$R" / >"$OUT/mac12-addall.log" 2>&1 || { tail -5 "$OUT/mac12-addall.log"; exit 1; }
+[ ! -f "$N/owners.txt" ] || python3 "$REPO/tools/hfs_owners.py" "$L" "$N/owners.txt"
 python3 "$REPO/tools/hfs_restrict.py" "$L" --system
 python3 "$REPO/tools/hfs_restrict.py" "$L" dyld_shared_cache_arm64e
 fsck.hfsplus -fn "$L" >"$OUT/mac12-fsck.log" 2>&1 || true              # see mk-u3-sd.sh about the "minor repair" line

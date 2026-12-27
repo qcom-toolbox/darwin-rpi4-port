@@ -51,5 +51,7 @@ __pycache__/
 # the test account of the GUI image (tools/mac_user.py writes it when it is missing)
 tests/qemu/test-user.txt
 /userland/growfs/growfs
+/userland/growfs/far
+/userland/growfs/putimage
 # settings of this PC (build/local.env.example)
 /build/local.env
