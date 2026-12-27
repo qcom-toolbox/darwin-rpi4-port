@@ -10,4 +10,7 @@ void fbcon_putc(char c);
 bool fbcon_text(void);                  /* the pie to text, with what was printed; false if not the pie */
 void fbcon_pie(void);                   /* back to the pie */
 bool fbcon_question(bool on);           /* the question mark over the pie, or not; false if no pie */
+bool fbcon_menu_begin(uint32_t lines);  /* room for a menu, under the pie if it fits; false if no screen */
+void fbcon_menu_line(uint32_t n, const char *s, bool marked);
+void fbcon_menu_end(void);              /* what was there before the menu, with what was printed */
 #endif

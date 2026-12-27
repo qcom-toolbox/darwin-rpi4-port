@@ -85,3 +85,13 @@ INPUT=tests/qemu/M8c-input.txt INPUT_DELAY=35 INPUT_GAP=8 \
 INPUT=tests/qemu/M8rw-input.txt INPUT_DELAY=35 INPUT_GAP=8 \
     tests/qemu/run-raspi4b.sh tests/qemu/M8rw-expected.txt 110 -- -initrd out/m8.bundle
 ```
+
+## American Pi(e)'s menu for several systems
+
+```sh
+python3 tests/qemu/menu-test.py                 # 17 cases: keys, countdown, cmdline.txt's arguments, a damaged table; 10 s
+python3 tests/qemu/menu-test.py -p DIR number   # only the cases with "number" in their name, with pictures of the screen
+```
+
+`dual-disk.sh` joins the first partitions of several images into one read-only drive, without copying them, so that one
+bundle can start each of them (its header says how).

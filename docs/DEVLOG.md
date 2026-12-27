@@ -2088,3 +2088,42 @@ needed and was taken out; the list of buffers is the same)
 **For the menu in American Pi(e):** both systems use the same kernel and differ only in boot arguments (`rd=`, `macos12=1`).
 
 Kernel 41d79ee9... Not on the Pi.
+
+## 2026-12-27: a menu in American Pi(e) for two systems on one drive
+
+XNU 26.5 and 12.6 run on the same kernel and differ only in boot arguments. So the bundle now can hold a table of systems (name, title, boot
+arguments), and American Pi(e) 0.0.2 asks which one to start: on the HDMI screen and the serial console, with a countdown to the default one. Format, keys
+and `cmdline.txt` arguments: [bootloader/american-pie/README.md](../bootloader/american-pie/README.md).
+
+**Decisions**
+
+- The bundle's `bootargs` entry stays and holds the default system's arguments. An older American Pi(e) ignores the new entry and starts that system, and so
+  does the new one if the table is damaged. Bundles without systems come out byte for byte as before.
+- xnu's `PE_parse_boot_argn` takes the first of two arguments with the same name. The firmware's and `cmdline.txt`'s used to come first; a chosen system's
+  now come before them, or a `rd=` in `cmdline.txt` would beat the menu.
+- The menu never waits for ever, and only known keys count, so an open serial line cannot stop an unattended start. While it waits it renews the watchdog of a
+  fallback boot (16 s on the Pi).
+- Keys come from the serial console only. A USB keyboard would need drivers for PCIe, xHCI, hubs and HID in the bootloader; QEMU's raspi4b has none of these
+  to test with.
+
+**Found on the way**
+
+- Characters that arrive just before the question counted as an answer. Now there must be 0.1 s of silence first.
+- The Pi's firmware may set up the UART for output only. Not known, and QEMU does not show it; the bootloader switches the receiver on if it is off.
+
+**Tests in QEMU**
+
+| Test | Result |
+|---|---|
+| `make test`: table and keys | 35 checks pass |
+| `tests/qemu/menu-test.py` | 17 of 17 |
+| Pictures: 640x480, 1024x768, 1920x1080, nine systems, after the menu with and without `-v` | right |
+| One drive with both systems (`tests/qemu/dual-disk.sh`), no key pressed | after 10 s XNU 26.5 from disk0s1, up to its desktop's Dock |
+| The same drive, `2` pressed | XNU 12.6 (21G115) from disk0s2, its shell, login and desktop; so far it had only started from a first partition |
+| American Pi(e) 0.0.1 with a bundle that has systems | starts the default one, no menu |
+| M1, M3, M7, M8 suite with American Pi(e) 0.0.2 | 4 + 8 + 7, and 9 + 6 + 6 + 7 checks pass |
+
+`dsipanel-test` in `make test` fails ("no pie,id: parsed"), and already did before this change: pieboot accepts a panel without an ID, its test expects a refusal.
+Only displays of other boards.
+
+**Not tested:** the real Pi (its counter, its serial input, the watchdog during the menu). Nothing was written to its drive.

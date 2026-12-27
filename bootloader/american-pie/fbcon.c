@@ -107,16 +107,21 @@ fbcon_init(uint64_t base, uint32_t width, uint32_t height, uint32_t row_bytes, u
 }
 
 static void
-draw(char c)
+glyph(uint32_t x0, uint32_t y0, char c, uint32_t ink, uint32_t paper)
 {
 	const uint8_t *g = pieboot_font[(c >= 32 && c < 127) ? c - 32 : '?' - 32];
-	uint32_t x0 = col * 8 * scale, y0 = row * 16 * scale;
 	for (uint32_t y = 0; y < 16 * scale; y++) {
 		uint8_t bits = g[y / scale];
 		for (uint32_t x = 0; x < 8 * scale; x++) {
-			pixel(x0 + x, y0 + y, (bits >> (x / scale)) & 1 ? 0xffffff : 0);
+			pixel(x0 + x, y0 + y, (bits >> (x / scale)) & 1 ? ink : paper);
 		}
 	}
+}
+
+static void
+draw(char c)
+{
+	glyph(col * 8 * scale, row * 16 * scale, c, 0xffffff, 0);
 }
 
 static void
@@ -195,4 +200,57 @@ fbcon_question(bool on)
 		image(pie_plain_box, pie_plain);
 	}
 	return true;
+}
+
+/*
+ * The menu (menu.c): lines in the middle of the screen, the marked one in
+ * the pie's orange. The pie stays where it is if they fit under it.
+ */
+static uint32_t menu_top;
+static bool menu_was_text;
+
+bool
+fbcon_menu_begin(uint32_t lines)
+{
+	uint32_t line = 16 * scale;
+	if (fb == 0 || rows < lines) {
+		return false;
+	}
+	menu_was_text = text;
+	text = false;
+	clear_lines(0, fb_height);
+	uint32_t pie_end = (fb_height + pie_plain_box[3] * scale) / 2 + line;
+	if (pie_end + lines * line <= fb_height) {
+		menu_top = pie_end;
+		image(pie_plain_box, pie_plain);
+	} else {
+		menu_top = (fb_height - lines * line) / 2;
+	}
+	return true;
+}
+
+void
+fbcon_menu_line(uint32_t n, const char *s, bool marked)
+{
+	uint32_t len = 0;
+	while (s[len]) {
+		len++;
+	}
+	if (len > cols) {
+		len = cols;
+	}
+	uint32_t x0 = (fb_width - len * 8 * scale) / 2, y0 = menu_top + n * 16 * scale;
+	for (uint32_t i = 0; i < len; i++) {
+		glyph(x0 + i * 8 * scale, y0, s[i], marked ? 0x000000 : 0xd0d0d0, marked ? 0xf89a2e : 0x000000);
+	}
+}
+
+void
+fbcon_menu_end(void)
+{
+	if (menu_was_text) {
+		fbcon_text();
+	} else {
+		fbcon_pie();
+	}
 }

@@ -13,7 +13,7 @@ CFLAGS  := --target=aarch64-none-elf -mcpu=cortex-a53+nocrypto -mgeneral-regs-on
 ASFLAGS := --target=aarch64-none-elf -mcpu=cortex-a53+nocrypto -fPIE -g
 LDFLAGS := -static -pie --no-dynamic-linker -z norelro -z noexecstack -T link.ld
 
-OBJS := start.o main.o fdt.o adt.o macho.o lib.o uart.o psci.o mbox.o timer.o fallback.o fbcon.o font.o pie.o led.o place.o \
+OBJS := start.o main.o menu.o fdt.o adt.o macho.o lib.o uart.o psci.o mbox.o timer.o fallback.o fbcon.o font.o pie.o led.o place.o \
         rkdisplay.o dwhdmi.o vop2ovl.o rkdsi.o dsipanel.o rgbpanel.o sundisplay.o
 
 all: american-pie.bin
@@ -30,14 +30,18 @@ american-pie.bin: american-pie.elf
 %.o: %.S
 	$(CC) $(ASFLAGS) -c -o $@ $<
 
-# Host tests for place.c's placement of the kernel, vop2ovl.c's overlay,
+# Host tests for menu.c's table and keys, place.c's placement of the kernel, vop2ovl.c's overlay,
 # dsipanel.c's panel data and rkdsi.c's failure paths.
 HOSTCC  ?= cc
-test: place-test vop2ovl-test dsipanel-test rkdsi-test
+test: menu-test place-test vop2ovl-test dsipanel-test rkdsi-test
+	./menu-test
 	./place-test
 	./vop2ovl-test
 	./dsipanel-test
 	./rkdsi-test
+
+menu-test: menu-test.c menu.c menu.h
+	$(HOSTCC) -O2 -std=c11 -Wall -Wextra -Werror -DMENU_HOST_TEST -o $@ menu-test.c menu.c
 
 place-test: place-test.c place.c place.h
 	$(HOSTCC) -O2 -std=c11 -Wall -Wextra -Werror -o $@ place-test.c place.c
@@ -52,6 +56,6 @@ rkdsi-test: rkdsi-test.c rkdsi.c rkdsi.h fdt.c fdt.h lib.h place.h dsipanel.c ds
 	$(HOSTCC) -O2 -std=c11 -Wall -Wextra -Werror -o $@ rkdsi-test.c dsipanel.c vop2ovl.c
 
 clean:
-	rm -f *.o american-pie.elf american-pie.bin place-test vop2ovl-test dsipanel-test rkdsi-test
+	rm -f *.o american-pie.elf american-pie.bin menu-test place-test vop2ovl-test dsipanel-test rkdsi-test
 
 .PHONY: all clean test

@@ -11,6 +11,7 @@ bool ramcons_init(uint64_t base, uint64_t size);   /* also to a RAM console from
 void uart_setup(uint32_t clock_hz, uint32_t baud);
 void uart_putc(char c);                 /* also on the framebuffer console */
 void uart_putc_raw(char c);             /* the UART alone, no newline translation */
+int uart_getc(void);                    /* a character that has arrived whole, or -1; does not wait */
 bool uart_working(void);
 void uart_puts(const char *s);
 #endif

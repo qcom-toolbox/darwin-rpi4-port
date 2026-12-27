@@ -33,6 +33,7 @@
 #include "fallback.h"
 #include "fbcon.h"
 #include "led.h"
+#include "menu.h"
 #include "place.h"
 #include "rkdisplay.h"
 #include "rkdsi.h"
@@ -107,6 +108,9 @@ struct payload {
 	size_t ramdisk_size;
 	const char *bootargs;
 	size_t bootargs_size;
+	/* The systems to choose from (menu.c); without them, or if the table is damaged, bootargs is what starts. */
+	const char *systems;
+	size_t systems_size;
 	/* A version 2 bundle: its kernels and their table (mkbundle.py). */
 	struct {
 		char name[16];
@@ -153,6 +157,9 @@ open_payload(const uint8_t *p, size_t size, struct payload *out)
 		} else if (!strncmp(e->name, "bootargs", sizeof(e->name))) {
 			out->bootargs = (const char *)p + e->offset;
 			out->bootargs_size = e->size;
+		} else if (!strncmp(e->name, "systems", sizeof(e->name))) {
+			out->systems = (const char *)p + e->offset;
+			out->systems_size = e->size;
 		}
 	}
 }
@@ -1863,6 +1870,53 @@ drop_display_props(struct fdt_node *chosen)
 	}
 }
 
+/*
+ * Which of the bundle's systems starts: the table's default, or the one
+ * pieboot.system=NAME names in the FDT's boot-args (cmdline.txt), or the
+ * one chosen in the menu, which waits pieboot.menu=SECONDS (0: no menu)
+ * instead of the table's time. Its boot-args take the place of the
+ * bundle's. False if the bundle has no systems.
+ */
+static bool
+choose_system(struct payload *pl, const char *fdt_args, size_t fdt_args_size)
+{
+	static struct menu_table t;
+	char value[MENU_NAME_MAX + 1];
+	uint64_t seconds;
+
+	if (!pl->systems) {
+		return false;
+	}
+	if (!menu_parse(pl->systems, pl->systems_size, &t)) {
+		printf("pieboot: the bundle's table of systems is damaged; starting with the bundle's own boot-args\n");
+		return false;
+	}
+	if (bootarg(fdt_args, fdt_args_size, "pieboot.system=", value, sizeof(value))) {
+		unsigned i = menu_find(&t, value);
+		if (i < t.count) {
+			t.chosen = i;
+		} else {
+			printf("pieboot: pieboot.system=%s: no such system in the bundle\n", value);
+		}
+	}
+	if (bootarg(fdt_args, fdt_args_size, "pieboot.menu=", value, sizeof(value))) {
+		const char *p = value;
+		if (parse_u64(&p, &seconds) && *p == '\0' && seconds <= MENU_SECONDS_MAX) {
+			t.seconds = (uint32_t)seconds;
+		} else {
+			printf("pieboot: pieboot.menu takes 0 to %d seconds\n", MENU_SECONDS_MAX);
+		}
+	}
+	menu_run(&t);
+	const struct menu_system *s = &t.systems[t.chosen];
+	char *args = balloc(s->args_len + 1);
+	memcpy(args, s->args, s->args_len);
+	pl->bootargs = args;
+	pl->bootargs_size = s->args_len + 1;
+	printf("pieboot: starting %s (%s)\n", s->title, s->name);
+	return true;
+}
+
 void pieboot_main(void *fdt_blob);
 
 void
@@ -1990,6 +2044,7 @@ pieboot_main(void *fdt_blob)
 	}
 	struct payload pl;
 	open_payload((const uint8_t *)(uintptr_t)m.initrd_start, m.initrd_end - m.initrd_start, &pl);
+	bool chosen_system = choose_system(&pl, fdt_bootargs, fdt_bootargs_size);
 	if (!verbose && bootflag(pl.bootargs, pl.bootargs_size, "-v")) {
 		verbose = true;
 		fbcon_text();           /* with what was printed so far */
@@ -2169,18 +2224,26 @@ pieboot_main(void *fdt_blob)
 		 */
 		ba->Video.v_display = verbose ? 0 : 1;
 	}
-	if (fdt_bootargs) {
-		strlcpy(ba->CommandLine, fdt_bootargs, sizeof(ba->CommandLine));
-	}
-	if (pl.bootargs_size) {
-		char extra[BOOT_LINE_LENGTH];
-		size_t n = MIN(pl.bootargs_size, sizeof(extra) - 1);
-		memcpy(extra, pl.bootargs, n);
-		extra[n] = 0;
-		if (ba->CommandLine[0]) {
-			strlcat(ba->CommandLine, " ", sizeof(ba->CommandLine));
+	/*
+	 * The FDT's boot-args, then the bundle's. A chosen system's come first:
+	 * of two arguments with the same name the kernel takes the first, and
+	 * the root partition must be the chosen one's.
+	 */
+	char extra[BOOT_LINE_LENGTH];
+	size_t extra_len = MIN(pl.bootargs_size, sizeof(extra) - 1);
+	memcpy(extra, pl.bootargs, extra_len);
+	extra[extra_len] = '\0';
+	const char *parts[2] = { fdt_bootargs ? fdt_bootargs : "", extra };
+	size_t line_len = 0;
+	for (unsigned i = 0; i < 2; i++) {
+		const char *part = parts[chosen_system ? 1 - i : i];
+		if (ba->CommandLine[0] && part[0]) {
+			line_len = strlcat(ba->CommandLine, " ", sizeof(ba->CommandLine));
 		}
-		strlcat(ba->CommandLine, extra, sizeof(ba->CommandLine));
+		line_len = strlcat(ba->CommandLine, part, sizeof(ba->CommandLine));
+	}
+	if (line_len >= sizeof(ba->CommandLine)) {
+		printf("pieboot: the boot-args are longer than %d characters; the end is cut off\n", BOOT_LINE_LENGTH - 1);
 	}
 
 	uint64_t entry_pa = phys_base + (k.entry - virt_base);

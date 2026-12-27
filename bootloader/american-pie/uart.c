@@ -6,7 +6,9 @@
 /* PL011 registers. The firmware/QEMU has usually set up the baud rate. */
 #define UARTDR   0x00
 #define UARTFR   0x18
+#define UARTDR_BAD  (7u << 8)           /* framing, parity, break */
 #define UARTFR_TXFF (1u << 5)
+#define UARTFR_RXFE (1u << 4)
 #define UARTFR_BUSY (1u << 3)
 #define UARTIBRD 0x24
 #define UARTFBRD 0x28
@@ -20,7 +22,10 @@
 
 /* 8250 registers, at reg-shift strides, 32-bit access. */
 #define UART8250_THR 0
+#define UART8250_RBR 0
 #define UART8250_LSR 5
+#define UART8250_LSR_DR   (1u << 0)
+#define UART8250_LSR_BAD  (7u << 2)     /* parity, framing, break */
 #define UART8250_LSR_THRE (1u << 5)
 
 /* A RAM console in the layout of Linux's persistent RAM buffer: "DBGC", start, size, data. */
@@ -178,6 +183,36 @@ uart_putc_raw(char c)
 		}
 	}
 	*(volatile uint32_t *)(uart_base + UARTDR) = (uint8_t)c;
+}
+
+/* Damaged characters are dropped: an open line or a wrong speed must not look like a key. */
+int
+uart_getc(void)
+{
+	if (!uart_base || uart_dead) {
+		return -1;
+	}
+	if (uart_8250) {
+		uint32_t lsr = uart8250_read(UART8250_LSR);
+		if (!(lsr & UART8250_LSR_DR)) {
+			return -1;
+		}
+		uint32_t c = uart8250_read(UART8250_RBR) & 0xff;
+		return lsr & UART8250_LSR_BAD ? -1 : (int)c;
+	}
+	/* The firmware may have set the UART up for output only. */
+	static bool receiving;
+	if (!receiving) {
+		if (!(rd(UARTCR) & UARTCR_RXE)) {
+			wr(UARTCR, rd(UARTCR) | UARTCR_RXE);
+		}
+		receiving = true;
+	}
+	if (rd(UARTFR) & UARTFR_RXFE) {
+		return -1;
+	}
+	uint32_t c = rd(UARTDR);
+	return c & UARTDR_BAD ? -1 : (int)(c & 0xff);
 }
 
 bool

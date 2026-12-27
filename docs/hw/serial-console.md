@@ -54,7 +54,7 @@ Bluetooth stays off while this project's kernel is running anyway.
 2. Open PuTTY: *Connection type* **Serial**, *Serial line* `COM5`, *Speed* `115200`, then Open.
    Or, in PowerShell with the port name: `mode COM5 BAUD=115200 PARITY=n DATA=8 STOP=1`.
 3. Power the Pi. The first expected line (M1) is
-   `American Pi(e) 0.0.1 (pieboot 0.1.4): boot shim for xnu, EL2, FDT at …, Raspberry Pi 4 Model B`.
+   `American Pi(e) 0.0.2 (pieboot 0.1.4): boot shim for xnu, EL2, FDT at …, Raspberry Pi 4 Model B`.
 
 Nothing at all on screen usually means TX/RX are swapped, the overlay is missing, or the
 adapter's ground is not connected. Garbage characters usually mean the wrong baud rate.

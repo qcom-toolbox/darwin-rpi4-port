@@ -1,7 +1,7 @@
 # M4 on QEMU raspi4b: American Pi(e) boots kernel.development.bcm2711 (Blueberry Pie OS
 # 12377.121.6+pie17 = Apple xnu-12377.121.6 + their patches) to the root-device wait.
 # No root filesystem is supplied, so the kernel stops waiting for an HFS IOMedia.
-American Pi(e) 0.0.1 (pieboot 0.1.4): boot shim for xnu, EL2
+American Pi(e) 0.0.2 (pieboot 0.1.4): boot shim for xnu, EL2
 pieboot: entering kernel at
 Darwin Kernel Version 25.5.0
 DEVELOPMENT_ARM64_BCM2711
