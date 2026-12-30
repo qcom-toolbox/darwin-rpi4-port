@@ -98,7 +98,7 @@ That is far beyond a "translation layer", and it confirms the M0 verdict with nu
 
 - **Image:** the owner's local copy of the same IPSW. It is identical to the CDN copy: same size, table of contents and header.
 - **BuildManifest.plist:** the dyld shared cache is in Cryptex1,SystemOS `141-78703-088.dmg.aea` (2.48 GB). Confirmed after decryption: it holds `System/Library/dyld/dyld_shared_cache_arm64e`, an **arm64e** cache, plus subcaches.
-- **Decryption** (tools/aea_decrypt.py, my own implementation):
+- **Decryption** (an AEA decryption tool (not included in this repository), my own implementation):
   - AEA1 profile 1. The archive key is HPKE-wrapped (RFC 9180: P-256, HKDF-SHA256, AES-256-GCM).
   - Unwrapped with the private key Apple serves at the archive's `fcs-key-url` (wkms-public.apple.com, which redirects to fcs-keys-pub-prod.cdn-apple.com).
   - All 2,929,721,344 bytes decrypted, with every segment's HMAC and SHA-256 verified.

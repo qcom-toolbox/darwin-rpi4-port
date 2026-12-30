@@ -788,7 +788,7 @@ project. Names such as `raspi4b-20261224T191333.log` or `out/...` are files on t
 ## 2026-12-21: M12 phase 2 (owner approved): SystemOS cryptex decrypted; shared cache found, LZBITMAP-compressed
 
 - The owner has the full IPSW locally (Downloads). It matches the CDN copy: same size (25,967,679,363 bytes), the same 1,801-entry table of contents, the same first 64 KB of 141-78703-088.dmg.aea.
-- tools/aea_decrypt.py: my implementation of AEA1 profile 1 decryption.
+- an AEA decryption tool (not included in this repository): my implementation of AEA1 profile 1 decryption.
   - The algorithm was read from blacktop/ipsw pkg/aea (MIT), not copied or run; HPKE written out from RFC 9180 (P-256, HKDF-SHA256, AES-256-GCM).
   - The fcs-key-url (wkms-public.apple.com) answers with a 301 to fcs-keys-pub-prod.cdn-apple.com (Apple). My first fetch saved the redirect page, because curl did not follow it. Fetched again following the redirect (https only): a 241-byte P-256 PEM key, kept in git-ignored out/m12.
   - The HPKE unwrap gave a 32-byte archive key, and the **root header HMAC verified**.

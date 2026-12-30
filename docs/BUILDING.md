@@ -78,7 +78,7 @@ This part is **not automatic**. The steps, with links to the details:
 
 | Step | With |
 |---|---|
-| Unpack the system image and its cryptexes | `tools/aea_decrypt.py`, 7-Zip, `tools/decmpfs.py` ([M12](M12-macos26-plan.md)) |
+| Unpack the system image and its cryptexes | an AEA decryption tool (not included in this repository), 7-Zip, `tools/decmpfs.py` ([M12](M12-macos26-plan.md)) |
 | A first root with Apple's dyld and a few programs | `tests/qemu/mk-u2-sd.sh`, `tests/qemu/run-u2.sh` |
 | launchd and text login | `tests/qemu/mk-u3-sd.sh`, `tests/qemu/mk-u3-firstboot.sh` |
 | WindowServer, login window, desktop | `tests/qemu/mk-u3-gui.sh` ([M13](M13-macos-gui.md)) |
