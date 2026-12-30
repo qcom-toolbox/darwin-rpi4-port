@@ -3,7 +3,7 @@
 Darwin (Apple's open-source XNU kernel) on the **Raspberry Pi 4 Model B, 8 GB**, started by our own bootloader
 **American Pi(e)**. No virtual machine and no Linux underneath.
 
-With files from your own copy of XNU 26.5, the kernel also runs XNU's programs, up to the desktop, which the Pi's own
+With files from your own copy of Apple's operating system (version 26.5), the kernel also runs its programs, up to the desktop, which the Pi's own
 GPU draws through Metal.
 
 ![Cubes behind a pane of frosted glass, drawn by the Raspberry Pi 4's GPU through Metal](docs/images/metal-on-the-pi4.png)
@@ -16,13 +16,13 @@ GPU draws through Metal.
 
 ## What this repository does not contain
 
-**No file of Apple's XNU is in this repository, and none will be added**: no system image, program, library, key, icon or
+**No file of Apple's operating system is in this repository, and none will be added**: no system image, program, library, key, icon or
 screenshot. The only Apple code here is what Apple publishes itself under the APSL, as context lines in our XNU patches.
 
 - The Darwin part (kernel, shell, tools) is built from published source code only.
-- The XNU part needs files that you take from **your own** copy of XNU 26.5 (25F71). The scripts work on your computer
+- The XNU part needs files that you take from **your own** copy of Apple's operating system 26.5 (25F71). The scripts work on your computer
   and leave the results there.
-- Apple's XNU licence allows XNU on Apple computers only. **Running it on a Raspberry Pi is outside that licence.**
+- Apple's operating system licence allows it on Apple computers only. **Running it on a Raspberry Pi is outside that licence.**
   Whether you do that is your own decision and responsibility. Do not open issues that ask for Apple's files, or offer them.
 
 This project is not affiliated with, or endorsed by, Apple Inc., Raspberry Pi Ltd or Broadcom Inc. macOS, Metal and Safari are

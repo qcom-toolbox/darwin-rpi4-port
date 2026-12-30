@@ -39,5 +39,5 @@ Whoever passes on something that was **built** with these scripts has to follow 
 
 ## Apple
 
-Nothing from XNU itself is in this repository. `graphics/metal/programs.sha256` holds names and checksums of ProjectMalum's
+Nothing from Apple's operating system itself is in this repository. `graphics/metal/programs.sha256` holds names and checksums of ProjectMalum's
 GPU programs, not Apple's. The lists in `tests/qemu/u3-*-off.txt` and `userland/gfxtest/symbols.txt` hold names of services and functions only.
