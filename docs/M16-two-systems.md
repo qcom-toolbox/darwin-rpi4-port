@@ -1,7 +1,7 @@
 # M16: XNU 12.6 beside XNU 26.5 on the Pi's drive
 
-**State 2027-01-01: steps 0, 1 and 2 are done on the Pi, and it starts with the new config.txt. With the wire, the firmware
-loads american-pie-m13.bin and xnu-u3-prev.bundle, and 26.5 comes up from them. Steps 3 to 6 are prepared and rehearsed on the PC.** Every step below that writes to
+**State 2027-01-01: steps 0 to 3 are done on the Pi, and it starts with the new config.txt. With the wire, the firmware
+loads american-pie-m13.bin and xnu-u3-prev.bundle, and 26.5 comes up from them. Steps 4 to 6 are prepared and rehearsed on the PC.** Every step below that writes to
 the Pi's drive needs the owner's go-ahead.
 
 Goal: the bootloader asks which system to start, and XNU 12.6 Monterey is installed over the network, without carrying

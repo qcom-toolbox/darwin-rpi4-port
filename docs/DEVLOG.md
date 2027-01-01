@@ -2236,3 +2236,11 @@ serial line yet; the next start without the wire shows it.
 
 `purge` holds the Pi up for some seconds, and a login over SSH timed out meanwhile. Not done: a comparison of all files of the system (about 130 files a second on this
 drive, so more than 20 minutes each way), and `fsck_hfs`, which must not run on the mounted system. The partition is still 110.5 GB long; the table has not been touched.
+
+**Step 3 on the Pi: the new partition table** (the owner's OK, tests/hw/logs/live-20270101T152654.log).
+
+- Before: the first sector on the Pi was the one in the backup. `make-room.sh 67200 3 split`: 12 bytes of it changed, the numbers are those of the rehearsal (entry 4 ends at sector
+  156207104, entry 3 is the 40.1 GB behind it). Old and new sector are kept next to the backup on the PC; the old one also as /private/var/root/mbr-one-system.
+- /etc/fstab did not exist; it has one line now: `LABEL=Monterey none hfs ro,noauto`.
+- After the restart: 26.5 from disk0s4, partition and file system both 70.5 GB; disk0s3 40054554624 bytes, mounted by nothing; WindowServer draws with the GPU; SSH about two
+  and a half minutes after the command. The wire was still in place, so this was the second set of boot files again.
