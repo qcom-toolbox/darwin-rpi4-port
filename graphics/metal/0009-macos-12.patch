@@ -1,0 +1,47 @@
+What XNU 12's QuartzCore and SkyLight ask a texture, a sampler, a depth state and the compiler for and XNU 26's do not:
+found by comparing the names they use with 12.6's protocols (MTLTextureSPI, ...). _MTLDevice of 12 has all the rest.
+
+--- a/plugin/command_queue.inc
++++ b/plugin/command_queue.inc
+@@ -102,6 +102,9 @@
+ - (MalumLibraryCacheStats)libraryCacheStats {
+     return (MalumLibraryCacheStats){0, 0};
+ }
++- (MalumLibraryCacheStats)pipelineCacheStats { /* XNU 12's SkyLight, through _MTLDevice */
++    return (MalumLibraryCacheStats){0, 0};
++}
+ - (id)device {
+     return _device;
+ }
+--- a/plugin/pipeline_objects.inc
++++ b/plugin/pipeline_objects.inc
+@@ -356,6 +356,7 @@
+ @end
+ 
+ @implementation MalumV3DDepthStencilState
++- (NSString *)label { return nil; } /* asked by XNU 12 */
+ - (uint64_t)globalTraceObjectID {
+     return (uint64_t)(uintptr_t)self;
+ }
+@@ -363,6 +364,7 @@
+ @end
+ 
+ @implementation MalumV3DSamplerState
++- (NSString *)label { return nil; } /* asked by XNU 12 */
+ - (uint64_t)globalTraceObjectID {
+     return (uint64_t)(uintptr_t)self;
+ }
+--- a/plugin/textures.inc
++++ b/plugin/textures.inc
+@@ -102,6 +102,11 @@
+ }
+ - (NSUInteger)usage { return 0x1F; }
+ - (BOOL)isFramebufferOnly { return NO; }
++/* asked by XNU 12: a texture that is still being decoded says so (here none is), and what Apple's old drivers know */
++- (BOOL)isComplete { return YES; }
++- (void)waitUntilComplete { }
++- (NSUInteger)rotation { return 0; }
++- (id)newRemoteTextureViewForDevice:(id)device { (void)device; return nil; }
+ - (BOOL)isAliasable { return NO; }
+ - (void)makeAliasable { }
+ - (BOOL)isShareable { return _iosurface != NULL; }

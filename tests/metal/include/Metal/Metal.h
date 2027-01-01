@@ -68,7 +68,8 @@ typedef NSUInteger MTLResourceOptions, MTLTextureUsage;
 @property MTLSamplerMipFilter mipFilter;
 @end
 @interface MTLCompileOptions : NSObject
-@property MTLMathMode mathMode;
+@property MTLMathMode mathMode;             // since XNU 15
+@property BOOL fastMathEnabled;
 @end
 @protocol MTLDepthStencilState <NSObject>
 @end

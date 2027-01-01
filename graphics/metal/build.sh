@@ -3,12 +3,12 @@
 # M14, G6 and G7: ProjectMalum's Metal plug-in for the Pi 4's GPU (V3D 4.2), built on Linux, and programs that test it.
 #   wsl -d Ubuntu-26.04 -u root -- bash graphics/metal/build.sh [llvm|plugin|tests]...      default: plugin tests
 # llvm: LLVM's libraries for XNU (3 minutes), once. Before plugin: graphics/build.sh (Mesa for this PC and for XNU).
-# The plug-in's file has two parts: for ordinary programs (arm64) and for Apple's own, such as WindowServer (arm64e).
+# One file for XNU 26.5 and 12.6. It has two parts: for ordinary programs (arm64) and for Apple's own, such as WindowServer (arm64e).
 # Needs: llvm/llvm-project-23.1.7.src.tar.xz in PIE_WORK (build/local.env.example), ld64.lld and clang 21 of this PC, Blueberry Pie's toolchain.
 # Results: $B/metal/MalumV3DMetal.bundle and $B/metal/tests. On the Pi, as root: PIE_METAL_PLUGIN=.../MacOS/MalumV3DMetal ./queue
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); repo=$here/../..; up=$repo/refs/Cam396_ProjectMalum
-B=${BUILD:-/root/build/v3d42}; L=${LLVM_BUILD:-/root/build/llvm23}; P=$B/metal; TC=${TC:-/usr/lib/pietoolchain/toolchain}
+B=${BUILD:-/root/build/v3d42}; L=${LLVM_BUILD:-/root/build/llvm23}; P=${METAL_OUT:-$B/metal}; TC=${TC:-/usr/lib/pietoolchain/toolchain}
 [ ! -f "$repo/build/local.env" ] || . "$repo/build/local.env"
 PIE_WORK=${PIE_WORK:-$repo/out/work}
 LLVM_SRC=${LLVM_SRC:-$PIE_WORK/llvm/llvm-project-23.1.7.src.tar.xz}
@@ -72,6 +72,8 @@ plugin() {
 	done
 	# shellcheck disable=SC2086
 	"$TC/bin/c++" $mac -O2 -std=c++17 -fno-rtti -fno-exceptions -DNDEBUG $I -c "$A/air2nir_passes.cpp" -o "$O/air2nir_passes.o" & pids="$pids $!"
+	# shellcheck disable=SC2086
+	"$TC/bin/cc" $mac -O2 -c "$here/libcxx12.c" -o "$O/libcxx12.o" & pids="$pids $!"
 	# The plug-in itself: one file that includes its parts. It brings its own declarations of Apple's interfaces.
 	# shellcheck disable=SC2086
 	"$TC/bin/cc" $mac -x objective-c -nostdinc -I "$P/inc" -I "$S" -isystem "$("$TC/bin/cc" -print-resource-dir)/include" \
@@ -92,7 +94,8 @@ tests() {
 	local T=$P/tests f n; mkdir -p "$T" "$P/tests.obj"
 	for f in "$up"/tests/pi/{queue,arithmetic,capabilities,grid_size,mip_views,pressure,readers}.m "$repo"/tests/metal/*.m; do
 		n=$(basename "$f" .m)
-		sed 's/\r$//; s#"../../malum-kext/v3d_jobs.h"#"v3d_jobs.h"#; s#"MalumV3DAccelerator"#"PIEV3D"#; s#broadcom_v3d71#broadcom_v3d42#; s#768\([01]\)#(4096+\1)#g' "$f" >"$P/tests.obj/$n.m"
+		sed 's/\r$//; s#"../../malum-kext/v3d_jobs.h"#"v3d_jobs.h"#; s#"MalumV3DAccelerator"#"PIEV3D"#; s#broadcom_v3d71#broadcom_v3d42#; s#768\([01]\)#(4096+\1)#g
+			s#options.mathMode = MTLMathModeSafe;#if ([options respondsToSelector:@selector(setMathMode:)]) options.mathMode = MTLMathModeSafe; else options.fastMathEnabled = NO;#' "$f" >"$P/tests.obj/$n.m"
 		# shellcheck disable=SC2086
 		"$TC/bin/cc" $mac -O2 -fobjc-arc -Wall -I "$repo/tests/metal/include" -I "$P/src/malum-kext" -c "$P/tests.obj/$n.m" -o "$P/tests.obj/$n.o"
 		$link -o "$T/$n" "$P/tests.obj/$n.o" "$P"/tests.tbd/*.tbd -framework IOKit -lSystem

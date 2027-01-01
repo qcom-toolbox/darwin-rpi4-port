@@ -71,8 +71,8 @@ native() {
 air() {
 	local L=${LLVM:-llvm-config-21} run=$B/malum/malum-air2v3d/runtime metal=$B/malum/malum-metal/compositor I libs='' v o f p pids
 	mkdir -p "$run" "$metal"
-	cp "$malum"/../malum-air2v3d/runtime/*.[ch]* "$run/"; cp "$malum"/compositor/*.h "$metal/"
-	sed -i 's/\r$//' "$run"/*.[ch]* "$metal"/*.h
+	cp -r "$malum"/../malum-air2v3d/runtime/. "$run/"; cp "$malum"/compositor/*.h "$metal/"
+	find "$run" "$metal" -type f -exec sed -i 's/\r$//' {} +
 	for p in "$here"/air/*.patch; do patch -d "$run" -p1 -s <"$p"; done
 	I="-I$run -I$metal -I$("$L" --includedir) -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS"
 	for p in $parts; do [ ! -f "$B/pc/$p" ] || libs="$libs $B/pc/$p"; done

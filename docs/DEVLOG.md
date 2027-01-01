@@ -2296,3 +2296,29 @@ network! Keeping timed alive until network comes up", then "Could not SCNetworkR
 `sntp -sS time.apple.com` set the clock once (1 January, 09:07 PST). Not known: whether timed sets it by itself at the next start, now that the server is named.
 
 The time zone of 12.6 is the owner's now (`systemsetup -settimezone`, the owner's OK); it was US/Pacific, as in 26.5.
+
+## 2027-01-01, evening: Metal on the Pi's GPU in XNU 12.6
+
+The owner wants 12.6 drawn by the GPU as well. ProjectMalum's plug-in is written for XNU 27 and ran here in 26.5. What 12.6 lacks was compared on the PC before anything ran:
+
+| Compared | Result |
+|---|---|
+| 371 functions that the plug-in takes from Apple's libraries | 2 are missing in 12.6, both of libc++ (`__hash_memory`, `__libcpp_verbose_abort`): now the plug-in's own, graphics/metal/libcxx12.c |
+| What QuartzCore, SkyLight and CoreDisplay of 12.6 ask a driver's objects for | `_MTLDevice` has all that is asked of the device; a texture, a sampler, a depth state and the compiler lacked seven small methods: graphics/metal/0009-macos-12.patch |
+| The shaders of QuartzCore, SkyLight and CoreDisplay of 12.6, compiled for V3D 4.2 (`graphics/build.sh air`) | 173 of 177; the other 4 read a second target that the survey does not give them |
+| Kernel, `wsnogpu` | know 12.6 already |
+
+My first list of missing methods was too long: selectors in 12.6's method lists count from a common start (the "magic" selector), which my reader took wrongly.
+
+**On the Pi, in 12.6, from /tmp as root** (one file for both systems, ece4af0c...): queue, grid_size, mip_views, readers, pressure, reuse (488 checks), stray (16), behind (102), labels (55), picture pass. `arithmetic` fails as in 26.5: V3D 4.2
+lacks instructions it needs. The picture of `picture.m` (the build before, 4ea9a390...) against the one from 26.5: 3 of 921600 pixels differ, by 1 of 255.
+
+**Open: two aborts in `pressure`** in its first two runs (4ea9a390...): malloc found "Incorrect checksum for freed object ... Corrupt value: 0x0" while shaders were compiled. Not seen again: 78 runs of `pressure` since then, alone, in parallel,
+with an empty and with no shader cache, with a new copy of the plug-in each time, 28 of them with malloc's checks on. On the PC, the same shader and QuartzCore's 119 through the compiler with AddressSanitizer: nothing; `pressure` with ThreadSanitizer: one
+race, in `v3d_qpu_instr_pack`, on a global variable, not on the heap. So the cause is not known, and it may also be in the kernel or in 12.6's malloc.
+
+**The screen went dark** while this ran: 12.6 had put the display to sleep after 10 minutes (`pmset -g log`). `caffeinate -u` woke it.
+
+Both build steps were repaired on the way: `graphics/build.sh air` did not copy a folder that ProjectMalum has added since.
+
+Not done yet: the plug-in is not installed in 12.6, WindowServer still draws with the processor there. `macgpu=0` in the menu's line for 12.6 has no effect: cmdline.txt comes after it and says `macgpu=1`. So 12.6 would draw with the GPU as soon as the plug-in is there.
