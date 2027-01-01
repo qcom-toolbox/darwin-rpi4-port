@@ -9,6 +9,9 @@
  *
  * The room: libraries in the shared cache start at multiples of 4 KB, what is left behind each one is zero and
  * belongs to nobody (XNU 26.5: 7.5 MB in all). It is mapped as code wherever the library is.
+ * XNU 12's list of libraries has their sizes in whole pages, and its linker put the unused room in front: between a
+ * library's load commands and its code (12.6: 12.3 MB in all). Where that is stands in each library's own header. It
+ * is read when the gap is first needed, because 2274 headers would be 2274 places on the disk.
  *
  * Like the replaced instructions the stubs are only in memory. A page that is thrown away comes back from the disk
  * without them: then the branch leads to zeros, which trap, and a72_lse_patch() writes the same stub again. That is
@@ -28,6 +31,7 @@
 #include <kern/startup.h>
 #include <kern/task.h>
 #include <kern/thread.h>
+#include <mach-o/loader.h>
 #include <arm64/a72_stub.h>
 
 bool a72_lse_patch(arm_saved_state_t *ss, uint32_t w);
@@ -35,18 +39,23 @@ uint64_t a72_lse_counts[4];             /* stubs made; written again; no room; n
 
 extern uint64_t a72_shared_region_slide(task_t);
 extern bool a72_restartable(task_t, uint64_t pc);
+extern bool a72_in_corecrypto(uint64_t pc), a72_crypto_checked;
 
 #define REACH    ((128u << 20) / 4 - 4096)      /* of a branch, in instructions, with some to spare */
 #define PER_PAGE (PAGE_SIZE / (4 * A72_STUB_WORDS))
 
-struct gap { uint32_t at, first; uint16_t slots, used; };       /* at: in instructions from the start of the cache */
 struct place { uint32_t at, w; };                               /* the instruction that a stub stands for */
+struct gap {
+	uint32_t at;                    /* in instructions from the start of the cache */
+	uint16_t slots, used;
+	bool in_front;                  /* in front of the code of the library at "at", and not looked at yet */
+	struct place *places;           /* with the first stub */
+};
 
 static TUNABLE(bool, a72_lse_on, "a72_lse", true);
 static LCK_GRP_DECLARE(a72_lse_group, "a72_lse");
 static LCK_MTX_DECLARE(a72_lse_lock, &a72_lse_group);
 static struct gap *gaps;
-static struct place *places;
 static uint32_t gap_count;
 static uint8_t cache_uuid[16];
 static bool cache_read;
@@ -65,7 +74,7 @@ read_cache(uint64_t header)
 	struct { uint8_t uuid[16]; uint64_t address; uint32_t size, path; } *image;     /* dyld_cache_image_text_info */
 	struct { uint64_t start, end; } *range;
 	uint64_t list[2];
-	uint32_t n = 0, total = 0;
+	uint32_t n = 0, total = 0, in_front = 0;
 
 	cache_read = true;
 	if (copyin(header + 0x58, cache_uuid, sizeof(cache_uuid)) != 0 ||
@@ -75,7 +84,7 @@ read_cache(uint64_t header)
 	vm_size_t images = (vm_size_t)list[1] * sizeof(*image), ranges = (vm_size_t)list[1] * sizeof(*range);
 	image = kalloc_data(images, Z_WAITOK);
 	range = kalloc_data(ranges, Z_WAITOK);
-	gaps = kalloc_data((vm_size_t)list[1] * sizeof(*gaps), Z_WAITOK | Z_ZERO);
+	gaps = kalloc_type(struct gap, (size_t)list[1], Z_WAITOK | Z_ZERO);
 	if (image != NULL && range != NULL && gaps != NULL && copyin(header + list[0], image, images) == 0) {
 		for (uint64_t i = 0; i < list[1]; i++) {
 			range[i].start = image[i].address - SHARED_REGION_BASE_ARM64;
@@ -84,22 +93,66 @@ read_cache(uint64_t header)
 		qsort(range, (size_t)list[1], sizeof(*range), by_address);
 		for (uint64_t i = 0; i + 1 < list[1]; i++) {
 			uint64_t start = (range[i].end + 7) & ~7ULL, end = range[i + 1].start;
-			if (range[i].end > end || end - start >= 16384 || end - start < 4 * A72_STUB_WORDS || end >> 34) {
-				continue;       /* none, or the end of a part of the cache */
+			if (range[i].start >> 34) {
+				continue;
+			}
+			if (range[i].end > end || end - start >= 16384 || end - start < 4 * A72_STUB_WORDS) {
+				gaps[n].at = (uint32_t)(range[i].start / 4);    /* none, or the end of a part of the cache */
+				gaps[n++].in_front = true;
+				in_front++;
+				continue;
 			}
 			gaps[n].at = (uint32_t)(start / 4);
-			gaps[n].first = total;
 			gaps[n].slots = (uint16_t)((end - start) / (4 * A72_STUB_WORDS));
 			total += gaps[n++].slots;
 		}
-		places = kalloc_data(total * sizeof(*places), Z_WAITOK | Z_ZERO);
-		if (places != NULL) {
-			gap_count = n;
-		}
-		printf("a72: %u gaps in the shared cache, room for %u atomics\n", n, total);
+		gap_count = n;
+		printf("a72: %u gaps in the shared cache, room for %u atomics, and %u libraries to look into\n",
+		    n - in_front, total, in_front);
 	}
 	kfree_data(image, images);
 	kfree_data(range, ranges);
+}
+
+/* Looks into a library: how much room is there between its load commands and its code? None: slots stays 0. */
+static void
+look_in_front(uint64_t header, struct gap *g)
+{
+	struct mach_header_64 mh;
+	struct segment_command_64 text;
+	struct section_64 section;
+	uint64_t library = header + (uint64_t)g->at * 4, command = library + sizeof(mh), code = UINT64_MAX, start;
+
+	if (!os_atomic_load(&a72_crypto_checked, relaxed) && a72_in_corecrypto(library)) {
+		return;                                         /* cc_fips_test reads it: look again later */
+	}
+	if (copyin(library, &mh, sizeof(mh)) != 0) {
+		return;
+	}
+	g->in_front = false;
+	if (mh.magic != MH_MAGIC_64 || mh.sizeofcmds > 65536) {
+		return;
+	}
+	start = (command + mh.sizeofcmds + 7) & ~7ULL;
+	for (uint32_t i = 0; i < mh.ncmds && command + sizeof(text) <= start; i++, command += text.cmdsize) {
+		if (copyin(command, &text, sizeof(text)) != 0 || text.cmdsize < 8) {
+			return;
+		}
+		if (text.cmd == LC_SEGMENT_64 && strncmp(text.segname, "__TEXT", sizeof(text.segname)) == 0) {
+			for (uint32_t k = 0; k < text.nsects && k < 64; k++) {
+				if (copyin(command + sizeof(text) + k * sizeof(section), &section, sizeof(section)) != 0) {
+					return;
+				}
+				code = MIN(code, section.addr - SHARED_REGION_BASE_ARM64 + header);
+			}
+			break;
+		}
+	}
+	if (code == UINT64_MAX || code < start + 4 * A72_STUB_WORDS || code - start > (1u << 20)) {
+		return;
+	}
+	g->at = (uint32_t)((start - header) / 4);
+	g->slots = (uint16_t)MIN((code - start) / (4 * A72_STUB_WORDS), UINT16_MAX);
 }
 
 /* Replaces one instruction of the current task's shared cache: true if the new one stands there afterwards. */
@@ -200,8 +253,8 @@ a72_lse_patch(arm_saved_state_t *ss, uint32_t w)
 		if (low > 0) {
 			struct gap *g = &gaps[low - 1];
 			uint32_t slot = (at - g->at) / A72_STUB_WORDS;
-			if (slot < g->used && places[g->first + slot].w != 0) {
-				done = write_stub(header, g, slot, &places[g->first + slot]);
+			if (slot < g->used && g->places[slot].w != 0) {
+				done = write_stub(header, g, slot, &g->places[slot]);
 				a72_lse_counts[1] += done;
 			}
 		}
@@ -217,12 +270,18 @@ a72_lse_patch(arm_saved_state_t *ss, uint32_t w)
 			break;
 		}
 		g = down < up ? &gaps[--low] : &gaps[high++];
-		for (slot = 0; slot < g->used && places[g->first + slot].at != at; slot++) {
+		if (g->in_front) {
+			look_in_front(header, g);
+		}
+		for (slot = 0; slot < g->used && g->places[slot].at != at; slot++) {
 		}
 		if (slot == g->slots) {
 			continue;
 		}
-		struct place *p = &places[g->first + slot];
+		if (g->places == NULL && (g->places = kalloc_data(g->slots * sizeof(struct place), Z_WAITOK | Z_ZERO)) == NULL) {
+			break;
+		}
+		struct place *p = &g->places[slot];
 		if (slot == g->used) {
 			p->at = at;
 			p->w = w;

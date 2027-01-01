@@ -6,7 +6,7 @@
  *
  *   AES (AESE, AESD, AESMC, AESIMC)          in software (FIPS-197 tables)
  *   SHA-1, SHA-256 (all 10 instructions)     per ARM's pseudocode (FIPS 180-4 functions)
- *   PMULL, PMULL2 (64-bit, .1Q)              carry-less multiply, bit by bit
+ *   PMULL, PMULL2 (64-bit, .1Q)              carry-less multiply, four bits at a time
  *   FP16 arithmetic (FEAT_FP16)              scalar and vector: see below
  *   FCMLA (vector, by element), FCADD (H)    per ARM's pseudocode, fused multiply-adds
  *   SQRDMLAH, SQRDMLSH (FEAT_RDM)            integers
@@ -34,6 +34,8 @@
 
 bool a72_ext_emulate(arm_saved_state_t *ss, uint32_t w);
 bool a72_fcadd_h(arm_neon_saved_state64_t *ns, uint32_t w);
+bool a72_crypto_one(arm_neon_saved_state64_t *ns, uint32_t w);
+extern void a72_run(arm_saved_state_t *ss, arm_neon_saved_state64_t *ns);
 void a72_log_unemulated(uint32_t w, uint64_t pc);
 extern uint64_t a72_dop(uint32_t op, uint64_t a, uint64_t b, uint64_t c, uint32_t fpcr, uint32_t *flags);
 extern int proc_selfpid(void);
@@ -373,48 +375,51 @@ static const uint8_t sbox[256] = {
 static uint8_t inv_sbox[256];
 static bool inv_sbox_ready;
 
-static uint8_t xt(uint8_t b) { return (uint8_t)((b << 1) ^ ((b & 0x80) ? 0x1b : 0)); }
-static uint8_t gmul(uint8_t a, uint8_t b)
+/* Four bytes at once: each times 2 in AES's field */
+static uint32_t xt4(uint32_t x) { return ((x & 0x7f7f7f7f) << 1) ^ (((x >> 7) & 0x01010101) * 0x1b); }
+
+/* AESMC for one column, its first byte in the low bits */
+static uint32_t
+mix_column(uint32_t x)
 {
-	uint8_t p = 0;
-	while (b) { if (b & 1) { p ^= a; } a = xt(a); b >>= 1; }
-	return p;
+	uint32_t t = xt4(x), r8 = x >> 8 | x << 24;
+	return t ^ r8 ^ (x >> 16 | x << 16) ^ (x >> 24 | x << 8) ^ xt4(r8);
 }
 
 /* state byte i = row (i % 4), column (i / 4), as the register's bytes */
 static void
 aes_op(unsigned op, uint8_t d[16], const uint8_t n[16])
 {
+	static const uint8_t from[2][16] = {                    /* ShiftRows, InvShiftRows */
+		{ 0, 5, 10, 15, 4, 9, 14, 3, 8, 13, 2, 7, 12, 1, 6, 11 },
+		{ 0, 13, 10, 7, 4, 1, 14, 11, 8, 5, 2, 15, 12, 9, 6, 3 },
+	};
 	uint8_t s[16], t[16];
-	if (!inv_sbox_ready) {
+	uint32_t c[4];
+
+	if (op == 1 && !os_atomic_load(&inv_sbox_ready, acquire)) {
 		for (unsigned i = 0; i < 256; i++) { inv_sbox[sbox[i]] = (uint8_t)i; }
-		inv_sbox_ready = true;
+		os_atomic_store(&inv_sbox_ready, true, release);
 	}
 	if (op <= 1) {                                          /* AESE, AESD: d = f(d ^ n) */
-		for (unsigned i = 0; i < 16; i++) { s[i] = d[i] ^ n[i]; }
-		for (unsigned r = 0; r < 4; r++) {
-			for (unsigned c = 0; c < 4; c++) {
-				if (op == 0) {                  /* ShiftRows, SubBytes */
-					t[r + 4 * c] = sbox[s[r + 4 * ((c + r) % 4)]];
-				} else {                        /* InvShiftRows, InvSubBytes */
-					t[r + 4 * c] = inv_sbox[s[r + 4 * ((c + 4 - r) % 4)]];
-				}
-			}
-		}
-	} else {                                                /* AESMC, AESIMC: d = f(n) */
-		static const uint8_t mc[4] = { 2, 3, 1, 1 }, imc[4] = { 14, 11, 13, 9 };
-		const uint8_t *k = op == 2 ? mc : imc;
-		for (unsigned c = 0; c < 4; c++) {
-			for (unsigned r = 0; r < 4; r++) {
-				uint8_t v = 0;
-				for (unsigned j = 0; j < 4; j++) {
-					v ^= gmul(n[j + 4 * c], k[(j + 4 - r) % 4]);
-				}
-				t[r + 4 * c] = v;
-			}
-		}
+		const uint8_t *box = op ? inv_sbox : sbox;
+		uint64_t a[2], b[2];
+		memcpy(a, d, 16); memcpy(b, n, 16);
+		a[0] ^= b[0]; a[1] ^= b[1];
+		memcpy(s, a, 16);
+		for (unsigned i = 0; i < 16; i++) { t[i] = box[s[from[op][i]]]; }
+		memcpy(d, t, 16);
+		return;
 	}
-	memcpy(d, t, 16);
+	memcpy(c, n, 16);                                       /* AESMC, AESIMC: d = f(n) */
+	for (unsigned i = 0; i < 4; i++) {
+		if (op == 3) {                                  /* the inverse is the same after one more step */
+			uint32_t u = xt4(xt4(c[i] ^ (c[i] >> 16 | c[i] << 16)));
+			c[i] ^= u;
+		}
+		c[i] = mix_column(c[i]);
+	}
+	memcpy(d, c, 16);
 }
 
 /* ---- SHA-1 / SHA-256 / PMULL (64-bit) --------------------------------------------------- */
@@ -508,11 +513,15 @@ emulate_pmull64(arm_neon_saved_state64_t *ns, uint32_t w)
 	uint64_t n[2], m[2], r[2] = { 0, 0 };
 	get_v(ns, (w >> 5) & 31, (uint8_t *)n); get_v(ns, (w >> 16) & 31, (uint8_t *)m);
 	uint64_t a = n[hi], b = m[hi];
-	for (unsigned i = 0; i < 64; i++) {
-		if ((b >> i) & 1) {
-			r[0] ^= a << i;
-			r[1] ^= i ? a >> (64 - i) : 0;
-		}
+	uint64_t low[16] = { 0, a }, high[16] = { 0 };          /* a times 0 to 15 */
+	for (unsigned i = 2; i < 16; i += 2) {
+		low[i] = low[i / 2] << 1; high[i] = high[i / 2] << 1 | low[i / 2] >> 63;
+		low[i + 1] = low[i] ^ a; high[i + 1] = high[i];
+	}
+	for (int i = 60; i >= 0; i -= 4) {
+		r[1] = r[1] << 4 | r[0] >> 60;
+		r[0] <<= 4;
+		r[0] ^= low[(b >> i) & 15]; r[1] ^= high[(b >> i) & 15];
 	}
 	put_v(ns, w & 31, (uint8_t *)r, true);
 }
@@ -1056,6 +1065,29 @@ emulate_flags(arm_saved_state_t *ss, uint32_t w)
 }
 
 /* ---- dispatch ------------------------------------------------------------------------------ */
+/* One AES, SHA or PMULL instruction, without going on in the program: a72_run.c does that. */
+bool
+a72_crypto_one(arm_neon_saved_state64_t *ns, uint32_t w)
+{
+	if ((w & 0xFFFFCC00) == 0x4E284800) {                   /* AESE, AESD, AESMC, AESIMC */
+		uint8_t d[16], n[16];
+		unsigned op = (w >> 12) & 3, rd = w & 31, rn = (w >> 5) & 31;
+		get_v(ns, rd, d); get_v(ns, rn, n);
+		aes_op(op, d, n);
+		put_v(ns, rd, d, true);
+		return true;
+	}
+	if ((w & 0xFFFFCC00) == 0x5E280800 ||                   /* SHA1H, SHA1SU1, SHA256SU0 */
+	    (w & 0xFFE08C00) == 0x5E000000) {                   /* SHA1C/P/M/SU0, SHA256H/H2/SU1 */
+		return emulate_sha(ns, w);
+	}
+	if ((w & 0xBFE0FC00) == 0x0EE0E000) {                   /* PMULL, PMULL2 Vd.1Q */
+		emulate_pmull64(ns, w);
+		return true;
+	}
+	return false;
+}
+
 bool
 a72_ext_emulate(arm_saved_state_t *ss, uint32_t w)
 {
@@ -1066,24 +1098,9 @@ a72_ext_emulate(arm_saved_state_t *ss, uint32_t w)
 	if (ns == NULL) {
 		return false;
 	}
-	if ((w & 0xFFFFCC00) == 0x4E284800) {                   /* AESE, AESD, AESMC, AESIMC */
-		uint8_t d[16], n[16];
-		unsigned op = (w >> 12) & 3, rd = w & 31, rn = (w >> 5) & 31;
-		get_v(ns, rd, d); get_v(ns, rn, n);
-		aes_op(op, d, n);
-		put_v(ns, rd, d, true);
+	if (a72_crypto_one(ns, w)) {
 		a72_ext_counts[0]++;
-		return true;
-	}
-	if ((w & 0xFFFFCC00) == 0x5E280800 ||                   /* SHA1H, SHA1SU1, SHA256SU0 */
-	    (w & 0xFFE08C00) == 0x5E000000) {                   /* SHA1C/P/M/SU0, SHA256H/H2/SU1 */
-		bool ok = emulate_sha(ns, w);
-		a72_ext_counts[0] += ok;
-		return ok;
-	}
-	if ((w & 0xBFE0FC00) == 0x0EE0E000) {                   /* PMULL, PMULL2 Vd.1Q */
-		emulate_pmull64(ns, w);
-		a72_ext_counts[0]++;
+		a72_run(ss, ns);                                /* and what follows it */
 		return true;
 	}
 	if ((w & 0xBF20E400) == 0x2E00C400) {                   /* FCMLA (vector) */

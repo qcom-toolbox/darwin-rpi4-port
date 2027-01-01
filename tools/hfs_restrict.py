@@ -4,17 +4,18 @@
 
 libdmg-hfsplus cannot set BSD flags, so this edits the catalog.
 Usage: hfs_restrict.py IMAGE PREFIX      files whose names start with PREFIX
-       hfs_restrict.py IMAGE --system    files and folders that XNU protects: /System, /usr, /bin, /sbin
+       hfs_restrict.py IMAGE --system    files and folders that XNU protects: /System, /usr, /bin, /sbin, Safari, /Library/Apple
 
 Who asks for the flag: XNU, to map a dyld shared cache (vm_unix.c shared_region_map_and_slide_setup);
 rootless-init, which else "repairs" the whole volume at every boot; launchd, which else does not take the
 services in /System/Library/LaunchDaemons for the system's own and refuses them their event streams.
+Our kernel too: entitlements count only in such files (xnu/patches/0009).
 """
 import mmap, struct, sys
 
 SF_RESTRICTED_ADMIN = 0x08                # SF_RESTRICTED 0x00080000: bits 16-23 are adminFlags
 ROOT = 2                                  # kHFSRootFolderID
-PROTECTED = ("/System", "/usr", "/bin", "/sbin")
+PROTECTED = ("/System", "/usr", "/bin", "/sbin", "/Applications/Safari.app", "/Library/Apple")
 # "*" (not protected), mount points and the Data template, from /System/Library/Sandbox/rootless.conf
 NOT = {"/System/Library/Caches", "/System/Library/Extensions", "/System/Library/Speech", "/System/Library/Templates/Data",
        "/System/Library/User Template", "/System/Volumes", "/usr/libexec/cups", "/usr/local", "/usr/share/man",

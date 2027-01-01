@@ -57,7 +57,7 @@ Each step is tested before the next one starts. "Pi" steps need the real board.
 | G6 | Mesa 26.3.2 and LLVM built for XNU; the plug-in with 4.2's packets. **Built and running on the Pi, 2026-12-25** | PC: the desktop's shaders compile for 4.2 (**251 of 271, 2026-12-25**, `graphics/build.sh air`) |
 | G7 | The plug-in in a test program. **Passed on the Pi, 2026-12-25: 6 of 7 tests of ProjectMalum and a picture; the 7th needs instructions that 4.2 does not have** | Pi: clear, triangle, texture, blur, compute through Metal |
 | G8 | WindowServer on the GPU; `wsnogpu` stays as the way back. **On the real Pi, 2026-12-26: login screen and desktop are drawn by the GPU, no job failed. The processor load is about the same as before. `macgpu=1` is in the boot line, and a start with it works**. XNU 12.6 (2027-01-01): drawn by the GPU too, with the same plug-in; desktop picture and menus are the same as from the processor, pixel for pixel | Pi: desktop, processor load before and after |
-| G9 | Speed, then programs (order changed by the owner, 2026-12-26). **Begun: GPU memory is used again; 20 to 30 frames per second in simple animations. Direct display (`kern.macflip`) on the Pi: the pointer works, the pictures are still copied, because WindowServer's are not half floats (DEVLOG, 2026-12-26, night)** | Pi: `tests/metal/anim.m`, processor time |
+| G9 | Speed, then programs (order changed by the owner, 2026-12-26). **Begun: GPU memory is used again; 20 to 30 frames per second in simple animations. Direct display (`kern.macflip`) on the Pi: the pointer works, the pictures are still copied, because WindowServer's are not half floats (DEVLOG, 2026-12-26, night). Since 2027-01-02 the display can read WindowServer's own buffers; tried in QEMU, not on the Pi yet** | Pi: `tests/metal/anim.m`, processor time |
 
 ## How XNU gets to the GPU (G8)
 
@@ -95,6 +95,21 @@ lasted ten minutes. By hand, as root: `sysctl kern.macgpu=0; killall -HUP Window
   what another has drawn. `macgpu=2` or `v3dopen=1` lets every program in.
 - The calls are numbered and laid out as in ProjectMalum's `malum-kext/v3d_jobs.h`, for its plug-in.
 - The copy unit of V3D 4.2 writes textures only. A job that wants plain rows, as the plug-in sends them on a Pi 5, is refused.
+
+## The display without copies (`kern.macflip=1`)
+
+- The bootloader keeps 96 MB for pictures that the display hardware (HVS) can read. WindowServer's full-screen buffers (BGRA, row length of
+  the display) are allocated there, and are never cached, neither for the CPU nor for the GPU.
+- At a swap the driver puts the buffer's address into the display's list. It does so only when the GPU has finished drawing into that buffer.
+  Pictures whose job still runs wait in a queue as long as the GPU's own.
+- Before a job draws into such a buffer the GPU's worker waits until the display has left it. Without that wait half-drawn pictures
+  appear: `tests/scanout/run.sh x` shows it on the PC.
+- `kern.macflip=0` gives the display back to the firmware's framebuffer at once; `kern.macflip_info` (root) shows the counts.
+
+## GPU use in Activity Monitor
+
+The driver publishes what Activity Monitor and `ioreg` read on a Mac: `AppUsage` for each program (time on the GPU) and `PerformanceStatistics`
+for the whole GPU (use in per cent, memory). They are worked out when somebody reads them.
 
 ## Testing without moving the drive
 

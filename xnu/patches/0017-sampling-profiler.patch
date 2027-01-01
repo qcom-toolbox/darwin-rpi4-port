@@ -21,7 +21,7 @@ darwin-rpi4 M14: a sampling profiler, off unless asked for (sysctl kern.pieprof,
  bsd/dev/arm/stubs.c		standard
 --- /dev/null
 +++ b/xnu/osfmk/arm64/a72_prof.c
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,137 @@
 +/*
 + * SPDX-License-Identifier: BSD-2-Clause
 + * darwin-rpi4 M14: what are the CPUs doing? A sampling profiler for the running system, off unless asked for.
@@ -98,6 +98,10 @@ darwin-rpi4 M14: a sampling profiler, off unless asked for (sysctl kern.pieprof,
 +				break;
 +			}
 +			fp = up;
++		}
++		/* What the program was doing: the last place, in an odd address so that it is not taken for a caller. */
++		if (!n->user && t->machine.upcb != NULL && n->frames < kFrames) {
++			n->callers[kFrames - 1] = get_saved_state_pc(t->machine.upcb) | 1;
 +		}
 +	}
 +	timer_call_enter1(&timers[cpu], NULL, mach_absolute_time() + interval, TIMER_CALL_SYS_CRITICAL | TIMER_CALL_LOCAL);

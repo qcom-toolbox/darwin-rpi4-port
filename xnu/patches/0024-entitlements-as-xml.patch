@@ -1,0 +1,35 @@
+darwin-rpi4 M16: a program's entitlements are also told to those who ask for them as XML (csops, CS_OPS_ENTITLEMENTS_BLOB).
+XNU leaves that answer to AppleMobileFileIntegrity, which does not exist here. XNU 26's Security asks for the DER form, which
+XNU answers itself; XNU 12's only asks for XML, so that every program of 12.6 seemed to have none, and its services turned
+each other away. Whose signature counts has not changed: only system programs (patch 0009) and those without entitlements are
+CS_SIGNED, for all others this call still fails. Boot argument pie_entitlements=0: as before.
+
+--- a/xnu/bsd/kern/kern_proc.c
++++ b/xnu/bsd/kern/kern_proc.c
+@@ -3694,6 +3694,10 @@
+ 	return copyout(start, uaddr, length);
+ }
+ 
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++static TUNABLE(bool, pie_xml_entitlements, "pie_entitlements", true);
++#endif
++
+ static int
+ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user_addr_t uaudittoken)
+ {
+@@ -3923,6 +3927,15 @@
+ 
+ 		void* osent = csblob_os_entitlements_get(blob);
+ 		if (!osent) {
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++			/* darwin-rpi4: AMFI makes those objects, and there is none here. XNU 12's Security asks in this way only. */
++			if (pie_xml_entitlements) {
++				error = csblob_get_entitlements(blob, &start, &length);
++				if (error == 0 && start != NULL) {
++					error = csops_copy_token(start, length, usize, uaddr);
++				}
++			}
++#endif
+ 			goto out;
+ 		}
+ 		CS_GenericBlob* xmlblob = NULL;

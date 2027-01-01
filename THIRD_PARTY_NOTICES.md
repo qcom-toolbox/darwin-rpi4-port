@@ -9,6 +9,7 @@ derived from their work, and keep their licence. An SPDX line or a licence text 
 |---|---|---|
 | `bootloader/american-pie` | [pieboot](https://github.com/blueberrypieos/pieboot) 0.1.4, © 2026 The pieboot authors; changed here | BSD-2-Clause ([text](bootloader/american-pie/LICENSE)) |
 | ↳ `dwhdmi.c` | NetBSD, © 2019 Jared D. McNeill, © 2015 Oleksandr Tymoshenko | BSD-2-Clause (in the file) |
+| ↳ `usbkbd.c`: order of the steps with the PCIe bridge and the xHCI controller | RPiPCIe.cpp and XHCIController.cpp of [blueberrypieos/xnu](https://github.com/blueberrypieos/xnu), © 2026 The Blueberry Pie OS Authors | BSD-2-Clause |
 | ↳ `font.c` | [Spleen](https://github.com/fcambus/spleen) 2.2.0, © 2018-2026 Frederic Cambus | BSD-2-Clause (in the file) |
 | `xnu/patches`: changes to Apple's files, and their context lines | [XNU](https://github.com/apple-oss-distributions/xnu) 12377.121.6, © Apple Inc. | [APSL-2.0](LICENSES/APSL-2.0.txt) |
 | ↳ changes to Blueberry Pie's files (in 0002, 0009, 0011) | [blueberrypieos/xnu](https://github.com/blueberrypieos/xnu), © 2026 The Blueberry Pie OS Authors | BSD-2-Clause |

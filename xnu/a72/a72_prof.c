@@ -75,6 +75,10 @@ a72_prof_tick(__unused timer_call_param_t p0, __unused timer_call_param_t p1)
 			}
 			fp = up;
 		}
+		/* What the program was doing: the last place, in an odd address so that it is not taken for a caller. */
+		if (!n->user && t->machine.upcb != NULL && n->frames < kFrames) {
+			n->callers[kFrames - 1] = get_saved_state_pc(t->machine.upcb) | 1;
+		}
 	}
 	timer_call_enter1(&timers[cpu], NULL, mach_absolute_time() + interval, TIMER_CALL_SYS_CRITICAL | TIMER_CALL_LOCAL);
 }

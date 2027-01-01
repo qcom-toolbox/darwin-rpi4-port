@@ -534,7 +534,7 @@ IOMobileFramebufferUserClient::swap(const uint8_t *in)
 		others = others || (l.surface.object && !(i == kPointer && display->ownPointer));
 	}
 	direct = newPicture ? !others && isBuffer(next[0].surface) && isWhole(next[0].from) && isWhole(next[0].to) &&
-	    PIEScanoutSwap(next[0].surface.id) : !others && PIEScanoutPicture();
+	    (PIEGPUShow(next[0].surface) || PIEScanoutSwap(next[0].surface.id)) : !others && PIEScanoutPicture();
 	if (!newPicture && others && PIEScanoutPicture()) {
 		display->fetchBack();
 		changed(0, int32_t(display->height));

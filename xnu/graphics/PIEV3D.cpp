@@ -162,6 +162,9 @@ class PIEV3D final : public IOAccelerator {
 public:
 	bool start(IOService *provider) override;
 	IOReturn newUserClient(task_t, void *, UInt32, OSDictionary *, IOUserClient **) override;
+	bool serializeProperties(OSSerialize *s) const override;
+	using IOAccelerator::copyProperty;
+	OSObject *copyProperty(const OSSymbol *key) const override;
 	// All of these with the lock held.
 	IOReturn powerOn();
 	Buffer *create(uint64_t size, const void *owner);
@@ -172,6 +175,8 @@ public:
 	bool sync(Buffer *b, uint64_t from = 0, uint64_t bytes = 0);
 	IOReturn list(Job &j, uint32_t count, const uint32_t *numbers);
 	IOReturn submit(const Job &j, uint64_t *number);
+	uint64_t lastDrawing(const OSObject *surface);
+	void waitForDisplay(const Job &j);
 	IOReturn waitFor(uint64_t number, uint64_t us, bool drop, const void *owner);
 	IOReturn run(Job::Kind kind, const void *record, size_t size, const void *owner, uint64_t *us);
 	IOReturn copy(const CopyJob &j, uint64_t *us) { return run(Job::kCopy, &j, sizeof(j), this, us); }
@@ -182,7 +187,7 @@ public:
 	IOReturn setPicture(uint32_t surface, Buffer *b, uint32_t pitch);
 	bool picture(const PIESurfaceView &surface, PIESurfaceView &out);
 	const Outcome &outcome(uint64_t number) { return outcomes[number % kOutcomes]; }
-	enum { kHandles = 16384, kQueue = 256, kOutcomes = 1024 };
+	enum { kHandles = 16384, kQueue = kPIEJobs, kOutcomes = 1024 };
 	IOLock  *lock;
 	bool     on;
 	uint64_t submitted, completed, lastFailed, failures;
@@ -215,6 +220,8 @@ private:
 	uint32_t runRender(const RenderJob &j);
 	uint32_t runCompute(const ComputeJob &j);
 	void syncAll(const Job &j, bool after);
+	void count(const Job &j, uint64_t us);
+	void measure();
 	void describe(Outcome &o, const Job &j, uint32_t why);
 	IOReturn testCopy();
 	IOReturn testFault();
@@ -237,6 +244,8 @@ private:
 	uint32_t     seen, interruptCount;              // what they said, until somebody takes it: core, hub << 16
 	uint32_t     faultAddress, faultId, counts[3], clockHz;
 	size_t       said;
+	uint64_t     busy, busyThen, measured;          // in microseconds: at work so far; the same and the time at the last look
+	OSNumber    *load, *memoryUse;                  // in the property PerformanceStatistics
 };
 
 class PIEV3DUserClient final : public IOUserClient {
@@ -250,6 +259,12 @@ public:
 		task = owner;                           // for the surfaces it may use
 		return IOUserClient::initWithTask(owner, security, type, properties);
 	}
+	void free() override {
+		OSSafeReleaseNULL(used);
+		OSSafeReleaseNULL(last);
+		IOUserClient::free();
+	}
+	OSNumber *used, *last;                          // nanoseconds of the GPU; when its last job was over. In the property AppUsage
 private:
 	void answer(IOExternalMethodArguments *a, uint64_t number);
 	bool maySeeScreen();
@@ -661,6 +676,7 @@ PIEV3D::import(task_t task, uint32_t surface, const void *owner)
 	if (memory->prepare() == kIOReturnSuccess) {
 		if (Buffer *b = add(memory, object, owner)) {
 			memory->retain();
+			b->uncached = PIESurfacePlace(object) >= 0;
 			sync(b);                        // what the CPU has of it must not come down on the GPU's pixels later
 			return b;
 		}
@@ -948,6 +964,34 @@ PIEV3D::syncAll(const Job &j, bool after)
 	}
 }
 
+// The last job not over yet that draws into a surface; 0: none.
+uint64_t
+PIEV3D::lastDrawing(const OSObject *surface)
+{
+	for (uint64_t n = submitted; n > completed; n--) {
+		const Job &j = jobs[n % kQueue];
+		for (uint32_t i = 0; i < j.count; i++) {
+			if (j.buffers[i]->surface == surface && !(j.flags & kMarksReads && j.onlyRead >> i & 1)) {
+				return n;
+			}
+		}
+	}
+	return 0;
+}
+
+// The display may still be reading what is to be drawn over.
+void
+PIEV3D::waitForDisplay(const Job &j)
+{
+	for (uint32_t i = 0; i < j.count; i++) {
+		const OSObject *surface = j.buffers[i]->surface;
+		const int place = surface && !(j.flags & kMarksReads && j.onlyRead >> i & 1) ? PIESurfacePlace(surface) : -1;
+		if (place >= 0) {
+			PIEScanoutWait(place);
+		}
+	}
+}
+
 // What can be told about a job that failed (MALUM_QUERY_QUEUE in v3d_jobs.h).
 void
 PIEV3D::describe(Outcome &o, const Job &j, uint32_t why)
@@ -997,6 +1041,7 @@ PIEV3D::work(void *self, wait_result_t)
 			if (!why) {
 				__atomic_store_n(&g->seen, 0, __ATOMIC_RELAXED);        // of an earlier job that failed
 				IOLockUnlock(g->lock);
+				g->waitForDisplay(j);
 				g->syncAll(j, false);
 				uint64_t begin = now();
 				why = j.kind == Job::kCopy ? g->runCopy(j.copy) : j.kind == Job::kRender ? g->runRender(j.render) :
@@ -1020,6 +1065,7 @@ PIEV3D::work(void *self, wait_result_t)
 			}
 			g->running = nullptr;
 		}
+		g->count(j, o.us);
 		PIEScanoutJobDone(number, o.result == kIOReturnSuccess);
 		g->completed = number;
 		g->removeGone();
@@ -1114,8 +1160,9 @@ PIEV3D::leave(const void *owner)
 {
 	for (uint64_t n = completed + 1; n <= submitted; n++) {
 		Job &j = jobs[n % kQueue];
-		if (j.owner == owner && &j != running) {
-			j.dropped = true;
+		if (j.owner == owner) {
+			j.dropped = &j != running;
+			j.owner = nullptr;
 		}
 	}
 	for (uint32_t h = 1; h < kHandles; h++) {
@@ -1382,6 +1429,58 @@ SYSCTL_PROC(_kern, OID_AUTO, v3d, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 
 
 #pragma mark XNU
 
+// Each program's share of the GPU, where Activity Monitor and others look for it.
+void
+PIEV3D::count(const Job &j, uint64_t us)
+{
+	busy += us;
+	if (us && j.owner && j.owner != this) {
+		auto *c = static_cast<const PIEV3DUserClient *>(j.owner);       // it is there: leave() takes it out of the jobs
+		if (c->used && c->last) {
+			c->used->addValue(int64_t(us * 1000));
+			c->last->setValue(mach_absolute_time());
+		}
+	}
+}
+
+// How busy the GPU was since somebody asked last, if that was not just now.
+void
+PIEV3D::measure()
+{
+	if (!load || !memoryUse) {
+		return;
+	}
+	IOLockLock(lock);
+	const uint64_t t = now();
+	if (t - measured >= 500000) {
+		uint64_t pages = 0;
+		for (const Buffer *b = first; b; b = b->next) {
+			pages += b->pages;
+		}
+		load->setValue(MIN((busy - busyThen) * 100 / (t - measured), 100ull));
+		memoryUse->setValue(pages * kGPUPage);
+		busyThen = busy;
+		measured = t;
+	}
+	IOLockUnlock(lock);
+}
+
+bool
+PIEV3D::serializeProperties(OSSerialize *s) const
+{
+	const_cast<PIEV3D *>(this)->measure();
+	return IOAccelerator::serializeProperties(s);
+}
+
+OSObject *
+PIEV3D::copyProperty(const OSSymbol *key) const
+{
+	if (key && key->isEqualTo("PerformanceStatistics")) {
+		const_cast<PIEV3D *>(this)->measure();
+	}
+	return IOAccelerator::copyProperty(key);
+}
+
 // What Metal, and those that list the graphics cards, look for.
 void
 PIEV3D::announce()
@@ -1394,6 +1493,15 @@ PIEV3D::announce()
 	setProperty("IOAcceleratorTypes", 1, 32);
 	setProperty("GPUCoreCount", 8, 32);
 	setProperty("gpu-core-count", 8, 32);
+	load = OSNumber::withNumber(0ull, 64);
+	memoryUse = OSNumber::withNumber(0ull, 64);
+	if (OSDictionary *d = load && memoryUse ? OSDictionary::withCapacity(3) : nullptr) {
+		d->setObject("Device Utilization %", load);
+		d->setObject("In use system memory", memoryUse);
+		d->setObject("Alloc system memory", memoryUse);
+		setProperty("PerformanceStatistics", d);
+		d->release();
+	}
 }
 
 // 0: WindowServer draws with the CPU (userland/wsnogpu asks). Its own question counts as a start.
@@ -1493,6 +1601,27 @@ PIEGPUPicture(const PIESurfaceView &surface, PIESurfaceView &picture)
 	return found;
 }
 
+bool
+PIEGPUShow(const PIESurfaceView &surface)
+{
+	if (surface.place < 0) {
+		return false;
+	}
+	if (!gGPU) {
+		return PIEScanoutShow(surface.place, surface.id, 0);
+	}
+	IOLockLock(gGPU->lock);
+	bool shown = PIEScanoutShow(surface.place, surface.id, gGPU->lastDrawing(surface.object));
+	IOLockUnlock(gGPU->lock);
+	return shown;
+}
+
+bool
+PIEGPUDrawsScreen(task_t task)
+{
+	return gGPU && gGPU->on && macgpu && isWindowServer(task);
+}
+
 #pragma mark Programs
 
 IOReturn
@@ -1532,6 +1661,20 @@ PIEV3DUserClient::start(IOService *provider)
 	setProperty(kIOUserClientDefaultLockingSetPropertiesKey, kOSBooleanTrue);
 	setProperty(kIOUserClientDefaultLockingSingleThreadExternalMethodKey, kOSBooleanFalse);
 	setProperty(kIOUserClientEntitlementsKey, kOSBooleanFalse);     // checked in newUserClient
+	used = OSNumber::withNumber(0ull, 64);
+	last = OSNumber::withNumber(0ull, 64);
+	OSDictionary *d = used && last ? OSDictionary::withCapacity(3) : nullptr;
+	OSArray *list = d ? OSArray::withCapacity(1) : nullptr;
+	if (const OSSymbol *api = list ? OSSymbol::withCString("Metal") : nullptr) {
+		d->setObject("API", api);
+		d->setObject("accumulatedGPUTime", used);
+		d->setObject("lastSubmittedTime", last);
+		list->setObject(d);
+		setProperty("AppUsage", list);
+		api->release();
+	}
+	OSSafeReleaseNULL(list);
+	OSSafeReleaseNULL(d);
 	return gpu && IOUserClient::start(provider);
 }
 

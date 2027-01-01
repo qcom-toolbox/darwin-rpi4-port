@@ -163,6 +163,7 @@ public:
 	SurfaceInfo   info;
 	bool          global;
 	int32_t       writers;                          // for the frame log only
+	int32_t       place = -1;                       // in the display's own memory (PIEScanoutOwn)
 };
 
 class PIESurfaceMapping final : public OSObject {
@@ -260,6 +261,7 @@ PIESurface::allocate(OSDictionary *p)
 {
 	uint64_t width = 0, height = 0, bpe = 0, row = 0, alloc = 0, format = 0, offset = 0, ew = 1, eh = 1, cache = 0, end = 0;
 	uint64_t address = 0;
+	place = -1;
 	if (!OSObject::init() ||
 	    !number(p, "IOSurfaceAddress", address) || p->getObject("IOSurfaceAddressRanges") ||
 	    !number(p, "IOSurfaceWidth", width) || !number(p, "IOSurfaceHeight", height) ||
@@ -270,7 +272,7 @@ PIESurface::allocate(OSDictionary *p)
 		return false;
 	}
 	// IOSurfaceMemoryRegion (QuartzCore's screen buffers: "PurpleGfxMem") only says where the memory should come from.
-	// There is one kind of memory here, and the display driver takes all of it.
+	// The display driver takes all memory; what the display hardware itself can read is asked for below.
 	OSArray *planes = OSDynamicCast(OSArray, p->getObject("IOSurfacePlaneInfo"));
 	if (!width && !height && alloc) {               // only bytes
 		width = alloc;
@@ -329,6 +331,9 @@ PIESurface::allocate(OSDictionary *p)
 			return false;
 		}
 		pixels = IOMemoryDescriptor::withAddressRange(address, whole, kIODirectionInOut | kIOMemoryPersistent, current_task());
+	} else if (format == 'BGRA' && p->getObject("IOSurfaceMemoryRegion") && !planes && !offset && bpe == 4 &&
+	    PIEGPUDrawsScreen(current_task()) && (place = PIEScanoutOwn(uint32_t(width), uint32_t(height), uint32_t(row), whole, &pixels)) >= 0) {
+		IOLog("PIESurface: a screen buffer of WindowServer's is in the display's memory, place %d\n", place);
 	} else {
 		// No kernel address (there is room for 96 MB at most, and one picture can need 144), and pages when they are used.
 		pixels = IOBufferMemoryDescriptor::inTaskWithOptions(nullptr, kIODirectionInOut | kIOMemoryKernelUserShared |
@@ -361,6 +366,9 @@ PIESurface::allocate(OSDictionary *p)
 const uint8_t *
 PIESurface::bytes()
 {
+	if (place >= 0) {
+		return PIEScanoutBytes(place);
+	}
 	IOLockLock(lock);
 	if (!view && pixels->prepare() == kIOReturnSuccess) {
 		view = pixels->map();
@@ -380,6 +388,9 @@ PIESurface::free()
 		pixels->complete();
 	}
 	OSSafeReleaseNULL(pixels);
+	if (place >= 0) {
+		PIEScanoutReturn(place);
+	}
 	OSSafeReleaseNULL(stateMemory);
 	OSSafeReleaseNULL(timeMemory);
 	OSSafeReleaseNULL(values);
@@ -398,7 +409,7 @@ PIESurfaceMapping::map(PIESurface *s, task_t task)
 	owner = task;
 	surface = s;
 	surface->retain();
-	pixels = s->pixels->createMappingInTask(task, 0, kIOMapAnywhere);
+	pixels = s->pixels->createMappingInTask(task, 0, kIOMapAnywhere | (s->place >= 0 ? kIOMapWriteCombineCache : 0));
 	shared = s->stateMemory->createMappingInTask(task, 0, kIOMapAnywhere | kIOMapReadOnly);
 	times = s->timeMemory->createMappingInTask(task, 0, kIOMapAnywhere | kIOMapReadOnly);
 	if (!pixels || !shared || !times) {
@@ -1064,7 +1075,7 @@ PIESurfaceHold(task_t task, uint32_t id, PIESurfaceView &v)
 	s->use(1);
 	v = {s, bytes, s->pixels->getLength(), id, uint32_t(s->info.width),
 	     uint32_t(s->info.height), uint32_t(s->info.bytesPerRow), uint32_t(s->info.offset), s->info.bytesPerElement,
-	     s->info.format, s->info.planeCount};
+	     s->info.format, s->info.planeCount, s->place};
 	return true;
 }
 
@@ -1084,6 +1095,12 @@ PIESurfaceCopy(task_t task, uint32_t id, IOMemoryDescriptor **pixels)
 	PIESurface *s = copySurface(task, id, true);
 	*pixels = s ? s->pixels : nullptr;
 	return s;
+}
+
+int
+PIESurfacePlace(const OSObject *surface)
+{
+	return static_cast<const PIESurface *>(surface)->place;
 }
 
 int32_t

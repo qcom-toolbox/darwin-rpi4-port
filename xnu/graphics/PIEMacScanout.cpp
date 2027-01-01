@@ -4,6 +4,10 @@
 // sysctl kern.macflip. Without a Pi's display hardware, in QEMU, macflipdry=1 has the lists written into plain memory, and
 // kern.piescreen shows what they say.
 //
+// Two ways. WindowServer's own full-screen buffers, if the display can read their format, are allocated in this memory from the
+// start (PIEMacSurface.cpp asks for it), and a swap names the other one in the list. A picture in another format is converted by
+// the GPU into memory of its own here (PIEScanoutTake).
+//
 // The HVS puts each line of the screen together from a list of layers, in a memory of its own. The firmware has made one
 // for its framebuffer. This code leaves that one alone and writes others behind it: the firmware's own entry with another
 // address, and one for the pointer. At the start of a frame the HVS goes over to the list that its head register names, so
@@ -30,7 +34,7 @@ enum : uint32_t {
 	kContext = 0xc0c0c0c0,                                                                          // the HVS writes there itself
 	kLayerWords = 8,                                // control, position, blending, size, context, address, context, bytes per row
 	kOurs = 3584, kLists = 8, kWords = 32,          // our lists, near the end of that memory
-	kScreens = 3, kPointers = 4, kPointerSide = 512, kPointerRow = kPointerSide * 4, kPointerBytes = kPointerRow * kPointerSide,
+	kScreens = 3, kOwn = 6, kPlaces = kScreens + kOwn, kPointers = 4, kPointerSide = 512, kPointerRow = kPointerSide * 4, kPointerBytes = kPointerRow * kPointerSide,
 	kHoldUs = 100000,                               // a picture that is never asked for is in the way this long
 };
 enum State : uint8_t { kNothing, kDrawing, kGiven };
@@ -48,10 +52,11 @@ struct Scanout {
 	uint64_t              framebuffer;              // the firmware's
 	const uint8_t        *framebufferBytes;
 	uint64_t              pool, screenBytes, bus;   // bus: what the HVS adds to an address
-	IOMemoryDescriptor   *memory[kScreens];
-	IOMemoryMap          *maps[kScreens], *pointerMap;
+	IOMemoryDescriptor   *memory[kPlaces];          // first for converted pictures, then WindowServer's own buffers
+	IOMemoryMap          *maps[kPlaces], *pointerMap;
+	uint32_t              own, inUse;              // how many of those there is room for; which are in use
 	List                  lists[kLists];
-	uint64_t              used[kScreens];
+	uint64_t              used[kPlaces];
 	// what is to be seen
 	int                   screen, pointer;
 	int32_t               x, y, w, h;
@@ -61,6 +66,11 @@ struct Scanout {
 	bool                  asked, over;              // WindowServer wants it on the screen; the GPU is done with it
 	uint32_t              surface, index;
 	uint64_t              job, since;
+	// WindowServer's own buffers that are to be shown when a job is over, the oldest first. None is left out: WindowServer may be
+	// ahead, and then the next job draws into the buffer that is on the screen until this one is.
+	struct { uint64_t job; uint32_t surface; int place; } next[kPIEJobs];      // as many as there can be jobs
+	unsigned              nexts;
+	uint64_t              waited, waits;            // for the GPU before showing; for the display before drawing
 	uint64_t              handed, undrawn, flips, moves, late, dropped, failed, taken;
 } s;
 
@@ -106,6 +116,12 @@ struct Busy {
 	}
 };
 
+uint64_t
+placeAt(unsigned i)             // in memory
+{
+	return s.pool + i * s.screenBytes + (i < kScreens ? 0 : kPointers * kPointerBytes);
+}
+
 void
 nextList(uint32_t word)         // from the next frame on
 {
@@ -131,7 +147,7 @@ arm()
 	words[4] = words[6] = kContext;
 	const bool ours = s.screen >= 0 && !s.blank;    // else the firmware's framebuffer, which is black then
 	if (ours) {
-		words[5] = uint32_t(s.bus + s.pool + uint64_t(s.screen) * s.screenBytes);
+		words[5] = uint32_t(s.bus + placeAt(unsigned(s.screen)));
 		words[7] = (words[7] & ~0xffffu) | s.pitch;
 	}
 	if (s.pointer >= 0 && !s.blank) {
@@ -166,6 +182,18 @@ showGiven()
 	s.shown = s.surface;
 	s.used[s.index] = ++s.flips;
 	arm();
+}
+
+// One of WindowServer's own buffers.
+void
+showPlace(int place, uint32_t surface)
+{
+	s.shown = surface;
+	if (s.screen != place) {
+		s.screen = place;
+		s.flips++;
+		arm();
+	}
 }
 
 bool
@@ -231,9 +259,9 @@ findLayer()
 
 // Memory that the display can reach: American Pi(e) has set it aside.
 bool
-prepareMemory()
+findMemory()
 {
-	if (s.pointerMap) {
+	if (s.pool) {
 		return true;
 	}
 	uint64_t range[2] = {};
@@ -249,17 +277,39 @@ prepareMemory()
 		return false;
 	}
 	s.pool = range[0];
-	for (unsigned i = 0; i < kScreens; i++) {
-		if (s.maps[i]) {
-			continue;
-		}
+	s.own = uint32_t(MIN((range[1] - kScreens * s.screenBytes - kPointers * kPointerBytes) / s.screenBytes, uint64_t(kOwn)));
+	return true;
+}
+
+// Never cached, so that the CPU, the GPU and the display see the same. For good.
+bool
+mapPlace(unsigned i)
+{
+	if (!s.maps[i]) {
 		OSSafeReleaseNULL(s.memory[i]);
-		s.memory[i] = IOMemoryDescriptor::withPhysicalAddress(s.pool + i * s.screenBytes, s.screenBytes, kIODirectionInOut);
+		s.memory[i] = IOMemoryDescriptor::withPhysicalAddress(placeAt(i), s.screenBytes, kIODirectionInOut);
 		s.maps[i] = s.memory[i] && s.memory[i]->prepare() == kIOReturnSuccess ? s.memory[i]->map(kIOMapWriteCombineCache) : nullptr;
 		if (!s.maps[i]) {
 			return false;
 		}
-		bzero(reinterpret_cast<void *>(s.maps[i]->getVirtualAddress()), s.screenBytes);
+	}
+	bzero(reinterpret_cast<void *>(s.maps[i]->getVirtualAddress()), s.screenBytes);
+	return true;
+}
+
+bool
+prepareMemory()
+{
+	if (s.pointerMap) {
+		return true;
+	}
+	if (!findMemory()) {
+		return false;
+	}
+	for (unsigned i = 0; i < kScreens; i++) {
+		if (!s.maps[i] && !mapPlace(i)) {
+			return false;
+		}
 	}
 	IOMemoryDescriptor *m = IOMemoryDescriptor::withPhysicalAddress(s.pool + kScreens * s.screenBytes, kPointers * kPointerBytes, kIODirectionInOut);
 	s.pointerMap = m ? m->map(kIOMapWriteCombineCache) : nullptr;
@@ -326,6 +376,7 @@ PIEScanoutSwitch(int mode)
 	} else if (!mode && s.on) {
 		s.on = false;
 		s.state = kNothing;
+		s.nexts = 0;
 		nextList(s.firmware);
 		for (unsigned i = 0; i < 100 && oursAt(listAt(kActive)) >= 0; i++) {
 			IOSleep(1);
@@ -378,6 +429,99 @@ PIEScanoutPicture()
 {
 	int i = s.on ? s.screen : -1;
 	return i >= 0 ? reinterpret_cast<const void *>(s.maps[i]->getVirtualAddress()) : nullptr;
+}
+
+#pragma mark Own buffers of WindowServer
+
+// Memory for a full-screen buffer that the display can show as it is. -1: to be allocated as any other.
+int
+PIEScanoutOwn(uint32_t width, uint32_t height, uint32_t pitch, uint64_t bytes, IOMemoryDescriptor **memory)
+{
+	if (!s.lock) {
+		return -1;
+	}
+	Locked l;
+	if (!s.on || !s.direct || width != s.width || height != s.height || pitch != s.pitch || !findMemory() || bytes > s.screenBytes) {
+		return -1;
+	}
+	const Busy busy;
+	for (unsigned n = 0; n < s.own; n++) {
+		const int i = int(kScreens + n);
+		if (s.inUse >> i & 1 || busy.screens >> i & 1 || s.screen == i) {      // given back, but still to be seen
+			continue;
+		}
+		if (!mapPlace(unsigned(i))) {
+			return -1;
+		}
+		s.inUse |= 1u << i;
+		*memory = s.memory[i];
+		(*memory)->retain();
+		return i;
+	}
+	return -1;
+}
+
+void
+PIEScanoutReturn(int place)
+{
+	Locked l;
+	s.inUse &= ~(1u << place);
+	unsigned left = 0;
+	for (unsigned i = 0; i < s.nexts; i++) {
+		if (s.next[i].place != place) {
+			s.next[left++] = s.next[i];
+		}
+	}
+	s.nexts = left;
+}
+
+const uint8_t *
+PIEScanoutBytes(int place)
+{
+	return reinterpret_cast<const uint8_t *>(s.maps[place]->getVirtualAddress());
+}
+
+// WindowServer wants to see what is in this memory. job: the GPU still draws there until that is over; 0: it does not.
+bool
+PIEScanoutShow(int place, uint32_t surface, uint64_t job)
+{
+	Locked l;
+	if (!s.on || !s.direct) {
+		return false;
+	}
+	s.dropped += s.state == kGiven && s.asked;      // older than what comes now
+	s.state = kNothing;
+	if (!job) {
+		s.nexts = 0;
+		showPlace(place, surface);
+		return true;
+	}
+	if (s.nexts && s.next[s.nexts - 1].job == job && s.next[s.nexts - 1].place == place) {
+		return true;                            // asked again
+	}
+	if (s.nexts == kPIEJobs) {
+		memmove(s.next, s.next + 1, --s.nexts * sizeof(s.next[0]));
+		s.dropped++;
+	}
+	s.next[s.nexts++] = {job, surface, place};
+	s.waited++;
+	return true;
+}
+
+// Before the GPU draws there again: the display may still read the picture that was to be seen until the end of this frame.
+void
+PIEScanoutWait(int place)
+{
+	for (unsigned ms = 0; ms < 25; ms++) {
+		{
+			Locked l;
+			if (!s.on || s.screen == place || !(Busy().screens >> place & 1)) {
+				return;
+			}
+			s.waits += ms == 0;
+		}
+		IOSleep(1);
+	}
 }
 
 #pragma mark For the driver of the GPU
@@ -486,6 +630,20 @@ PIEScanoutJobDone(uint64_t job, bool good)
 	if (!good) {
 		s.lost = true;                          // whatever it was to draw
 	}
+	unsigned over = 0;
+	while (over < s.nexts && s.next[over].job <= job) {
+		over++;
+	}
+	if (over) {
+		const auto last = s.next[over - 1];
+		s.nexts -= over;
+		memmove(s.next, s.next + over, s.nexts * sizeof(s.next[0]));
+		if (good || last.job != job) {
+			showPlace(last.place, last.surface);
+		} else {
+			s.failed++;
+		}
+	}
 	if (s.state != kGiven || s.job != job) {
 		return;
 	}
@@ -508,6 +666,7 @@ PIEScanoutSwap(uint32_t surface)
 	if (!s.on || !s.direct) {
 		return false;
 	}
+	s.nexts = 0;
 	if (s.state != kNothing && s.surface == surface) {
 		s.asked = true;
 		if (s.state == kGiven && s.over) {
@@ -530,6 +689,7 @@ void
 PIEScanoutFirmware()
 {
 	Locked l;
+	s.nexts = 0;
 	if (s.on && s.screen >= 0) {
 		s.screen = -1;
 		s.shown = 0;
@@ -599,9 +759,9 @@ bytesAt(uint32_t bus)
 	if (at - (s.framebuffer & 0x3fffffff) < bytes) {
 		return s.framebufferBytes + (at - (s.framebuffer & 0x3fffffff));
 	}
-	for (unsigned i = 0; i < kScreens; i++) {
-		if (at - (s.pool + i * s.screenBytes) < bytes) {
-			return reinterpret_cast<const uint8_t *>(s.maps[i]->getVirtualAddress()) + (at - (s.pool + i * s.screenBytes));
+	for (unsigned i = 0; i < kPlaces; i++) {
+		if (s.maps[i] && at - placeAt(i) < bytes) {
+			return reinterpret_cast<const uint8_t *>(s.maps[i]->getVirtualAddress()) + (at - placeAt(i));
 		}
 	}
 	const uint64_t pointers = s.pool + kScreens * s.screenBytes;
@@ -684,8 +844,9 @@ macflipInfo SYSCTL_HANDLER_ARGS
 		}
 		t.say("\nour place: %u of %u words are not 0", some, uint32_t(kLists * kWords));
 	}
-	t.say("\non %d, direct %d, screen %d, pointer %d at %d,%d %dx%d, state %d; handed out %llu, given back undrawn %llu; pictures %llu, pointer %llu, late %llu, dropped %llu, failed %llu, lists taken %llu\n",
-	    s.on, s.direct, s.screen, s.pointer, s.x, s.y, s.w, s.h, int(s.state), s.handed, s.undrawn, s.flips, s.moves, s.late, s.dropped, s.failed, s.taken);
+	t.say("\non %d, direct %d, screen %d, pointer %d at %d,%d %dx%d, state %d; handed out %llu, given back undrawn %llu; pictures %llu, pointer %llu, late %llu, dropped %llu, failed %llu, lists taken %llu\nWindowServer's own buffers: room for %u, in use %d; waited %llu for the GPU, %llu for the display\n",
+	    s.on, s.direct, s.screen, s.pointer, s.x, s.y, s.w, s.h, int(s.state), s.handed, s.undrawn, s.flips, s.moves, s.late, s.dropped, s.failed, s.taken,
+	    s.own, __builtin_popcount(s.inUse >> kScreens), s.waited, s.waits);
 	IOLockUnlock(s.lock);
 	int error = SYSCTL_OUT(req, t.bytes, t.used + 1);
 	IOFreeData(t.bytes, Text::kSize);

@@ -15,6 +15,7 @@
  * if they differ. It is replaced like the rest once that program has ended (kern_exit.c tells).
  *
  * Boot argument a72_patch: 0 = emulate everything, 1 = the shared cache (default), 2 = everywhere, for tests.
+ * a72_fast=0: no short way for the programs' own files (a72_fast.s).
  */
 #include <arm/pmap/pmap_internal.h>
 
@@ -35,12 +36,55 @@ int a72_report(char *buf, size_t size);
 static TUNABLE(uint32_t, a72_patch_mode, "a72_patch", 1);
 static uint64_t a72_patched[4];         /* replaced; another CPU was faster; the page had gone; objc_msgSend's lookups */
 
+#define FAST_MAPS 4
+/* For a72_fast.s, which knows the offsets. */
+struct a72_fast {
+	struct {
+		uint64_t pa, length, va, unused;
+	} map[FAST_MAPS];                               /* the kernel's largest maps of the memory; length 0: none */
+	uint64_t cache, cache_length;           /* the shared cache: not there, those are replaced */
+	uint64_t unused[6];
+	uint64_t counts[4][8];                  /* of each CPU: returns, calls and jumps, others */
+};
+struct a72_fast a72_fast __attribute__((aligned(64)));
+_Static_assert(offsetof(struct a72_fast, counts) == 192, "a72_fast.s");
+extern bool a72_memory_map(unsigned int i, uint64_t *pa, uint64_t *length, uint64_t *va);       /* arm_vm_init.c */
+static TUNABLE(bool, a72_fast_on, "a72_fast", true);
+
+__startup_func
+static void
+a72_fast_start(void)
+{
+	if (a72_fast_on && a72_patch_mode < 2) {
+		uint64_t pa, length, va;
+		a72_fast.cache = SHARED_REGION_BASE_ARM64;
+		a72_fast.cache_length = a72_patch_mode == 1 ? SHARED_REGION_SIZE_ARM64 : 0;
+		/* One for each piece of RAM (three on a Pi with 8 GB) and small ones for the kernel's own parts. No program runs yet. */
+		for (unsigned int i = 0; a72_memory_map(i, &pa, &length, &va); i++) {
+			int k = FAST_MAPS;
+			for (; k > 0 && length > a72_fast.map[k - 1].length; k--) {
+				if (k < FAST_MAPS) {
+					a72_fast.map[k] = a72_fast.map[k - 1];
+				}
+			}
+			if (k < FAST_MAPS) {
+				a72_fast.map[k].pa = pa;
+				a72_fast.map[k].length = length;
+				a72_fast.map[k].va = va;
+			}
+		}
+	}
+}
+STARTUP(EARLY_BOOT, STARTUP_RANK_MIDDLE, a72_fast_start);
+
 extern bool pie_macos12;                 /* boot argument macos12, osfmk/ipc/ipc_policy.c */
 bool a72_crypto_checked;                /* cc_fips_test has ended */
 extern uint64_t a72_shared_region_slide(task_t);
 
+bool a72_in_corecrypto(uint64_t pc);
+
 /* Is pc in libcorecrypto? From the list of libraries in the header of the shared cache (dyld_cache_header). */
-static bool
+bool
 a72_in_corecrypto(uint64_t pc)
 {
 	static const char name[] = "/usr/lib/system/libcorecrypto.dylib";
@@ -134,7 +178,7 @@ a72_patch(arm_saved_state_t *ss, uint32_t w)
 struct sweet_lse_site { uint64_t pc, count; };
 #define SWEET_LSE_SITES 512
 extern struct sweet_lse_site sweet_lse_sites[SWEET_LSE_SITES];
-extern uint64_t sweet_a64e_counts[8], sweet_lse_counts[4], a72_ext_counts[4], a72_lse_counts[4];
+extern uint64_t sweet_a64e_counts[8], sweet_lse_counts[4], a72_ext_counts[4], a72_lse_counts[4], a72_run_counts[2];
 
 int
 a72_report(char *buf, size_t size)
@@ -149,6 +193,12 @@ a72_report(char *buf, size_t size)
 
 	n += scnprintf(buf + n, size - (size_t)n, "atomics: stubs %llu again %llu no-room %llu not-now %llu\n",
 	    a72_lse_counts[0], a72_lse_counts[1], a72_lse_counts[2], a72_lse_counts[3]);
+	uint64_t fast[3] = { 0 };
+	for (int i = 0; i < 12; i++) {
+		fast[i % 3] += a72_fast.counts[i / 3][i % 3];
+	}
+	n += scnprintf(buf + n, size - (size_t)n, "short way: ret %llu call %llu pac %llu; crypto loops: %llu with %llu instructions\n",
+	    fast[0], fast[1], fast[2], a72_run_counts[0], a72_run_counts[1]);
 
 	for (int k = 0; k < 24; k++) {
 		int best = -1;

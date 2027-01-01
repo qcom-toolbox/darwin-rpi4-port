@@ -8,13 +8,14 @@
 
 uint8_t gMemory[80 << 20];
 uint32_t gRegisters[0x8000 / 4];
-uint64_t gTime, gPool[2] = {8 << 20, 32 << 20};
+uint64_t gTime, gPool[2] = {8 << 20, 11 << 20};    // three pictures, the pointers and four own buffers of 1 MB each
 int gLocked;
 std::string gInfo;
 
-static constexpr uint32_t kWide = 640, kHigh = 32, kPitch = 2560, kFramebuffer = 64 << 20, kFirmwareList = 100;
+static constexpr uint32_t kWide = 640, kHigh = 32, kPitch = 2560, kBytes = kPitch * kHigh, kFramebuffer = 64 << 20, kFirmwareList = 100;
 static uint32_t gChannel, gPlace;               // which output, and where on it the firmware's layer is
-static unsigned gFrames, gPictures, gStages, gFailed, gPointers;
+static unsigned gFrames, gPictures, gStages, gFailed, gPointers, gOwn;
+static uint32_t gNumber;                        // of the newest picture
 static std::mt19937 gRandom;
 
 #define CHECK(what, ...) do { if (!(what)) { printf("FAIL line %d: %s: ", __LINE__, #what); printf(__VA_ARGS__); puts(""); exit(1); } } while (0)
@@ -47,7 +48,7 @@ scan()
 	CHECK((w[0] & 0xff000000) == (kValid | 8 << 24), "first word %08x", w[0]);
 	CHECK(w[1] == gPlace && w[3] == (kHigh << 16 | kWide) && (w[7] & 0xffff) == kPitch, "layer %08x %08x %08x", w[1], w[3], w[7]);
 	now.picture = w[5] & 0x3fffffff;
-	CHECK(now.picture == kFramebuffer || (now.picture >= gPool[0] && now.picture < gPool[0] + 3 * s.screenBytes), "reads %08x", w[5]);
+	CHECK(now.picture == kFramebuffer || (now.picture >= gPool[0] && now.picture < gPool[0] + gPool[1]), "reads %08x", w[5]);
 	CHECK(w[5] >> 30 == 3, "address %08x", w[5]);
 	now.number = numberOf(pixelsAt(now.picture), kPitch / 4, kWide, kHigh);
 	w += 8;
@@ -91,9 +92,11 @@ struct Drawing {
 	uint64_t job;
 	uint32_t *to, number;
 	bool good, begun;
+	int place;                              // one of WindowServer's own buffers; -1: none
 };
 static std::deque<Drawing> gQueue;
 static uint64_t gSubmitted, gCompleted;
+static bool gWaits = true;                      // false: to see that the test notices
 
 static void
 fill(uint32_t *to, uint32_t number, uint32_t from, uint32_t end)
@@ -112,6 +115,9 @@ draw()
 	}
 	Drawing &d = gQueue.front();
 	if (!d.begun) {
+		if (d.place >= 0 && gWaits) {
+			PIEScanoutWait(d.place);        // as the driver's thread does it
+		}
 		fill(d.to, d.number, 0, kHigh / 2);
 		d.begun = true;
 		return;
@@ -137,8 +143,7 @@ run(unsigned seed, int mode)
 {
 	gRandom.seed(seed);
 	for (unsigned frame = 0; frame < 400; frame++) {
-		static uint32_t number;
-		const uint32_t surface = 1 + gRandom() % 3, picture = ++number;
+		const uint32_t surface = 1 + gRandom() % 3, picture = ++gNumber;
 		bool direct = false, good = true;
 		if (chance(30)) {                       // the pointer moves, or looks different
 			static uint32_t pixels[40 * 40], shape = 1;
@@ -189,7 +194,7 @@ run(unsigned seed, int mode)
 					sometime();
 				}
 				good = early || !chance(4);
-				gQueue.push_back({++gSubmitted, pixelsAt(PIEScanoutMemory(index)->at), picture, good, false});
+				gQueue.push_back({++gSubmitted, pixelsAt(PIEScanoutMemory(index)->at), picture, good, false, -1});
 				sometime();
 				// As PIEV3DUserClient::direct() does it: that a job has failed is known if it is over already.
 				const bool over = gCompleted >= gSubmitted;
@@ -239,9 +244,95 @@ run(unsigned seed, int mode)
 	vsync();
 }
 
-int
-main()
+// WindowServer draws into full-screen buffers that the display reads as they are, and shows one after the other.
+static void
+runOwn(unsigned seed, bool mixed)
 {
+	gRandom.seed(seed);
+	const unsigned count = 2 + seed % 3;
+	int place[4], last = -1, seen = -1;     // asked for last; the last one that came out well
+	uint32_t w, h, p;
+	CHECK(PIEScanoutSize(w, h, p), "size");
+	for (unsigned i = 0; i < count; i++) {
+		IOMemoryDescriptor *m = nullptr;
+		CHECK(PIEScanoutOwn(kWide, kHigh + 1, kPitch, kBytes, &m) < 0 && PIEScanoutOwn(kWide, kHigh, kPitch + 64, kBytes, &m) < 0 &&
+		    PIEScanoutOwn(kWide, kHigh, kPitch, (1 << 20) + 1, &m) < 0 && !m, "another size, and it says yes");
+		while ((place[i] = PIEScanoutOwn(kWide, kHigh, kPitch, kBytes, &m)) < 0) {
+			vsync();                        // those of the run before may still be on the screen
+			CHECK(seed, "no room");
+		}
+		CHECK(place[i] >= int(kScreens) && m && PIEScanoutBytes(place[i]) == reinterpret_cast<uint8_t *>(pixelsAt(m->at)), "place %d", place[i]);
+		for (unsigned k = 0; k < i; k++) {
+			CHECK(place[k] != place[i], "given twice: %d", place[i]);
+		}
+	}
+	for (unsigned frame = 0; frame < 300; frame++) {
+		const uint32_t number = ++gNumber;
+		unsigned i = gRandom() % count;
+		while (place[i] == last || place[i] == seen) {  // never the one it has shown last
+			i = (i + 1) % count;
+		}
+		const uint32_t surface = 100 + i, picture = number;
+		const bool good = count < 3 || last != seen || !chance(3);      // with two there is no third to go on with
+		const unsigned jobs = 1 + gRandom() % 2;        // what is under it first
+		while (gSubmitted - gCompleted > kPIEJobs - jobs) {
+			draw();                         // the queue is full
+		}
+		for (unsigned k = 0; k < jobs; k++) {
+			gQueue.push_back({++gSubmitted, pixelsAt(placeAt(unsigned(place[i]))), picture, good, false, place[i]});
+			sometime();
+		}
+		if (mixed && chance(10)) {              // the other way once in a while: there are other layers
+			while (!gQueue.empty()) {
+				draw();
+			}
+			gShown = {};
+			fill(pixelsAt(kFramebuffer), picture, 0, kHigh);
+			PIEScanoutLeave();
+			PIEScanoutFirmware();
+			gShown = scan();
+			last = seen = -1;
+			continue;
+		}
+		CHECK(PIEScanoutShow(place[i], surface, gCompleted < gSubmitted ? gSubmitted : 0), "refused");
+		last = place[i];
+		seen = good ? last : seen;
+		gOwn++;
+		gFailed += !good;
+		sometime();
+		if (good && chance(30)) {
+			while (!gQueue.empty()) {
+				draw();
+			}
+			vsync();
+			CHECK(gShown.number == picture, "on the screen: %u, asked for: %u", gShown.number, picture);
+		}
+		gTime += gRandom() % 20000;
+	}
+	while (!gQueue.empty()) {
+		draw();
+	}
+	vsync();
+	const uint32_t shown = gShown.number;
+	gShown = {};
+	fill(pixelsAt(kFramebuffer), shown, 0, kHigh);
+	gShown = scan();
+	for (unsigned i = 0; i < count; i++) {
+		PIEScanoutReturn(place[i]);
+	}
+	IOMemoryDescriptor *m = nullptr;
+	const int again = PIEScanoutOwn(kWide, kHigh, kPitch, kBytes, &m);      // not the one that is still to be seen
+	CHECK(again != s.screen && again >= 0, "%d is given away, and the display reads %d", again, s.screen);
+	PIEScanoutReturn(again);
+	PIEScanoutFirmware();
+	vsync();
+	CHECK(gShown.number == shown, "after the end: %u, before: %u", gShown.number, shown);
+}
+
+int
+main(int argc, char **)
+{
+	gWaits = argc < 2;
 	const uint32_t firmware[] = {kValid | 8u << 24 | 2 << 13 | kUnity | kRGBA8888, 0, 1u << 30 | 0xfff0, kHigh << 16 | kWide, 0, 0xc0000000 | kFramebuffer,
 	    0, kPitch, kEnd};
 	PIEScanoutInit(kWide, kHigh, kPitch, kFramebuffer, pixelsAt(kFramebuffer));
@@ -262,6 +353,9 @@ main()
 	for (unsigned seed = 0; seed < 300; seed++) {
 		const int mode = seed % 10 == 9 ? 2 : 1;
 		CHECK(PIEScanoutSwitch(mode) && PIEScanoutMode() == mode, "mode %d", mode);
+		if (mode == 1 && seed % 3 == 0) {
+			runOwn(seed, seed % 2);
+		}
 		run(seed, mode);
 		uint32_t row[kWide];
 		CHECK(PIEScreenRow(kHigh - 1, row) && (row[kWide - 1] & 0xffffff) == gShown.number, "screenshot: %08x", row[kWide - 1]);
@@ -311,6 +405,6 @@ main()
 		CHECK(!gLocked, "still locked");
 	}
 	macflipInfo(new sysctl_req{});
-	printf("PASS: %u frames, %u pictures without a copy (%u failed jobs), %u copied, %u changes of the pointer; late %llu, dropped %llu\n", gFrames,
-	    gPictures, gFailed, gStages, gPointers, (unsigned long long)s.late, (unsigned long long)s.dropped);
+	printf("PASS: %u frames, %u pictures without a copy (%u failed jobs), %u copied, %u changes of the pointer, %u of WindowServer's own buffers; late %llu, dropped %llu\n", gFrames,
+	    gPictures, gFailed, gStages, gPointers, gOwn, (unsigned long long)s.late, (unsigned long long)s.dropped);
 }

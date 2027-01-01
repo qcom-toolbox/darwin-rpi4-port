@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-2-Clause
 # Run every M8 QEMU check against out/m8.bundle, one cold boot each, and summarise.
-#   tests/qemu/run-m8-suite.sh            (in the WSL distro with QEMU)
+#   [BUNDLE=out/other.bundle] tests/qemu/run-m8-suite.sh            (in the WSL distro with QEMU)
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 R=tests/qemu/run-raspi4b.sh
-B=out/m8.bundle
+B=${BUNDLE:-out/m8.bundle}
 # The four tests are independent (own QEMU, FIFO and log; the bundle is only read): run together, or in pairs when
 # there is not enough memory for four (WSL shares it with everything else, see run-raspi4b.sh).
 PAIRS=; [ "$(awk '/^MemAvailable/ {print int($2 / 1024)}' /proc/meminfo)" -ge 11000 ] || PAIRS=1

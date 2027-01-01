@@ -2471,3 +2471,87 @@ Open:
 - Activity Monitor says 32 GB. `hw.memsize` is right (8 GB); the kernel counts pages of 4 KiB and the program takes them for 16 KiB, so all its sizes of the whole system are four times too large.
 - Activity Monitor says 0 % GPU for every program: PIEV3D does not report use per program.
 - WindowServer uses 60 to 70 % of one processor while the cube spins. Safari's graphics process (2D canvases) is as slow as before.
+
+## 2027-01-01, night, to 01-02: keys for the boot menu; why Monterey's desktop is slow
+
+The owner asked for everything to work at 100 % and for the keyboard to choose the system. Two parts: a USB keyboard in American Pi(e)'s menu,
+and the speed of 12.6's desktop.
+
+**American Pi(e) 0.0.3, keyboard.** New `usbkbd.c`: the Pi's PCIe bridge, the VL805's firmware (asked for over the mailbox), xHCI, hubs inside
+hubs, keyboards in their boot protocol. It is only used when there is a question to answer, every wait has an end, and the bridge is back in
+reset before the kernel starts. What it found is in the boot-args (`pieboot.usbkbd=ok,1,4`), because nobody can read the menu's serial output
+at the moment. `tests/qemu/usbkbd-test.py`: 15 of 15 on QEMU's "virt" board. `menu-test.py`: 17 of 17. **Not covered by QEMU:** the Pi's own
+bridge, the VL805, and a low speed keyboard behind a high speed hub, which is what the owner has.
+
+**What slows the desktop down,** measured on the Pi with the kernel of yesterday (dfce40e4...), 20 minutes after the start:
+
+| Traps into the kernel, since the start | Number | Why |
+|---|---|---|
+| atomic instructions | 503 million | not one was replaced in 12.6 ("stubs 0") |
+| pointer authentication in programs' own files | 290 million | only the shared cache is patched; dyld is a file of its own |
+| AES and SHA | 260 million | the A72 of the Pi lacks them |
+
+At rest there were still 125,000 traps a second. While Finder and two others were busy, 71 % of the busy time was spent below the kernel's
+entry for such traps.
+
+**Why no atomics were replaced in 12.6:** the code that replaces one needs some free room near it. 26.5's shared cache has it behind each
+library's code. 12.6's cache gives library sizes rounded to pages, so there is none behind; it is in front, between the load commands and the
+first section: 2274 libraries, 12.3 MB, all zero.
+
+**Changes in the kernel** (patch 0023, and in 0003, 0013, 0018):
+
+1. Room in front of a library's code is used too.
+2. `a72_fast.s`: a short way for RETAB, BLRAA, PACIA ... in programs' own files. It needs five registers and no switch to the kernel's stack.
+3. `a72_run.c`: after an AES or SHA instruction the kernel goes on through the loop that it is in, instead of returning and being called again.
+4. Programs are told that pages are 16 KB, and the page counts are divided accordingly. Activity Monitor multiplied 4 KB pages by 16 KB: 32 GB.
+
+Two mistakes found by testing, before anything was on the Pi:
+
+- The short way knew only the largest of the kernel's maps of the memory. In QEMU dyld was in the other one, and the counters stayed at 0. On the
+  Pi with 8 GB (three pieces of RAM) about half of all pages would have been missed without any sign of it. It now has the four largest.
+- The bundle for the regression suite had lost its RAM disk, because the script that exchanges the kernel did not know that entry. The suite
+  failed with "md0 has not been configured", which has nothing to do with the kernel. The script now stops at entries that it does not know.
+
+**12.6 in QEMU, single user, processor without AES and SHA, old and new kernel at the same time on the same PC:**
+
+| | dfce40e4 (on the Pi) | new |
+|---|---|---|
+| Apple's self-test of the crypto library (`cc_fips_test`) | passes, 33.7 s | passes, 6.7 s |
+| traps for AES and SHA in it | 1,695,000 | 19,800, with 2,959,000 instructions done after the first |
+| atomics that trapped after it | 233,583 | 0 |
+| returns in programs' own files | each trap the long way | 1,800,023 of 2,249,894 the short way |
+
+(The two columns are not from the same minute: the new one ran when only one of the two was left, so the times are not a fair comparison. The counts are.)
+
+**The regression suite with the new kernel:** M8a 9, M8rw 6, M8b 6, M8c 7, all pass. 288 instruction tests acf7b43e7f504cfe, the same as the reference, with
+`a72_patch` 0, 1, 2 and with the two new ways off. `pairtest` lives with `a72_patch=2` and dies with 0 and 1, as it did before. `tests/a72run`: 1500 random
+programs, 0 bad. `tests/a72stub`: pass.
+
+### The display reads WindowServer's own buffers
+
+Planned on 2026-12-26 ("Next"), written now. In 12.6 WindowServer's full-screen buffers are BGRA with the row length of the display (seen in QEMU, `format 0x42475241`).
+With `macflip=1` they are allocated in American Pi(e)'s 96 MB, never cached. A swap then only puts the other address into the display's list, when the GPU is done.
+Before the GPU draws into a buffer again it waits until the display has left it.
+
+`tests/scanout` now has a WindowServer with such buffers. It found a mistake at once: when WindowServer is a picture ahead of the GPU, the waiting picture was dropped
+and the next one was drawn into the buffer on the screen. Waiting pictures are a queue now, as long as the GPU's. 25,782 pictures of this kind, none seen half drawn;
+with the waiting taken out (`run.sh x`) the test fails, as it has to.
+
+### Programs without entitlements
+
+`SafariBookmarksSyncAgent` ends with an exception of CloudKit again and again (108 starts in an hour on the Pi). Started by hand, it says why: its entitlements cannot
+be read, error 85. Asking the kernel about all 168 running programs (`csops`) showed two faults of this port:
+
+1. **No program of 12.6 has any entitlements,** Finder included. XNU 12's Security asks for them as XML; XNU leaves that answer to AppleMobileFileIntegrity, which
+   does not exist here. XNU 26 asks for the DER form, which XNU answers itself. New: patch 0024, `pie_entitlements=0` switches it off.
+2. **Safari.app and /Library/Apple do not count as system programs,** because the image builder did not set the protection flag there. Apple's own list
+   (`/System/Library/Sandbox/rootless.conf`) names both. `tools/hfs_restrict.py` corrected; on an installed system `chflags -R restricted` does it.
+
+Whose signature counts has not changed: files of root's with that flag.
+
+In single-user 12.6 (QEMU): before, the agent has the flags 00002001 and asking for its entitlements gives error 85; with the new kernel and after `chflags` the
+flags are 24002001 and it gets 1947 bytes. launchd gets 798 (before: none).
+
+**CalendarAgent,** the only other service of the session that ends with signal 6, most likely has the same cause. Its log on the Pi: a request to the privacy service
+(TCC), then `Access to this event store is unauthorized`, then an exception because it goes on with nothing. It has the entitlements for that access, and the
+privacy service could not see them. To be confirmed on the Pi with the new kernel.

@@ -1,0 +1,717 @@
+darwin-rpi4: fewer traps into the kernel, and one page size for programs.
+
+- a72_fast.s: pointer authentication instructions in programs' own files take a short way at the vector.
+- a72_run.c: one trap for a whole loop of AES, SHA or PMULL instructions.
+- host.c, commpage.c, vm_unix.c: programs are told of 16 KB pages only, and get numbers of pages in those.
+
+--- a/xnu/bsd/vm/vm_unix.c
++++ b/xnu/bsd/vm/vm_unix.c
+@@ -2700,8 +2700,20 @@
+ 
+ /* sysctl overflow room */
+ 
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++/* darwin-rpi4: the size that programs are told, host.c */
++extern unsigned int pie_seen_page_shift(void);
++static int
++pie_pagesize_sysctl SYSCTL_HANDLER_ARGS
++{
++#pragma unused(oidp, arg1, arg2)
++	return sysctl_io_number(req, 1 << pie_seen_page_shift(), sizeof(int), NULL, NULL);
++}
++SYSCTL_PROC(_vm, OID_AUTO, pagesize, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, pie_pagesize_sysctl, "I", "vm page size");
++#else
+ SYSCTL_INT(_vm, OID_AUTO, pagesize, CTLFLAG_RD | CTLFLAG_LOCKED,
+     (int *) &page_size, 0, "vm page size");
++#endif
+ 
+ /* vm_page_free_target is provided as a makeshift solution for applications that want to
+  *       allocate buffer space, possibly purgeable memory, but not cause inactive pages to be
+--- a/xnu/osfmk/arm/commpage/commpage.c
++++ b/xnu/osfmk/arm/commpage/commpage.c
+@@ -149,8 +149,15 @@
+ 	ml_map_cpus_to_clusters((uint8_t*)(_COMM_PAGE_CPU_TO_CLUSTER + _COMM_PAGE_RW_OFFSET));
+ 
+ 	*((uint8_t*)(_COMM_PAGE_CONT_HWCLOCK + _COMM_PAGE_RW_OFFSET)) = (uint8_t)user_cont_hwclock_allowed();
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++	/* darwin-rpi4: programs see one page size, as on every Mac of this architecture (host.c) */
++	extern unsigned int pie_seen_page_shift(void);
++	*((uint8_t*)(_COMM_PAGE_KERNEL_PAGE_SHIFT_LEGACY + _COMM_PAGE_RW_OFFSET)) = (uint8_t) pie_seen_page_shift();
++	*((uint8_t*)(_COMM_PAGE_KERNEL_PAGE_SHIFT + _COMM_PAGE_RO_OFFSET)) = (uint8_t) pie_seen_page_shift();
++#else
+ 	*((uint8_t*)(_COMM_PAGE_KERNEL_PAGE_SHIFT_LEGACY + _COMM_PAGE_RW_OFFSET)) = (uint8_t) page_shift;
+ 	*((uint8_t*)(_COMM_PAGE_KERNEL_PAGE_SHIFT + _COMM_PAGE_RO_OFFSET)) = (uint8_t) page_shift;
++#endif
+ 
+ #if __arm64__
+ 	*((uint8_t*)(_COMM_PAGE_USER_PAGE_SHIFT_32_LEGACY + _COMM_PAGE_RW_OFFSET)) = (uint8_t) page_shift_user32;
+--- a/xnu/osfmk/arm64/arm_vm_init.c
++++ b/xnu/osfmk/arm64/arm_vm_init.c
+@@ -396,6 +396,22 @@
+ 	return pa - gPhysBase + gVirtBase;
+ }
+ 
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++/* darwin-rpi4: the kernel's maps of the memory, one after the other, for a72_fast.s, which cannot look through the table */
++bool a72_memory_map(unsigned int i, uint64_t *pa, uint64_t *length, uint64_t *va);
++bool
++a72_memory_map(unsigned int i, uint64_t *pa, uint64_t *length, uint64_t *va)
++{
++	if (i >= PTOV_TABLE_SIZE || ptov_table[i].len == 0) {
++		return false;
++	}
++	*pa = ptov_table[i].pa;
++	*length = ptov_table[i].len;
++	*va = ptov_table[i].va;
++	return true;
++}
++#endif
++
+ vm_map_address_t
+ phystokv_range(pmap_paddr_t pa, vm_size_t *max_len)
+ {
+--- a/xnu/osfmk/arm64/locore.s
++++ b/xnu/osfmk/arm64/locore.s
+@@ -980,6 +980,11 @@
+ .endmacro
+ 
+ el0_synchronous_vector_64_long:
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++	b		EXT(a72_fast_trap)					// darwin-rpi4: a72_fast.s
++	.globl EXT(a72_slow_trap)
++LEXT(a72_slow_trap)
++#endif
+ 	EL0_64_VECTOR	sync
+ 	EL0_64_VECTOR_SWITCH_TO_KERN_STACK
+ 	adrp	x1, EXT(fleh_synchronous)@page			// Load address for fleh
+--- a/xnu/osfmk/conf/files.arm64
++++ b/xnu/osfmk/conf/files.arm64
+@@ -50,6 +50,8 @@
+ osfmk/arm64/WKdmDecompress_4k.s	standard
+ osfmk/arm64/WKdmCompress_4k.s	standard
+ osfmk/arm64/WKdmData.s		standard
++osfmk/arm64/a72_run.c	standard
++osfmk/arm64/a72_fast.s	standard
+ osfmk/arm64/lz4_decode_arm64.s  standard
+ osfmk/arm64/lz4_encode_arm64.s  standard
+ osfmk/arm64/amcc_rorgn_common.c optional nos_arm_asm
+--- a/xnu/osfmk/kern/host.c
++++ b/xnu/osfmk/kern/host.c
+@@ -1057,6 +1057,67 @@
+ 	}
+ }
+ 
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++/*
++ * darwin-rpi4: this kernel's pages have 4 KB, those of the programs 16 KB. XNU's programs multiply the numbers of pages
++ * with the size of their own ones, because on every Mac of this architecture both are the same: Activity Monitor showed
++ * 32 GB for 8 GB. So programs are told that the kernel's pages have 16 KB too, and get the numbers in those.
++ * Boot argument pie_page16=0: the kernel's own.
++ */
++static TUNABLE(bool, pie_page16, "pie_page16", true);
++unsigned int pie_seen_page_shift(void);
++
++unsigned int
++pie_seen_page_shift(void)
++{
++	return pie_page16 ? MAX(SIXTEENK_PAGE_SHIFT, PAGE_SHIFT) : PAGE_SHIFT;
++}
++
++static void
++pie_seen_pages(host_flavor_t flavor, host_info_t info, mach_msg_type_number_t count)
++{
++	const unsigned int by = pie_seen_page_shift() - PAGE_SHIFT;
++	vm_statistics_t s = (vm_statistics_t)info;
++
++	if (flavor != HOST_VM_INFO) {
++		return;
++	}
++	s->free_count >>= by; s->active_count >>= by; s->inactive_count >>= by; s->wire_count >>= by;
++	s->zero_fill_count >>= by; s->reactivations >>= by; s->pageins >>= by; s->pageouts >>= by;
++	if (count >= HOST_VM_INFO_REV1_COUNT) {
++		s->purgeable_count >>= by; s->purges >>= by;
++	}
++	if (count >= HOST_VM_INFO_REV2_COUNT) {
++		s->speculative_count >>= by;
++	}
++}
++
++static void
++pie_seen_pages64(host_flavor_t flavor, host_info64_t info, mach_msg_type_number_t count)
++{
++	const unsigned int by = pie_seen_page_shift() - PAGE_SHIFT;
++	vm_statistics64_t s = (vm_statistics64_t)info;
++
++	if (flavor != HOST_VM_INFO64) {
++		pie_seen_pages(flavor, (host_info_t)info, count);
++		return;
++	}
++	if (count >= HOST_VM_INFO64_REV0_COUNT) {
++		s->free_count >>= by; s->active_count >>= by; s->inactive_count >>= by; s->wire_count >>= by;
++		s->zero_fill_count >>= by; s->reactivations >>= by; s->pageins >>= by; s->pageouts >>= by;
++		s->purges >>= by; s->purgeable_count >>= by; s->speculative_count >>= by;
++	}
++	if (count >= HOST_VM_INFO64_REV1_COUNT) {
++		s->decompressions >>= by; s->compressions >>= by; s->swapins >>= by; s->swapouts >>= by;
++		s->compressor_page_count >>= by; s->throttled_count >>= by; s->external_page_count >>= by;
++		s->internal_page_count >>= by; s->total_uncompressed_pages_in_compressor >>= by;
++	}
++	if (count >= HOST_VM_INFO64_REV2_COUNT) {
++		s->swapped_count >>= by;
++	}
++}
++#endif
++
+ kern_return_t
+ host_statistics64_from_user(host_t host, host_flavor_t flavor, host_info64_t info, mach_msg_type_number_t * count)
+ {
+@@ -1078,6 +1139,9 @@
+ 	ret = host_statistics64(host, flavor, info, count);
+ 
+ 	if (ret == KERN_SUCCESS) {
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++		pie_seen_pages64(flavor, info, *count);
++#endif
+ 		cache_host_statistics(index, info);
+ 	}
+ 
+@@ -1105,6 +1169,9 @@
+ 	ret = host_statistics(host, flavor, info, count);
+ 
+ 	if (ret == KERN_SUCCESS) {
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++		pie_seen_pages(flavor, info, *count);
++#endif
+ 		cache_host_statistics(index, info);
+ 	}
+ 
+@@ -1188,7 +1255,11 @@
+ 		return KERN_INVALID_ARGUMENT;
+ 	}
+ 
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++	*out_page_size = current_task() == kernel_task ? PAGE_SIZE : (vm_size_t)1 << pie_seen_page_shift();
++#else
+ 	*out_page_size = PAGE_SIZE;
++#endif
+ 
+ 	return KERN_SUCCESS;
+ }
+--- /dev/null
++++ b/xnu/osfmk/arm64/a72_fast.s
+@@ -0,0 +1,146 @@
++/*
++ * SPDX-License-Identifier: BSD-2-Clause
++ * darwin-rpi4: a short way for pointer authentication instructions in the programs' own files.
++ *
++ * In the shared cache the first trap replaces such an instruction (a72_patch.c). The programs' own files are left as
++ * they are, so there each RETAB, BLRAA, PACIA ... traps every time: 290 million in the first 23 minutes of XNU 12.6,
++ * whose dyld is such a file too. The usual way through the kernel saves all registers, and took about a microsecond.
++ * All that these instructions have to do here is to go to an address, or nothing. That needs five registers.
++ *
++ * el0_synchronous_vector_64_long comes here first. Everything unknown goes on to the usual way with all registers as
++ * they were. Interrupts are off throughout. The instruction is read through the kernel's own map of the memory, so
++ * nothing here can fault; that the page still belongs to the program is looked up before and after.
++ */
++#include <machine/asm.h>
++#include <arm64/machine_machdep.h>
++#include <arm64/proc_reg.h>
++#include "assym.s"
++
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++
++/* struct a72_fast in a72_patch.c */
++#define MAP_PA		0		/* and the length; four maps of 32 bytes, the largest first. Length 0: none */
++#define MAP_VA		16
++#define CACHE_START	128		/* and the length */
++#define COUNTS		192		/* 64 bytes for each CPU: returns, calls and jumps, others */
++
++	.text
++	.align 6
++	.globl EXT(a72_fast_trap)
++LEXT(a72_fast_trap)
++	stp	x0, x1, [sp, #-48]!
++	mrs	x0, ESR_EL1
++	lsr	w0, w0, #26
++	cbnz	w0, 8f				// not "unknown instruction": a system call, a fault ...
++	stp	x2, x3, [sp, #16]
++	str	x4, [sp, #32]
++	adrp	x2, EXT(a72_fast)@page
++	add	x2, x2, EXT(a72_fast)@pageoff
++	mrs	x1, ELR_EL1
++	ldp	x3, x4, [x2, #CACHE_START]
++	sub	x3, x1, x3
++	cmp	x3, x4
++	b.lo	7f				// the shared cache: to be replaced
++	at	s1e0r, x1
++	isb
++	mrs	x0, PAR_EL1
++	tbnz	w0, #0, 7f
++	and	x0, x0, #0xfffffffff000
++.irp	n, 0, 1, 2, 3
++	ldp	x3, x4, [x2, #(MAP_PA + 32 * \n)]
++	sub	x3, x0, x3
++	cmp	x3, x4
++	ldr	x4, [x2, #(MAP_VA + 32 * \n)]
++	b.lo	9f
++.endr
++	b	7f
++9:	add	x3, x3, x4
++	and	x4, x1, #0xffc
++	ldr	w3, [x3, x4]			// the instruction
++	cbz	w3, 7f				// with the isb: read before the page is looked up again
++	isb
++	at	s1e0r, x1
++	isb
++	mrs	x4, PAR_EL1
++	tbnz	w4, #0, 7f
++	and	x4, x4, #0xfffffffff000
++	cmp	x4, x0
++	b.ne	7f
++
++	orr	w0, w3, #0x400			// RETAA d65f0bff, RETAB d65f0fff
++	mov	w4, #0x0fff
++	movk	w4, #0xd65f, lsl #16
++	cmp	w0, w4
++	b.eq	1f
++	mov	w4, #0xf800			// BRAA, BRAB, BLRAA, BLRAB and their Z forms
++	movk	w4, #0xfe9f, lsl #16
++	and	w0, w3, w4
++	mov	w4, #0x0800
++	movk	w4, #0xd61f, lsl #16
++	cmp	w0, w4
++	b.eq	2f
++	and	w0, w3, #0xffff8000		// PACIA ... AUTDZB, XPACI, XPACD: nothing to do
++	mov	w4, #0xdac10000
++	cmp	w0, w4
++	b.ne	7f
++	ubfx	w0, w3, #10, #6
++	cmp	w0, #17
++	b.hi	7f
++	add	x1, x1, #4
++	mov	w4, #16
++	b	6f
++
++1:	mov	x1, x30
++	mov	w4, #0
++	b	6f
++
++2:	tbnz	w3, #22, 7f			// RETAx with other bits, ERETAx
++	ubfx	w0, w3, #5, #5			// the register with the address
++	adr	x4, 3f
++	add	x4, x4, x0, lsl #3
++	br	x4
++3:
++	ldr	x4, [sp, #0]
++	b	4f
++	ldr	x4, [sp, #8]
++	b	4f
++	ldr	x4, [sp, #16]
++	b	4f
++	ldr	x4, [sp, #24]
++	b	4f
++	ldr	x4, [sp, #32]
++	b	4f
++.irp	n, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28
++	mov	x4, x\n
++	b	4f
++.endr
++	mov	x4, fp
++	b	4f
++	mov	x4, lr
++	b	4f
++	mov	x4, xzr
++	b	4f
++4:	tbz	w3, #21, 5f
++	add	lr, x1, #4			// BLRA
++5:	mov	x1, x4
++	mov	w4, #8
++
++6:	msr	ELR_EL1, x1
++	mrs	x0, MPIDR_EL1			// count it
++	and	x0, x0, #3
++	add	x2, x2, x0, lsl #6
++	add	x2, x2, x4
++	ldr	x0, [x2, #COUNTS]
++	add	x0, x0, #1
++	str	x0, [x2, #COUNTS]
++	ldr	x4, [sp, #32]
++	ldp	x2, x3, [sp, #16]
++	ldp	x0, x1, [sp], #48
++	ERET_NO_STRAIGHT_LINE_SPECULATION
++
++7:	ldr	x4, [sp, #32]
++	ldp	x2, x3, [sp, #16]
++8:	ldp	x0, x1, [sp], #48
++	b	EXT(a72_slow_trap)
++
++#endif /* BCM2711 */
+--- /dev/null
++++ b/xnu/osfmk/arm64/a72_run.c
+@@ -0,0 +1,366 @@
++/*
++ * SPDX-License-Identifier: BSD-2-Clause
++ * darwin-rpi4: one trap for a whole loop of AES, SHA or PMULL instructions instead of one for each of them.
++ *
++ * The BCM2711 has no crypto instructions. Each one traps, about a microsecond; SHA-256 has 56 of them for 64 bytes, and
++ * XNU checks the signature of everything it starts (12.6: 263 million such traps in the first 23 minutes). What stands
++ * between them in libcorecrypto's loops is little: moving and adding vectors, loads and stores, counting, a branch back.
++ * So after the first one the kernel goes on by itself, as long as it knows the instructions, and returns to the program
++ * at the first one that it does not know, that the program may not do (so that it faults there as always), or after
++ * A72_RUN_MAX instructions, because nobody else gets this CPU's kernel stack meanwhile.
++ *
++ * Only instructions that the CPU has are done here besides the crypto ones, so leaving off at any place is right.
++ * tests/a72run compares every one of them with a processor that has them all.
++ *
++ * Boot argument a72_run=0 turns it off.
++ */
++#include <pexpert/arm64/board_config.h>
++
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++#include <mach/mach_types.h>
++#include <mach/arm/thread_status.h>
++#include <kern/misc_protos.h>
++#include <kern/startup.h>
++
++void a72_run(arm_saved_state_t *ss, arm_neon_saved_state64_t *ns);
++extern bool a72_crypto_one(arm_neon_saved_state64_t *ns, uint32_t w);
++uint64_t a72_run_counts[2];             /* traps that went on, instructions done that way */
++
++#define A72_RUN_MAX 4096
++#define CODE_WORDS  128
++
++static TUNABLE(bool, a72_run_on, "a72_run", true);
++
++union vec { uint8_t b[16]; uint32_t s[4]; uint64_t d[2]; };
++
++static uint64_t
++xr(arm_saved_state64_t *st, unsigned r, bool sp)
++{
++	return r < 29 ? st->x[r] : r == 29 ? st->fp : r == 30 ? st->lr : sp ? st->sp : 0;
++}
++
++static void
++xw(arm_saved_state64_t *st, unsigned r, bool sp, uint64_t v)
++{
++	if (r < 29) {
++		st->x[r] = v;
++	} else if (r == 29) {
++		st->fp = v;
++	} else if (r == 30) {
++		st->lr = v;
++	} else if (sp) {
++		st->sp = v;
++	}
++}
++
++static bool
++condition(uint32_t cpsr, unsigned cond)
++{
++	bool n = cpsr >> 31 & 1, z = cpsr >> 30 & 1, c = cpsr >> 29 & 1, v = cpsr >> 28 & 1, r;
++	switch (cond >> 1) {
++	case 0: r = z; break;
++	case 1: r = c; break;
++	case 2: r = n; break;
++	case 3: r = v; break;
++	case 4: r = c && !z; break;
++	case 5: r = n == v; break;
++	case 6: r = n == v && !z; break;
++	default: return true;
++	}
++	return (cond & 1) ? !r : r;
++}
++
++/* a + b + carry with the flags */
++static uint64_t
++add_flags(arm_saved_state64_t *st, uint64_t a, uint64_t b, unsigned carry, bool wide)
++{
++	uint64_t r = a + b + carry;
++	unsigned n, z, c, v;
++	if (wide) {
++		c = carry ? r <= a : r < a;
++		n = r >> 63; z = r == 0; v = (~(a ^ b) & (a ^ r)) >> 63;
++	} else {
++		uint32_t x = (uint32_t)a, y = (uint32_t)b, s = (uint32_t)((uint64_t)x + y + carry);
++		c = ((uint64_t)x + y + carry) >> 32 & 1;
++		n = s >> 31; z = s == 0; v = (~(x ^ y) & (x ^ s)) >> 31;
++		r = s;
++	}
++	st->cpsr = (st->cpsr & 0x0fffffff) | (n << 31 | z << 30 | c << 29 | v << 28);
++	return r;
++}
++
++/* Vector instructions without memory. Only the 128-bit forms. */
++static bool
++vector_op(arm_neon_saved_state64_t *ns, uint32_t w)
++{
++	union vec n, m, d;
++	const unsigned rd = w & 31, rn = (w >> 5) & 31, rm = (w >> 16) & 31;
++
++	memcpy(&n, &ns->v.q[rn], 16);
++	memcpy(&m, &ns->v.q[rm], 16);
++	memcpy(&d, &ns->v.q[rd], 16);
++
++	switch (w & 0xFFE0FC00) {
++	case 0x4E201C00: d.d[0] = n.d[0] & m.d[0]; d.d[1] = n.d[1] & m.d[1]; goto done;                 /* AND */
++	case 0x4E601C00: d.d[0] = n.d[0] & ~m.d[0]; d.d[1] = n.d[1] & ~m.d[1]; goto done;               /* BIC */
++	case 0x4EA01C00: d.d[0] = n.d[0] | m.d[0]; d.d[1] = n.d[1] | m.d[1]; goto done;                 /* ORR, MOV */
++	case 0x6E201C00: d.d[0] = n.d[0] ^ m.d[0]; d.d[1] = n.d[1] ^ m.d[1]; goto done;                 /* EOR */
++	case 0x4EE08400: d.d[0] = n.d[0] + m.d[0]; d.d[1] = n.d[1] + m.d[1]; goto done;                 /* ADD .2D */
++	case 0x4EA08400:                                                                                /* ADD .4S */
++		for (unsigned i = 0; i < 4; i++) {
++			d.s[i] = n.s[i] + m.s[i];
++		}
++		goto done;
++	case 0x4E000000: {                                                                              /* TBL, one register */
++		union vec r;
++		for (unsigned i = 0; i < 16; i++) {
++			r.b[i] = m.b[i] < 16 ? n.b[m.b[i]] : 0;
++		}
++		d = r;
++		goto done;
++	}
++	default:
++		break;
++	}
++	if ((w & 0xFFE08400) == 0x6E000000) {                   /* EXT .16B */
++		unsigned by = ((w >> 11) & 15) * 8;
++		uint64_t a = n.d[0], b = n.d[1], c = m.d[0], e = m.d[1];
++		if (by >= 64) {
++			a = b; b = c; c = e;
++			by -= 64;
++		}
++		d.d[0] = by ? a >> by | b << (64 - by) : a;
++		d.d[1] = by ? b >> by | c << (64 - by) : b;
++		goto done;
++	}
++	if ((w & 0xFFFFFC00) == 0x6E200800) {                   /* REV32 .16B */
++		for (unsigned i = 0; i < 4; i++) {
++			d.s[i] = __builtin_bswap32(n.s[i]);
++		}
++		goto done;
++	}
++	if ((w & 0xFFFFFC00) == 0x4E200800) {                   /* REV64 .16B */
++		d.d[0] = __builtin_bswap64(n.d[0]);
++		d.d[1] = __builtin_bswap64(n.d[1]);
++		goto done;
++	}
++	const unsigned by = (w >> 16) & 63;
++	switch (w & 0xFFC0FC00) {                               /* shifts, .2D */
++	case 0x4F405400: d.d[0] = n.d[0] << by; d.d[1] = n.d[1] << by; goto done;                       /* SHL */
++	case 0x6F400400:                                                                                /* USHR by 64 - by */
++		d.d[0] = by ? n.d[0] >> (64 - by) : 0; d.d[1] = by ? n.d[1] >> (64 - by) : 0;
++		goto done;
++	case 0x4F400400:                                                                                /* SSHR */
++		d.d[0] = (uint64_t)((int64_t)n.d[0] >> (by ? 64 - by : 63));
++		d.d[1] = (uint64_t)((int64_t)n.d[1] >> (by ? 64 - by : 63));
++		goto done;
++	default:
++		return false;
++	}
++done:
++	memcpy(&ns->v.q[rd], &d, 16);
++	return true;
++}
++
++/* Loads and stores of whole vector registers. false: not one of these, or the program may not. Nothing has changed then. */
++static bool
++vector_memory(arm_saved_state64_t *st, arm_neon_saved_state64_t *ns, uint32_t w)
++{
++	const unsigned rt = w & 31, rn = (w >> 5) & 31;
++	uint64_t at = xr(st, rn, true), back = 0;
++	unsigned count = 1, rt2 = 0;
++	bool load = (w >> 22) & 1, write_back = false, pair = false;
++	uint8_t bytes[64];
++
++	if ((w & 0xFF800000) == 0x3D800000) {                   /* LDR, STR Qt, [Xn, #imm] */
++		at += ((w >> 10) & 0xFFF) * 16;
++	} else if ((w & 0xFFA00000) == 0x3C800000) {            /* LDUR, STUR, and with the address counted on */
++		int64_t by = (int32_t)(w << 11) >> 23;
++		unsigned kind = (w >> 10) & 3;
++		if (kind == 2) {
++			return false;
++		}
++		back = at + (uint64_t)by;
++		write_back = kind != 0;
++		at = kind == 1 ? at : back;
++	} else if ((w & 0xFFA00C00) == 0x3CA00800) {            /* LDR, STR Qt, [Xn, Xm] */
++		uint64_t x = xr(st, (w >> 16) & 31, false);
++		switch ((w >> 13) & 7) {
++		case 2: x = (uint32_t)x; break;
++		case 3: case 7: break;
++		case 6: x = (uint64_t)(int64_t)(int32_t)x; break;
++		default: return false;
++		}
++		at += (w >> 12) & 1 ? x << 4 : x;
++	} else if ((w & 0xFE000000) == 0xAC000000) {            /* LDP, STP Qt, Qt2 */
++		int64_t by = ((int32_t)(w << 10) >> 25) * 16;
++		unsigned kind = (w >> 23) & 3;
++		if (kind == 0) {
++			return false;                           /* LDNP */
++		}
++		back = at + (uint64_t)by;
++		write_back = kind != 2;
++		at = kind == 1 ? at : back;
++		pair = true;
++		rt2 = (w >> 10) & 31;
++		count = 2;
++		if (load && rt == rt2) {
++			return false;
++		}
++	} else if ((w & 0xFFBF0000) == 0x4C000000 || (w & 0xFFA00000) == 0x4C800000) {   /* LD1, ST1 of 1 to 4 registers */
++		switch ((w >> 12) & 15) {
++		case 7: count = 1; break;
++		case 10: count = 2; break;
++		case 6: count = 3; break;
++		case 2: count = 4; break;
++		default: return false;
++		}
++		if (w & 0x00800000) {
++			unsigned rm = (w >> 16) & 31;
++			back = at + (rm == 31 ? count * 16 : xr(st, rm, false));
++			write_back = true;
++		}
++	} else {
++		return false;
++	}
++
++	if (load && copyin((user_addr_t)at, bytes, count * 16) != 0) {
++		return false;
++	}
++	for (unsigned i = 0; i < count; i++) {
++		void *v = &ns->v.q[pair && i ? rt2 : (rt + i) % 32];
++		if (load) {
++			memcpy(v, bytes + 16 * i, 16);
++		} else {
++			memcpy(bytes + 16 * i, v, 16);
++		}
++	}
++	if (!load && copyout(bytes, (user_addr_t)at, count * 16) != 0) {
++		return false;
++	}
++	if (write_back) {
++		xw(st, rn, true, back);
++	}
++	return true;
++}
++
++/* One instruction at pc. false: not known here. *next: where it goes on. */
++static bool
++step(arm_saved_state64_t *st, arm_neon_saved_state64_t *ns, uint32_t w, uint64_t pc, uint64_t *next)
++{
++	const unsigned rd = w & 31, rn = (w >> 5) & 31;
++	const bool wide = w >> 31;
++
++	*next = pc + 4;
++	switch ((w >> 25) & 15) {                               /* ARM's main groups */
++	case 7: case 15:
++		return a72_crypto_one(ns, w) || vector_op(ns, w);
++	case 6: case 14: case 4: case 12:
++		return ((w >> 26) & 1) && vector_memory(st, ns, w);
++	case 8: case 9:
++		if ((w & 0x9F000000) == 0x90000000) {           /* ADRP */
++			int64_t pages = (int64_t)((int32_t)(w << 8) >> 13) * 4 + ((w >> 29) & 3);
++			xw(st, rd, false, (pc & ~0xFFFULL) + (uint64_t)(pages * 4096));
++			return true;
++		}
++		if ((w & 0x1F800000) == 0x11000000) {           /* ADD, SUB, ADDS, SUBS with a number */
++			uint64_t a = xr(st, rn, true), b = ((w >> 10) & 0xFFF) << ((w >> 22) & 1 ? 12 : 0);
++			bool minus = (w >> 30) & 1, flags = (w >> 29) & 1;
++			uint64_t r = flags ? add_flags(st, a, minus ? ~b : b, minus, wide) : minus ? a - b : a + b;
++			xw(st, rd, !flags, wide ? r : (uint32_t)r);
++			return true;
++		}
++		return false;
++	case 5: case 13: {
++		const unsigned by = (w >> 10) & 63, kind = (w >> 22) & 3;
++		uint64_t a = xr(st, rn, false), b = xr(st, (w >> 16) & 31, false), r;
++		bool sum = (w & 0x1F200000) == 0x0B000000;
++		if ((!sum && (w & 0x1F000000) != 0x0A000000) || kind == 3 || (!wide && by > 31)) {
++			return false;
++		}
++		if (!wide) {
++			a = (uint32_t)a;
++			b = (uint32_t)b;
++		}
++		b = kind == 0 ? b << by : kind == 1 ? b >> by :
++		    wide ? (uint64_t)((int64_t)b >> by) : (uint32_t)((int32_t)b >> by);
++		if (sum) {                                      /* ADD, SUB, ADDS, SUBS with a register */
++			bool minus = (w >> 30) & 1, flags = (w >> 29) & 1;
++			r = flags ? add_flags(st, a, minus ? ~b : b, minus, wide) : minus ? a - b : a + b;
++		} else {                                        /* AND, ORR (MOV), EOR, and with the register inverted */
++			unsigned op = (w >> 29) & 3;
++			b = (w >> 21) & 1 ? ~b : b;
++			if (op == 3) {
++				return false;                   /* ANDS */
++			}
++			r = op == 0 ? a & b : op == 1 ? a | b : a ^ b;
++		}
++		xw(st, rd, false, wide ? r : (uint32_t)r);
++		return true;
++	}
++	case 10: case 11:
++		if ((w & 0xFF000010) == 0x54000000) {           /* B.cond */
++			if (condition(st->cpsr, w & 15)) {
++				*next = pc + (uint64_t)((int64_t)((int32_t)(w << 8) >> 13) * 4);
++			}
++			return true;
++		}
++		if ((w & 0x7E000000) == 0x34000000) {           /* CBZ, CBNZ */
++			uint64_t x = xr(st, rd, false);
++			x = wide ? x : (uint32_t)x;
++			if ((x == 0) != ((w >> 24) & 1)) {
++				*next = pc + (uint64_t)((int64_t)((int32_t)(w << 8) >> 13) * 4);
++			}
++			return true;
++		}
++		if ((w & 0xFC000000) == 0x14000000) {           /* B */
++			*next = pc + (uint64_t)((int64_t)((int32_t)(w << 6) >> 6) * 4);
++			return true;
++		}
++		return w == 0xD503201F || (w & 0xFFFFFF3F) == 0xD503241F;       /* NOP, BTI */
++	default:
++		return false;
++	}
++}
++
++/* The instruction at the saved pc was a crypto instruction and has been done. Leaves the pc at the last one that was done. */
++void
++a72_run(arm_saved_state_t *ss, arm_neon_saved_state64_t *ns)
++{
++	arm_saved_state64_t *st = saved_state64(ss);
++	uint64_t pc = get_saved_state_pc(ss), next = pc + 4, from = 1;
++	uint32_t code[CODE_WORDS];
++	unsigned have = 0, done = 0;
++
++	if (!a72_run_on) {
++		return;
++	}
++	while (done < A72_RUN_MAX) {
++		uint64_t i = (next - from) / 4;
++		if (next < from || i >= have) {                 /* to the end of the page at most: the next one may not be there */
++			have = MIN(CODE_WORDS, (unsigned)((PAGE_SIZE - (next & PAGE_MASK)) / 4));
++			if ((next & 3) != 0 || copyin((user_addr_t)next, code, have * 4) != 0) {
++				break;
++			}
++			from = next;
++			i = 0;
++		}
++		uint64_t then;
++		if (!step(st, ns, code[i], next, &then)) {
++			break;
++		}
++		done++;
++		if (then != next + 4) {                         /* the caller adds 4 */
++			pc = then - 4;
++		} else {
++			pc = next;
++		}
++		next = then;
++	}
++	if (done != 0) {
++		set_saved_state_pc(ss, pc);
++		a72_run_counts[0]++;
++		a72_run_counts[1] += done;
++	}
++}
++#endif /* BCM2711 */

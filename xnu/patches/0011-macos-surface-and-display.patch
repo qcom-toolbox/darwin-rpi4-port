@@ -82,7 +82,7 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
  			evdev_sync(apps[a].evdev);
 --- a/xnu/iokit/Drivers/rpi/PIEMacSurface.h	1970-01-01 01:00:00.000000000 +0100
 +++ b/xnu/iokit/Drivers/rpi/PIEMacSurface.h	1970-01-01 01:00:00.000000000 +0100
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,54 @@
 +// SPDX-License-Identifier: MIT
 +// Between the two XNU graphics services: a surface, held by the display while it is on screen.
 +#pragma once
@@ -94,16 +94,20 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +	const uint8_t *bytes;
 +	uint64_t       length;
 +	uint32_t       id, width, height, pitch, offset, bytesPerElement, format, planes;
++	int32_t        place = -1;      // in the display's own memory (PIEScanoutOwn)
 +};
 +
 +bool PIESurfaceHold(task_t task, uint32_t id, PIESurfaceView &view);
 +void PIESurfaceDrop(PIESurfaceView &view);
 +OSObject *PIESurfaceCopy(task_t task, uint32_t id, IOMemoryDescriptor **pixels);       // for the GPU; to be released
++int PIESurfacePlace(const OSObject *surface);           // in the display's own memory; -1: elsewhere
 +int32_t PIESurfaceBusy(const PIESurfaceView &view);     // locks for writing that are held
 +IOReturn PIESurfacePort(task_t task, const PIESurfaceView &view, mach_port_name_t *name);
 +// What the GPU has drawn for a surface (PIEV3D.cpp), readable by the CPU: the surface's own pixels, or a buffer that holds the
 +// same picture in the display's format. False: the GPU has nothing to do with it. "picture.object" is to be released.
 +bool PIEGPUPicture(const PIESurfaceView &surface, PIESurfaceView &picture);
++bool PIEGPUShow(const PIESurfaceView &surface);         // a surface in the display's own memory, as soon as the GPU is done with it
++bool PIEGPUDrawsScreen(task_t task);                    // this is WindowServer, and it draws with the GPU
 +// Pictures and pointer straight from memory to the screen (PIEMacScanout.cpp). For the display:
 +void PIEScanoutInit(uint32_t width, uint32_t height, uint32_t pitch, uint64_t physical, const void *framebuffer);
 +bool PIEScanoutSwitch(int mode);
@@ -113,10 +117,17 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +void PIEScanoutFirmware();
 +void PIEScanoutPointer(const uint32_t *pixels, int32_t x, int32_t y, int32_t w, int32_t h);
 +const void *PIEScanoutPicture();
++static constexpr unsigned kPIEJobs = 256;               // of the GPU that can wait at the same time
++// For a surface that is a full-screen buffer of WindowServer's:
++int PIEScanoutOwn(uint32_t width, uint32_t height, uint32_t pitch, uint64_t bytes, IOMemoryDescriptor **memory);
++void PIEScanoutReturn(int place);
++const uint8_t *PIEScanoutBytes(int place);
 +// And for the GPU's driver, with its lock held:
 +bool PIEScanoutSize(uint32_t &width, uint32_t &height, uint32_t &pitch);               // false: finished pictures are to be copied
 +IOMemoryDescriptor *PIEScanoutMemory(unsigned index);
 +uint64_t PIEScanoutPending();
++bool PIEScanoutShow(int place, uint32_t surface, uint64_t job);
++void PIEScanoutWait(int place);                        // without the lock
 +IOReturn PIEScanoutTake(uint32_t surface, uint32_t width, uint32_t height, uint32_t pitch, unsigned &index, bool &lost);
 +bool PIEScanoutGive(uint32_t surface, unsigned index, bool drawn, uint64_t job, bool over);
 +void PIEScanoutForget(uint32_t surface);
@@ -128,7 +139,7 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +bool PIEInputStart(IOService *provider);
 --- a/xnu/iokit/Drivers/rpi/PIEMacSurface.cpp	1970-01-01 01:00:00.000000000 +0100
 +++ b/xnu/iokit/Drivers/rpi/PIEMacSurface.cpp	1970-01-01 01:00:00.000000000 +0100
-@@ -0,0 +1,1108 @@
+@@ -0,0 +1,1125 @@
 +// SPDX-License-Identifier: MIT
 +// IOSurfaceRoot for XNU 26.5's own IOSurface.framework, in memory that the CPU draws into (boot-arg macgfx=1).
 +// Derived from ProjectMalum's Big Sur version, arm64/tools/iosurface-arm64.cpp, Copyright (c) 2026 cam396 (MIT).
@@ -294,6 +305,7 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +	SurfaceInfo   info;
 +	bool          global;
 +	int32_t       writers;                          // for the frame log only
++	int32_t       place = -1;                       // in the display's own memory (PIEScanoutOwn)
 +};
 +
 +class PIESurfaceMapping final : public OSObject {
@@ -391,6 +403,7 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +{
 +	uint64_t width = 0, height = 0, bpe = 0, row = 0, alloc = 0, format = 0, offset = 0, ew = 1, eh = 1, cache = 0, end = 0;
 +	uint64_t address = 0;
++	place = -1;
 +	if (!OSObject::init() ||
 +	    !number(p, "IOSurfaceAddress", address) || p->getObject("IOSurfaceAddressRanges") ||
 +	    !number(p, "IOSurfaceWidth", width) || !number(p, "IOSurfaceHeight", height) ||
@@ -401,7 +414,7 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +		return false;
 +	}
 +	// IOSurfaceMemoryRegion (QuartzCore's screen buffers: "PurpleGfxMem") only says where the memory should come from.
-+	// There is one kind of memory here, and the display driver takes all of it.
++	// The display driver takes all memory; what the display hardware itself can read is asked for below.
 +	OSArray *planes = OSDynamicCast(OSArray, p->getObject("IOSurfacePlaneInfo"));
 +	if (!width && !height && alloc) {               // only bytes
 +		width = alloc;
@@ -460,6 +473,9 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +			return false;
 +		}
 +		pixels = IOMemoryDescriptor::withAddressRange(address, whole, kIODirectionInOut | kIOMemoryPersistent, current_task());
++	} else if (format == 'BGRA' && p->getObject("IOSurfaceMemoryRegion") && !planes && !offset && bpe == 4 &&
++	    PIEGPUDrawsScreen(current_task()) && (place = PIEScanoutOwn(uint32_t(width), uint32_t(height), uint32_t(row), whole, &pixels)) >= 0) {
++		IOLog("PIESurface: a screen buffer of WindowServer's is in the display's memory, place %d\n", place);
 +	} else {
 +		// No kernel address (there is room for 96 MB at most, and one picture can need 144), and pages when they are used.
 +		pixels = IOBufferMemoryDescriptor::inTaskWithOptions(nullptr, kIODirectionInOut | kIOMemoryKernelUserShared |
@@ -492,6 +508,9 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +const uint8_t *
 +PIESurface::bytes()
 +{
++	if (place >= 0) {
++		return PIEScanoutBytes(place);
++	}
 +	IOLockLock(lock);
 +	if (!view && pixels->prepare() == kIOReturnSuccess) {
 +		view = pixels->map();
@@ -511,6 +530,9 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +		pixels->complete();
 +	}
 +	OSSafeReleaseNULL(pixels);
++	if (place >= 0) {
++		PIEScanoutReturn(place);
++	}
 +	OSSafeReleaseNULL(stateMemory);
 +	OSSafeReleaseNULL(timeMemory);
 +	OSSafeReleaseNULL(values);
@@ -529,7 +551,7 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +	owner = task;
 +	surface = s;
 +	surface->retain();
-+	pixels = s->pixels->createMappingInTask(task, 0, kIOMapAnywhere);
++	pixels = s->pixels->createMappingInTask(task, 0, kIOMapAnywhere | (s->place >= 0 ? kIOMapWriteCombineCache : 0));
 +	shared = s->stateMemory->createMappingInTask(task, 0, kIOMapAnywhere | kIOMapReadOnly);
 +	times = s->timeMemory->createMappingInTask(task, 0, kIOMapAnywhere | kIOMapReadOnly);
 +	if (!pixels || !shared || !times) {
@@ -1195,7 +1217,7 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +	s->use(1);
 +	v = {s, bytes, s->pixels->getLength(), id, uint32_t(s->info.width),
 +	     uint32_t(s->info.height), uint32_t(s->info.bytesPerRow), uint32_t(s->info.offset), s->info.bytesPerElement,
-+	     s->info.format, s->info.planeCount};
++	     s->info.format, s->info.planeCount, s->place};
 +	return true;
 +}
 +
@@ -1215,6 +1237,12 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +	PIESurface *s = copySurface(task, id, true);
 +	*pixels = s ? s->pixels : nullptr;
 +	return s;
++}
++
++int
++PIESurfacePlace(const OSObject *surface)
++{
++	return static_cast<const PIESurface *>(surface)->place;
 +}
 +
 +int32_t
@@ -1776,7 +1804,7 @@ Only with the boot argument macgfx=1. Source: xnu/graphics/ (MIT, derived from P
 +		others = others || (l.surface.object && !(i == kPointer && display->ownPointer));
 +	}
 +	direct = newPicture ? !others && isBuffer(next[0].surface) && isWhole(next[0].from) && isWhole(next[0].to) &&
-+	    PIEScanoutSwap(next[0].surface.id) : !others && PIEScanoutPicture();
++	    (PIEGPUShow(next[0].surface) || PIEScanoutSwap(next[0].surface.id)) : !others && PIEScanoutPicture();
 +	if (!newPicture && others && PIEScanoutPicture()) {
 +		display->fetchBack();
 +		changed(0, int32_t(display->height));
