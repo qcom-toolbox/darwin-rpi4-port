@@ -2294,3 +2294,5 @@ says "(null)". `sntp time.apple.com` gets an answer: +454864 s. To try: name the
 **The clock is right, for now** (the owner's OK): `systemsetup -setnetworktimeserver time.apple.com` wrote /etc/ntp.conf, which did not exist, but the clock stayed. timed's log: "We want time and don't have
 network! Keeping timed alive until network comes up", then "Could not SCNetworkReachabilitySetDispatchQueue ... Invalid argument": it starts before the Ethernet driver is loaded and seems to miss its arrival.
 `sntp -sS time.apple.com` set the clock once (1 January, 09:07 PST). Not known: whether timed sets it by itself at the next start, now that the server is named.
+
+The time zone of 12.6 is the owner's now (`systemsetup -settimezone`, the owner's OK); it was US/Pacific, as in 26.5.
