@@ -2259,3 +2259,10 @@ from a snapshot (raspi4b-20270101T153622Z-59684.log): the desktop was there afte
 
 **Step 5 on the Pi: the files are written, not started yet** (the owner's OK). `put-files.sh write` in 2-menu: xnu-u3.bundle 5602124a... (kernel 41d79ee9, three systems), american-pie.bin
 c7ae19e7... (0.0.2, with the menu), both read back. config.txt and the second set of files read once more: unchanged. Then "CPU halted". The wire has to come off before the next start.
+
+**First start with the menu on the Pi** (without the wire, tests/hw/logs/live-20270101T163843.log). The firmware loads xnu-u3.bundle and american-pie.bin, so `[gpio5=1]` is taken without the
+wire: the open point from above is settled. The menu shows its three systems, counts down and starts 26.5; the new kernel comes up, WindowServer draws with the GPU, Ethernet and SSH work.
+
+**Three starts, not one.** The first broke off right after the menu's "in 10 s", the second after the loader's line "4 CPU(s), timebase", and each time the firmware began again. The third went
+through. Not explained. The loader arms no watchdog without `pieboot.fallback`, and a hang alone does not restart a Pi, so the supply of power (the plug was being put in) is the likely cause, not
+a proven one. To watch at the next starts.
