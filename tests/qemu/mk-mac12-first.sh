@@ -25,7 +25,7 @@ n=0; while [ $n -lt 6 ]; do sleep 20; if pgrep -xq Finder && [ "$(b)" = 0 ]; the
 sync; shutdown -h now
 I
 	QEMU=${QEMU:-$HOME/opt/qemu-v11.1.4/bin/qemu-system-aarch64-fast} SD=$N SNAPSHOT=off BUNDLE=$BUNDLE PIE_RASPI4B_4GB=1 \
-		EXPECT=$T/none EXTRA="panic_on_crash_disabled=1 macgpu=0 pieboot.fbsize=1280,720 ${EXTRA:-}" INPUT=$T/in INPUT_WAIT='root# ' INPUT_GAP=7000 \
+		EXPECT=$T/none EXTRA="panic_on_crash_disabled=1 macgpu=0 pieboot.fbsize=1280,720 ${EXTRA:-}" INPUT=$T/in INPUT_WAIT='root# ' INPUT_GAP=7000 INPUT_END='CPU halted' \
 		QEMU_ARGS="-no-reboot ${QEMU_ARGS:-}" bash tests/qemu/run-u2.sh "${SECONDS_MAX:-7200}" ;;
 finish)
 	L=$(losetup --show -f -o 1048576 --sizelimit $((MB * 1048576)) "$OUT/$N"); trap 'losetup -d "$L"' EXIT

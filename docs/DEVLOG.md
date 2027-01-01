@@ -2244,3 +2244,13 @@ drive, so more than 20 minutes each way), and `fsck_hfs`, which must not run on 
 - /etc/fstab did not exist; it has one line now: `LABEL=Monterey none hfs ro,noauto`.
 - After the restart: 26.5 from disk0s4, partition and file system both 70.5 GB; disk0s3 40054554624 bytes, mounted by nothing; WindowServer draws with the GPU; SSH about two
   and a half minutes after the command. The wire was still in place, so this was the second set of boot files again.
+
+**Monterey's first login on the PC** (`tests/qemu/mk-mac12-first.sh`, raspi4b-20270101T150150Z-31749.log): desktop after 27 minutes, lsd and the icon programs idle after 33, then
+`shutdown -h now`, "CPU halted", the volume is clean. The try before it was ended by the memory guard (1775 MB left).
+
+- **A mistake in the script:** it did not set `INPUT_END='CPU halted'`, so run-raspi4b.sh would have ended QEMU one second after the shutdown command: the trap noted under U3, again. This run was
+  saved by stopping the process that feeds the input while the guest shut down. Fixed.
+- **A mistake in reading:** the first "LOGIN DONE" in the log was the echo of the typed command, 30 minutes before the real one.
+
+The finished image as a stream: 17714405632 bytes, sha256 278e506f..., written into a partition of the Pi's size on the PC and compared: the same as the image, byte for byte. Started once more
+from a snapshot (raspi4b-20270101T153622Z-59684.log): the desktop was there after about 6 minutes. In both runs Finder says that iCloud Drive may not work (no network in this QEMU).
