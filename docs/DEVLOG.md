@@ -2392,3 +2392,11 @@ CalendarAgent still ends with signal 6 again and again, as without the GPU.
 | `device` as root / as the user `pi` | "Metal knows 1 GPUs" / "Metal knows 0 GPUs" |
 
 So the desktop is drawn through Metal by the GPU, but the user's own programs get no Metal: `macgpu=1` lets only root and WindowServer in, because all programs share one address space of the GPU. There is no number from the processor to compare with in 12.6.
+
+**Metal for every program in 12.6** (`sysctl kern.macgpu=2`, with the owner's OK, until the next restart; nothing written to the drive). As the user `pi`: `device`, `queue`, `readers`, `behind` 102, `stray` 16, `filters` 24 pass. New: tests/metal/window.m, a program that draws into its own window (CAMetalLayer), as games do. Seen on the real screen: five cubes, right; 666 pictures in 18 s, about 39 per second, 0 failed; WindowServer 71 % and the program 14 % of one processor.
+
+**Safari 15 with Metal:** its page processes open the GPU, example.com is shown. get.webgl.org says that WebGL works, and the GPU gets 150 render jobs per second, but the cube is not to be seen: open. A page of my own that also copies a WebGL picture into a 2D canvas stops there: that needs Safari's separate graphics process, which answers later than Safari's limit of 3 seconds and is ended by it ("became unresponsive, terminating it"), as in 26.5 before.
+
+**"The system looks like a virtual machine without acceleration"** (the owner). True for the look: Dock, menu bar and windows are plain grey. Cause: `reduceTransparency` and `reduceMotion`, which tests/qemu/mk-mac12-sd.sh put into the image when the processor did all the drawing, for the user and for the whole system. XNU itself counts the display as accelerated (`CGDisplayUsesOpenGLAcceleration` is 1). Not changed yet.
+
+**Also seen, cause unknown:** in System Preferences, General, the switched-on boxes and round buttons and the blue arrows of the menus are missing; those that are switched off are there.
