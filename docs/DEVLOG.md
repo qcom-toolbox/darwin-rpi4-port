@@ -2189,3 +2189,19 @@ the firmware's, so only the Pi can show it.
 
 **Not tested:** everything that needs the Pi: keys over its serial line in the menu, the wire on GPIO 5, 12.6 on the hardware and its network there, the new kernel
 with the GPU. Nothing was written to the Pi's drive.
+
+## 2027-01-01: M16, steps 0 and 1 on the real Pi: a backup, and a second set of boot files
+
+With the owner's OK for these two steps.
+
+| Step | Result |
+|---|---|
+| 0: /Users, /Library, /private through a pipe and SSH, `tar` as root | 1.19 GB, 49791 entries, `tar` ended without an error; only sockets are left out. Read again on the PC: whole |
+| 0: first 1025 MiB of the drive (table and boot partition) | 1.07 GB; all five boot files that steps 1 and 5 replace are the expected ones |
+| 1: `put-files.sh`, check only | three files as expected, nothing written |
+| 1: `put-files.sh write` | american-pie-m13.bin (now loader 0.0.1 of today), xnu-u3-prev.bundle (now the bundle of 2026-12-26), then config.txt; each read back |
+| The partition read again and looked at with other tools (`check.py`, mtools) | tables and chains right; exactly these three of 23 files differ, the first MiB with the partition table does not |
+
+The backup holds private files and is on the owner's PC only, outside the repository.
+
+**Not tested:** the Pi has not been restarted since. Whether the firmware reads `[gpio5=1]` and `[gpio5=0]` as documented shows at the next start, without and with the wire.

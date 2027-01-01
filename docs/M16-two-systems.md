@@ -1,6 +1,7 @@
 # M16: XNU 12.6 beside XNU 26.5 on the Pi's drive
 
-**State 2026-12-27: prepared and rehearsed on the PC; nothing of this is on the Pi yet.** Every step below that writes to
+**State 2027-01-01: steps 0 and 1 are done on the Pi; it has not been restarted since, so neither the new config.txt nor the
+wire has been tried. Steps 2 to 6 are prepared and rehearsed on the PC.** Every step below that writes to
 the Pi's drive needs the owner's go-ahead.
 
 Goal: the bootloader asks which system to start, and XNU 12.6 Monterey is installed over the network, without carrying
