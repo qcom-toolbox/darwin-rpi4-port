@@ -53,7 +53,7 @@ plugin() {
 	find "$P/src" -type f -exec sed -i 's/\r$//' {} +
 	for p in "$here"/../v3d/*.patch; do patch -d "$S/v3d" -p1 -s <"$p"; done
 	for p in "$here"/*.patch; do patch -d "$S" -p1 -s <"$p"; done
-	for p in "$here"/runtime/*.patch; do patch -d "$A" -p1 -s <"$p"; done
+	for p in "$here"/../air/0002-*.patch "$here"/runtime/*.patch; do patch -d "$A" -p1 -s <"$p"; done
 	python3 "$here/stubs.py" "$up/malum-metal" "$P"
 
 	# The fixed programs: compiled for the GPU by a program of this PC. g++ does not take its mixed initializers.

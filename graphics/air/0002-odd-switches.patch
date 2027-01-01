@@ -1,0 +1,53 @@
+Programs of Apple's MetalPerformanceShaders in XNU 12: switches on integers of 2, 13 or 31 bits, and an older name for the SIMD width.
+For ProjectMalum's malum-air2v3d/runtime, MIT licence, Copyright (c) 2026 cam396 and contributors.
+
+--- a/air2nir.c
++++ b/air2nir.c
+@@ -877,6 +877,7 @@
+             fail(c, "malformed argument metadata");
+             return;
+         }
++        if (!strcmp(kind, "air.thread_execution_width")) kind = "air.threads_per_simdgroup"; /* its older name */
+         LLVMValueRef arg = LLVMGetParam(fn, argi);
+         LLVMTypeRef ty = LLVMTypeOf(arg);
+         if (argi < 64 &&
+--- a/air2nir_passes.cpp
++++ b/air2nir_passes.cpp
+@@ -44,6 +44,7 @@
+ #include "llvm/Analysis/TargetTransformInfo.h"
+ #include "llvm/Analysis/TypeBasedAliasAnalysis.h"
+ #include "llvm/IR/Dominators.h"
++#include "llvm/IR/IRBuilder.h"
+ #include "llvm/IR/Module.h"
+ #include "llvm/IR/PassInstrumentation.h"
+ #include "llvm/IR/PassManager.h"
+@@ -83,10 +84,29 @@
+     }
+ }
+ 
++/* Apple's compiler shrinks what a switch looks at to the bits that matter, e.g. i2 for two bits of
++ * a mask (in a filter of MetalPerformanceShaders that WindowServer of XNU 12 runs for the desktop).
++ * NIR has no such integers: look at the next size that it has. */
++static void widen_odd_switches(Module &m) {
++    for (Function &f : m)
++        for (Instruction &i : instructions(f)) {
++            auto *s = dyn_cast<SwitchInst>(&i);
++            if (!s) continue;
++            const unsigned w = s->getCondition()->getType()->getIntegerBitWidth();
++            const unsigned to = w <= 8 ? 8 : w <= 16 ? 16 : w <= 32 ? 32 : 64;
++            if (w == 1 || w >= to) continue;
++            IRBuilder<> b(s);
++            s->setCondition(b.CreateZExt(s->getCondition(), b.getIntNTy(to)));
++            for (auto c : s->cases())
++                c.setValue(ConstantInt::get(m.getContext(), c.getCaseValue()->getValue().zext(to)));
++        }
++}
++
+ extern "C" int mf_air_run_cleanup_passes(LLVMModuleRef mod) {
+     Module *m = unwrap(mod);
+     if (!m) return 0;
+     keep_inf_nan_semantics(*m);
++    widen_odd_switches(*m);
+ 
+     LoopAnalysisManager lam;
+     FunctionAnalysisManager fam;

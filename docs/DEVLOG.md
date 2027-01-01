@@ -2322,3 +2322,35 @@ race, in `v3d_qpu_instr_pack`, on a global variable, not on the heap. So the cau
 Both build steps were repaired on the way: `graphics/build.sh air` did not copy a folder that ProjectMalum has added since.
 
 Not done yet: the plug-in is not installed in 12.6, WindowServer still draws with the processor there. `macgpu=0` in the menu's line for 12.6 has no effect: cmdline.txt comes after it and says `macgpu=1`. So 12.6 would draw with the GPU as soon as the plug-in is there.
+
+## 2027-01-01, night: the GPU draws in 12.6, and the desktop falls after 15 seconds
+
+With the owner's OK the plug-in (ece4af0c...) went into 12.6's /System/Library/Extensions; `device` there: "Metal knows 1 GPUs". Then a restart into 12.6 (recording: tests/hw/logs/m16-monterey-gpu-20270101.log, not in the repo):
+
+- "WindowServer's start 1: it draws with the GPU". The login screen and the first pictures of the desktop were drawn without a failed job; Finder and Dock ran.
+- About 15 seconds after its first picture WindowServer ended with signal 6 and XNU went back to the login screen; no second automatic login. I set `kern.macgpu=0`, so that the next WindowServer draws with the processor.
+
+**Cause:** for an effect of the desktop's window SkyLight runs one of Apple's ready filters (MetalPerformanceShaders), which sums up rows and columns of a picture. Its program was refused: "unsupported constant of type i2". A filter whose
+program does not compile makes XNU call abort(). Apple's compiler shrinks what a `switch` looks at to the bits that matter: 2, 13, 14, 15 or 31 bits; the translator knows 8, 16, 32 and 64. My check on the PC the same evening did not find it, because
+it had only the shaders of QuartzCore, SkyLight and CoreDisplay, not those of this library.
+
+**Fix:** graphics/air/0002-odd-switches.patch widens such switches before the translation, and knows `thread_execution_width`, an older name for the SIMD width. Programs that compile for V3D 4.2, before and after:
+
+| Library of 12.6 | Before | After |
+|---|---|---|
+| MPSImage | 1761 of 1824 | 1809 |
+| MPSCore | 24 of 56 | 52 |
+| MPSMatrix | 131 of 159 | 134 |
+
+SkyLight names three of these filters (the sum, the blur, a measurement of the screen), QuartzCore two of them; the programs of the sum and of the measurement compile now.
+
+**New test, tests/metal/filters.m:** the sum and the blur against what the CPU computes. In 12.6 on the Pi, from /tmp: with the installed plug-in it ends with the same message as WindowServer; with the new one (7bd0ad4b...) 24 of 24 cases pass,
+and the other tests give the same results as before. My first version of the test called a fine blur wrong: Apple's weights are the curve's area over each pixel, not its height in the middle.
+The measurement of the screen was not run.
+
+**A limit found on the way:** Apple's blur of a picture in 32-bit floats comes out moved by 1 to 6 pixels. The GPU cannot take a mean between pixels of that format (the plug-in says so in `supports32BitFloatFiltering`), and in half floats the same blur is right.
+The pictures that WindowServer gave to the filter here had 8 bits.
+
+**Clock:** the named time server did not help at this start: 12.6 began with 27 December again.
+
+Not done yet: the new plug-in is not installed; no start of the desktop with it.
