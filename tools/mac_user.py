@@ -56,8 +56,9 @@ save(home + "/Library/Preferences/com.apple.SetupAssistant.plist",
       "DidSeeNewFeaturesProductVersion": v["ProductVersion"], "LastSeenBuddyBuildVersion": v["ProductBuildVersion"],
       "PreviousSystemVersion": v["ProductVersion"], "PreviousBuildVersion": v["ProductBuildVersion"]})
 open(out + home + "/.skipbuddy", "w").close()
-# All drawing is done by the processor
-save(home + "/Library/Preferences/com.apple.universalaccess.plist", {"reduceTransparency": True, "reduceMotion": True})
+# Unless GPU=1, all drawing is done by the processor
+if not os.environ.get("GPU"):
+    save(home + "/Library/Preferences/com.apple.universalaccess.plist", {"reduceTransparency": True, "reduceMotion": True})
 if picture:     # the choice that System Settings stores for "one picture on every screen and every space"
     shown = "/Users/Shared/Wallpaper/desktop.jpg"
     os.makedirs(os.path.dirname(out + shown), exist_ok=True)

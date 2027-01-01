@@ -40,4 +40,4 @@ stub(t / "objc.tbd", OBJC, "_objc_msgSend _objc_getClass _object_getClassName _o
 stub(t / "Foundation.tbd", F % ("Foundation", "C", "Foundation"), "_NSLog _NSClassFromString", "NSString NSMutableString NSError NSArray NSURL")
 stub(t / "CoreFoundation.tbd", CF, "___CFConstantStringClassReference _CFRelease _CFArrayGetCount _CFArrayGetValueAtIndex")
 stub(t / "Metal.tbd", F % ("Metal", "A", "Metal"), "", "MTLTextureDescriptor MTLRenderPipelineDescriptor MTLRenderPassDescriptor "
-     "MTLCompileOptions MTLSamplerDescriptor MTLDepthStencilDescriptor")
+     "MTLCompileOptions MTLSamplerDescriptor MTLDepthStencilDescriptor MTLStencilDescriptor")

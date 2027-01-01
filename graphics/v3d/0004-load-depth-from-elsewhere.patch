@@ -1,0 +1,49 @@
+V3D 4.2 loses the clear of depth when the same job loads stencil, and the other way round (GFXH-1461 in Mesa, which clears by
+drawing then). Here both are loaded, the cleared one from memory that holds nothing but its value. This part: a depth or
+stencil target can be loaded from other memory than it is stored to. The rest is in ../metal/runtime/0002.
+Test: tests/metal/depth.m.
+
+--- a/mfv3d.h
++++ b/mfv3d.h
+@@ -508,6 +508,7 @@
+     struct mf_surface surf;
+     uint32_t layer_stride;
+     bool load, store;
++    struct mf_surface from; /* if set, 'load' reads this one, the same for every layer */
+ };
+ 
+ #define MF_MAX_WINDOW_DRAWS 384
+--- a/mfv3d_job.c
++++ b/mfv3d_job.c
+@@ -721,6 +721,7 @@
+     for (unsigned i = 0; i < 2; ++i) {
+         job->zs[i] = targets[i];
+         if (targets[i].surf.bo) mf_job_add_bo(job, targets[i].surf.bo);
++        if (targets[i].from.bo) mf_job_add_bo(job, targets[i].from.bo);
+     }
+ }
+ 
+@@ -2073,11 +2074,11 @@
+ static void emit_zs_loads(struct mf_job *job, struct mf_cl *cl, uint32_t layer) {
+     for (unsigned i = 0; i < 2; ++i) {
+         const struct mf_zs_target *t = &job->zs[i];
+-        const struct mf_surface *zs = &t->surf;
++        const struct mf_surface *zs = t->from.bo ? &t->from : &t->surf;
+         if (!zs->bo || !t->load) continue;
+         mf_cl_emit(cl, LOAD_TILE_BUFFER_GENERAL, load) {
+             load.buffer_to_load = zs_buffer_id(zs->format);
+-            load.address = mf_addr(zs->bo, zs->offset + layer * t->layer_stride);
++            load.address = mf_addr(zs->bo, zs->offset + (t->from.bo ? 0 : layer * t->layer_stride));
+             load.memory_format = mem_format(zs->tiling);
+             load.input_image_format = rt_img_format(zs->format);
+             load.height_in_ub_or_stride = zs->tiling == MF_TILING_RASTER ? zs->stride : zs->padded_height_ub;
+@@ -2981,7 +2982,8 @@
+     }
+     /* Depth/stencil allows bbox clipping when absent, transient (not stored to memory),
+     * or loaded from memory (MF_LOAD_LOAD). */
+-    const bool zs_ok = (!job->zs[0].store || job->zs[0].load) && (!job->zs[1].store || job->zs[1].load);
++    const bool zs_ok = (!job->zs[0].store || (job->zs[0].load && !job->zs[0].from.bo)) &&
++                       (!job->zs[1].store || (job->zs[1].load && !job->zs[1].from.bo));
+     if (job->render_bbox_only && all_load && zs_ok) {
+         if (job->bb_x1 > job->bb_x0 && job->bb_y1 > job->bb_y0) {
+             const uint32_t spw = st_w * job->tile_w, sph = st_h * job->tile_h;

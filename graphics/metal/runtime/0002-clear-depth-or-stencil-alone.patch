@@ -1,0 +1,142 @@
+Depth cleared while stencil is loaded, as WebGL does for every picture with depth: V3D 4.2 loses that clear (GFXH-1461 in Mesa).
+The job loads both instead, the cleared one from memory filled with its value. Also: depth buffers of 16 bits are loaded and stored.
+Test: tests/metal/depth.m.
+
+--- a/mfcs/render_pass.inc
++++ b/mfcs/render_pass.inc
+@@ -64,6 +64,8 @@
+     uint8_t zs_clear_stencil;
+     struct mf_zs_target zs[2]; /* depth and stencil, independently loaded and stored */
+     struct mf_bo *zs_scratch[2];
++    bool zs_clears[2];
++    struct rp_level *zs_level; /* V3D 4.2: what a clear reads instead (rp_level_take_locked) */
+     uint32_t njobs, draws_done;
+     uint32_t barriers; /* jobs ended by mfrp_pass_barrier */
+     void (*prepare_split)(void *);
+@@ -218,6 +220,39 @@
+     return bo;
+ }
+ 
++/* Memory that holds one value over and over. V3D 4.2 loses the clear of depth when the same job loads stencil, and the
++ * other way round (GFXH-1461 in Mesa); such a job loads both, the cleared one from here. WebGL needs it for every picture. */
++static struct rp_level {
++    struct mf_bo *bo;
++    uint32_t value, users;
++    uint64_t used;
++} g_rp_levels[6];
++
++static struct rp_level *rp_level_take_locked(uint32_t value, uint32_t size) {
++    static uint64_t now;
++    struct rp_level *l = NULL;
++    for (unsigned i = 0; i < 6; i++) {
++        struct rp_level *e = &g_rp_levels[i];
++        if (e->bo && e->value == value && e->bo->size >= size) {
++            e->users++;
++            e->used = ++now;
++            return e;
++        }
++        if (!e->users && (!l || !e->bo || (l->bo && e->used < l->used))) l = e;
++    }
++    if (!l) return NULL;
++    if (l->bo) mf_bo_destroy(&g_dev, l->bo);
++    l->bo = mf_bo_create_ex(&g_dev, (size + 4095u) & ~4095u, "mfrp_level", true);
++    if (!l->bo) return NULL;
++    for (uint32_t i = 0; i < l->bo->size / 4; i++)
++        ((uint32_t *)l->bo->map)[i] = value;
++    if (!g_dev.ops->bo_sync || g_dev.ops->bo_sync(g_dev.backend, l->bo)) l->bo->no_sync = true;
++    l->value = value;
++    l->users = 1;
++    l->used = ++now;
++    return l;
++}
++
+ static void rp_bo_give_locked(struct mf_bo *bo) {
+     if (!bo) return;
+     if (bo->size > RP_BO_POOL_MAX_BYTES / 2u) {
+--- a/mfcs/render_jobs.inc
++++ b/mfcs/render_jobs.inc
+@@ -59,6 +59,8 @@
+     mf_job_destroy(&ps->job);
+     for (unsigned i = 0; i < 2; ++i)
+         if (ps->zs_scratch[i]) rp_bo_give_locked(ps->zs_scratch[i]);
++    if (ps->zs_level) ps->zs_level->users--;
++    ps->zs_level = NULL;
+     rp_release_shadows_locked(ps);
+     if (ps->pool) rp_pool_put(ps->pool);
+     for (uint32_t i = 0; i < ps->narena; i++)
+@@ -501,8 +503,8 @@
+                              size_t err_size) {
+     if (!a->pixel_format || (a->load != 1 && !a->store)) return true;
+     const char *name = stencil ? "stencil" : "depth";
+-    const bool combined = a->pixel_format == 260;
+-    if (!combined && a->pixel_format != (stencil ? 253 : 252)) {
++    const bool combined = a->pixel_format == 260, half = a->pixel_format == 250;
++    if (!combined && a->pixel_format != (stencil ? 253 : 252) && (stencil || !half)) {
+         snprintf(err, err_size, "%s attachment format %u does not support load/store", name, a->pixel_format);
+         return false;
+     }
+@@ -516,7 +518,7 @@
+                       a->pitch < mfrp_zs_pitch(a->width * f, a->height * f))) ||
+         (stencil && !combined &&
+          (a->offset % 64 || a->layer_stride % 64 || a->pitch < mfrp_s8_pitch(a->width * f, a->height * f))) ||
+-        pitch < (uint64_t)f * a->width * (combined || !stencil ? 4 : 1) || end > UINT32_MAX ||
++        pitch < (uint64_t)f * a->width * (half ? 2 : combined || !stencil ? 4 : 1) || end > UINT32_MAX ||
+         end > (uint64_t)UINT32_MAX + 1 - a->va ||
+         (ps->layers > 1 && (a->layer_stride % 16 || a->layer_stride < image))) {
+         snprintf(err, err_size, "%s attachment has invalid GPU memory or layout", name);
+@@ -532,13 +534,33 @@
+         mf_surface_init_uif(&t->surf, bo, a->offset + (combined ? image / 2 : 0), a->width * f, a->height * f,
+                             MF_FORMAT_S8);
+     else
+-        mf_surface_init_raster(&t->surf, bo, a->offset, a->width, a->height, pitch, MF_FORMAT_D32F);
++        mf_surface_init_raster(&t->surf, bo, a->offset, a->width, a->height, pitch,
++                               half ? MF_FORMAT_D16 : MF_FORMAT_D32F);
+     t->load = a->load == 1;
+     t->store = a->store != 0;
+     t->layer_stride = a->layer_stride;
+     return true;
+ }
+ 
++/* V3D 4.2: no clear of one of depth and stencil in a job that loads the other (rp_level_take_locked) */
++static bool rp_zs_mixed_locked(struct mfrp_pass *ps) {
++    if (V3D_VERSION != 42 || !ps->has_depth || !ps->has_stencil || ps->zs[0].load == ps->zs[1].load) return true;
++    const unsigned i = ps->zs[0].load, f = ps->samples == 4 ? 2 : 1;
++    if (!ps->zs_clears[i]) return true;
++    const uint32_t w = ps->width * f, h = ps->height * f, row = ((w + 63) & ~63u) * (ps->zs_fmt == MF_FORMAT_D16 ? 2 : 4);
++    union { float f; uint32_t u; } v = {.f = ps->zs_clear_depth};
++    if (i) v.u = ps->zs_clear_stencil * 0x01010101u;
++    else if (ps->zs_fmt == MF_FORMAT_D16) v.u = (uint32_t)(v.f * 65535.0f + 0.5f) * 0x00010001u;
++    ps->zs_level = rp_level_take_locked(v.u, i ? mf_surface_uif_size_fmt(w, h, MF_FORMAT_S8) : row * ((h + 63) & ~63u));
++    if (!ps->zs_level) return false;
++    if (i)
++        mf_surface_init_uif(&ps->zs[i].from, ps->zs_level->bo, 0, w, h, MF_FORMAT_S8);
++    else
++        mf_surface_init_raster(&ps->zs[i].from, ps->zs_level->bo, 0, ps->width, ps->height, row, ps->zs_fmt);
++    ps->zs[i].load = true;
++    return true;
++}
++
+ static void rp_zs_invalidate(const struct mfrp_pass *ps) {
+     for (unsigned i = 0; i < 2; ++i)
+         if (ps->job.zs[i].store && !ps->zs_scratch[i] &&
+@@ -996,6 +1018,7 @@
+             intermediate[i] = *t;
+             intermediate[i].store = true;
+             t->load = true;
++            memset(&t->from, 0, sizeof(t->from));
+         }
+         mf_job_set_zs_targets(&ps->job, intermediate, ps->zs_fmt, ps->zs_clear_depth, ps->zs_clear_stencil);
+     }
+@@ -1200,6 +1223,12 @@
+         if (!rp_zs_attachment(ps, &d->depth, false, err, err_size) ||
+             !rp_zs_attachment(ps, &d->stencil, true, err, err_size))
+             goto fail;
++        ps->zs_clears[0] = d->depth.load == 2;
++        ps->zs_clears[1] = d->stencil.load == 2;
++        if (!rp_zs_mixed_locked(ps)) {
++            snprintf(err, err_size, "out of GPU memory for a depth/stencil clear (%ux%u)", d->width, d->height);
++            goto fail;
++        }
+     }
+     if (!rp_job_begin(ps)) {
+         snprintf(err, err_size, "render job set-up failed (%ux%u, %u targets)", d->width, d->height, nrt);

@@ -20,10 +20,12 @@ static inline MTLClearColor MTLClearColorMake(double r, double g, double b, doub
 typedef NS_ENUM(NSUInteger, MTLPixelFormat) {
 	MTLPixelFormatInvalid = 0, MTLPixelFormatA8Unorm = 1, MTLPixelFormatR8Unorm = 10, MTLPixelFormatR32Uint = 53,
 	MTLPixelFormatR32Float = 55, MTLPixelFormatRGBA8Unorm = 70, MTLPixelFormatRGBA8Unorm_sRGB = 71, MTLPixelFormatBGRA8Unorm = 80,
-	MTLPixelFormatBGRA8Unorm_sRGB = 81, MTLPixelFormatRGBA16Float = 115, MTLPixelFormatBC1_RGBA = 130, MTLPixelFormatDepth32Float = 252,
+	MTLPixelFormatBGRA8Unorm_sRGB = 81, MTLPixelFormatRGBA16Float = 115, MTLPixelFormatBC1_RGBA = 130, MTLPixelFormatDepth16Unorm = 250,
+	MTLPixelFormatDepth32Float = 252, MTLPixelFormatStencil8 = 253, MTLPixelFormatDepth32Float_Stencil8 = 260,
 };
 typedef NS_ENUM(NSUInteger, MTLLoadAction) { MTLLoadActionDontCare, MTLLoadActionLoad, MTLLoadActionClear };
-typedef NS_ENUM(NSUInteger, MTLStoreAction) { MTLStoreActionDontCare, MTLStoreActionStore };
+typedef NS_ENUM(NSUInteger, MTLStoreAction) { MTLStoreActionDontCare, MTLStoreActionStore, MTLStoreActionMultisampleResolve };
+typedef NS_ENUM(NSUInteger, MTLTextureType) { MTLTextureType2D = 2, MTLTextureType2DMultisample = 4 };
 typedef NS_ENUM(NSUInteger, MTLStorageMode) { MTLStorageModeShared, MTLStorageModeManaged, MTLStorageModePrivate, MTLStorageModeMemoryless };
 typedef NS_ENUM(NSUInteger, MTLPrimitiveType) { MTLPrimitiveTypePoint, MTLPrimitiveTypeLine, MTLPrimitiveTypeLineStrip, MTLPrimitiveTypeTriangle,
 	MTLPrimitiveTypeTriangleStrip };
@@ -75,7 +77,14 @@ typedef NSUInteger MTLResourceOptions, MTLTextureUsage;
 @end
 typedef NS_ENUM(NSUInteger, MTLCompareFunction) { MTLCompareFunctionNever, MTLCompareFunctionLess, MTLCompareFunctionEqual, MTLCompareFunctionLessEqual,
 	MTLCompareFunctionGreater, MTLCompareFunctionNotEqual, MTLCompareFunctionGreaterEqual, MTLCompareFunctionAlways };
+typedef NS_ENUM(NSUInteger, MTLStencilOperation) { MTLStencilOperationKeep, MTLStencilOperationZero, MTLStencilOperationReplace, MTLStencilOperationIncrementClamp };
+@interface MTLStencilDescriptor : NSObject
+@property MTLCompareFunction stencilCompareFunction;
+@property MTLStencilOperation stencilFailureOperation, depthFailureOperation, depthStencilPassOperation;
+@property uint32_t readMask, writeMask;
+@end
 @interface MTLDepthStencilDescriptor : NSObject
+@property(copy) MTLStencilDescriptor *frontFaceStencil, *backFaceStencil;
 @property MTLCompareFunction depthCompareFunction;
 @property(getter=isDepthWriteEnabled) BOOL depthWriteEnabled;
 @end
@@ -91,7 +100,8 @@ typedef NS_ENUM(NSUInteger, MTLCompareFunction) { MTLCompareFunctionNever, MTLCo
 @property MTLStorageMode storageMode;
 @property MTLTextureUsage usage;
 @property MTLPixelFormat pixelFormat;
-@property NSUInteger mipmapLevelCount;
+@property NSUInteger mipmapLevelCount, sampleCount;
+@property MTLTextureType textureType;
 @end
 @interface MTLRenderPipelineColorAttachmentDescriptor : NSObject
 @property MTLPixelFormat pixelFormat;
@@ -104,10 +114,11 @@ typedef NS_ENUM(NSUInteger, MTLCompareFunction) { MTLCompareFunctionNever, MTLCo
 @interface MTLRenderPipelineDescriptor : NSObject
 @property(strong) id<MTLFunction> vertexFunction, fragmentFunction;
 @property(readonly) MTLRenderPipelineColorAttachmentDescriptorArray *colorAttachments;
-@property MTLPixelFormat depthAttachmentPixelFormat;
+@property MTLPixelFormat depthAttachmentPixelFormat, stencilAttachmentPixelFormat;
+@property NSUInteger rasterSampleCount;
 @end
 @interface MTLRenderPassColorAttachmentDescriptor : NSObject
-@property(strong) id<MTLTexture> texture;
+@property(strong) id<MTLTexture> texture, resolveTexture;
 @property NSUInteger level;
 @property MTLLoadAction loadAction;
 @property MTLStoreAction storeAction;
@@ -119,6 +130,12 @@ typedef NS_ENUM(NSUInteger, MTLCompareFunction) { MTLCompareFunctionNever, MTLCo
 @property MTLStoreAction storeAction;
 @property double clearDepth;
 @end
+@interface MTLRenderPassStencilAttachmentDescriptor : NSObject
+@property(strong) id<MTLTexture> texture;
+@property MTLLoadAction loadAction;
+@property MTLStoreAction storeAction;
+@property uint32_t clearStencil;
+@end
 @interface MTLRenderPassColorAttachmentDescriptorArray : NSObject
 - (MTLRenderPassColorAttachmentDescriptor *)objectAtIndexedSubscript:(NSUInteger)i;
 @end
@@ -126,6 +143,7 @@ typedef NS_ENUM(NSUInteger, MTLCompareFunction) { MTLCompareFunctionNever, MTLCo
 + (instancetype)renderPassDescriptor;
 @property(readonly) MTLRenderPassColorAttachmentDescriptorArray *colorAttachments;
 @property(copy) MTLRenderPassDepthAttachmentDescriptor *depthAttachment;
+@property(copy) MTLRenderPassStencilAttachmentDescriptor *stencilAttachment;
 @end
 
 @protocol MTLCommandEncoder <NSObject>
@@ -141,6 +159,7 @@ typedef NS_ENUM(NSUInteger, MTLCompareFunction) { MTLCompareFunctionNever, MTLCo
 - (void)setFragmentSamplerState:(id<MTLSamplerState>)s atIndex:(NSUInteger)i;
 - (void)setScissorRect:(MTLScissorRect)r;
 - (void)setDepthStencilState:(id<MTLDepthStencilState>)s;
+- (void)setStencilReferenceValue:(uint32_t)v;
 - (void)drawPrimitives:(MTLPrimitiveType)t vertexStart:(NSUInteger)s vertexCount:(NSUInteger)n instanceCount:(NSUInteger)i;
 - (void)drawPrimitives:(MTLPrimitiveType)t vertexStart:(NSUInteger)s vertexCount:(NSUInteger)n;
 @end

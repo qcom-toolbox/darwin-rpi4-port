@@ -10,6 +10,7 @@
 # owners.txt in N gives the services their folders back, which unpacking made root's:
 #   7z l -slt SYSTEM.apfs System/Library/Templates/Data | python3 tools/mac_owners.py list >owners.txt
 # UPDATE=folder of build/pi-update-tree.sh: network, remote login with a key, automatic login, as on the Pi's XNU 26.5.
+# GPU=1: for a Pi whose GPU draws: transparency and animations stay on. Without it they are off, the processor draws then.
 # Apple's files and the image stay outside the repository.
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
@@ -22,6 +23,7 @@ ALL=${ALL:-$N/all}
 IMAGE=${IMAGE:-mac12.img}
 MB=${MB:-18000}
 UPDATE=${UPDATE:-}
+export GPU=${GPU:-}
 T=$N/os/System/Library/Templates/Data
 LIB=System/Library
 make -s -C "$REPO/userland/wsnogpu"; make -s -C "$REPO/userland/growfs" growfs; make -s -C "$REPO/userland/m8-init" launchd-u3
@@ -94,9 +96,9 @@ def put(name, d):
     os.makedirs(os.path.dirname(p), exist_ok=True)
     if os.path.lexists(p): os.remove(p)
     plistlib.dump(d, open(p, "wb"))
-put(".GlobalPreferences.plist", {"AppleLanguages": ["en-US"], "AppleLocale": "en_US", "NSAutomaticWindowAnimationsEnabled": False,
+put(".GlobalPreferences.plist", {"AppleLanguages": ["en-US"], "AppleLocale": "en_US", "NSAutomaticWindowAnimationsEnabled": bool(os.environ.get("GPU")),
 	"CAEnableIOSurfaceCompression": False, "CAEnableFramebufferCompression": False})  # the software compositor takes plain BGRA only
-put("com.apple.universalaccess.plist", {"reduceTransparency": True, "reduceMotion": True})
+if not os.environ.get("GPU"): put("com.apple.universalaccess.plist", {"reduceTransparency": True, "reduceMotion": True})
 put("com.apple.finder.plist", {"NewWindowTarget": "PfHm"})
 put("com.apple.screensaver.plist", {"idleTime": 0, "loginWindowIdleTime": 0})
 put("SystemConfiguration/com.apple.DiskArbitration.diskarbitrationd.plist", {"DADisableUnreadableNotification": True})
