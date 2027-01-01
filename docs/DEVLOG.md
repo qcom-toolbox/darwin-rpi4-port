@@ -2367,7 +2367,8 @@ The new plug-in (7bd0ad4b...) replaced the old one in 12.6 with the owner's OK, 
 | `screencapture` of the desktop, against the one drawn by the processor in the start before | 0 of 2073600 pixels differ. Through SSH it shows only the desktop picture and the menus, not the windows of other programs |
 | `kern.piescreen`, what really goes to the screen | the lock screen, complete: text with shadows, round picture, translucent field, pointer |
 
-Not seen by me: the unlocked desktop with its Dock on the real screen. The owner has to type the password for that.
+**The unlocked desktop** (`kern.piescreen`, 20 minutes after the start, after the owner had typed the password at the Pi): desktop picture, menus with the clock, Dock with all its icons and the pointer, all complete. Still WindowServer's first
+start. Keyboard and mouse work. Calendar's icon in the Dock has no date on it.
 
 **A black screen, explained** (loginwindow's messages): 12.6 was locked when it was restarted. It remembers that and locks again right after the automatic login; at the lock screen it turns the display off after 30 seconds without a key or the mouse. The desktop
 counts on 10 minutes before that. This is probably also what the owner saw earlier in the evening.
