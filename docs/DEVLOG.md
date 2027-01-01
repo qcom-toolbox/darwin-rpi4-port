@@ -2223,3 +2223,16 @@ So `[gpio5=0]` works as documented, and the second set of files starts: 26.5 fro
 
 **Still open:** the restart without the wire was before the line `uart_2ndstage=1`. That the firmware takes american-pie.bin without the wire is expected, and has not been read on the
 serial line yet; the next start without the wire shows it.
+
+**Step 2 on the Pi: 26.5's file system is 70.5 GB long** (the owner's OK; started from the second set of boot files, nobody logged in on the screen).
+
+| Check | Result |
+|---|---|
+| Files with blocks behind the cut, before (`userland/growfs/beyond.pl`, F_LOG2PHYS_EXT over all 157845 files, 3 minutes) | 89, up to 87.5 GB: caches, a few databases |
+| `make-room.sh 67200 3 shrink` | 45 s; the kernel: "Relocated 954 blocks from 89 files", 17203200 blocks; 46.3 GB free |
+| `cksum` of 2120 files before and after (the 89, /Users, settings; the cache emptied with `purge` in between) | all 2120 the same |
+| The 89 files afterwards | none behind the cut |
+| `chown 0:0 /` | done, mode 0755 as before |
+
+`purge` holds the Pi up for some seconds, and a login over SSH timed out meanwhile. Not done: a comparison of all files of the system (about 130 files a second on this
+drive, so more than 20 minutes each way), and `fsck_hfs`, which must not run on the mounted system. The partition is still 110.5 GB long; the table has not been touched.
