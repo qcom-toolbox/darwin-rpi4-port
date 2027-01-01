@@ -1,7 +1,7 @@
 # M16: XNU 12.6 beside XNU 26.5 on the Pi's drive
 
-**State 2027-01-01: steps 0 and 1 are done on the Pi; it has not been restarted since, so neither the new config.txt nor the
-wire has been tried. Steps 2 to 6 are prepared and rehearsed on the PC.** Every step below that writes to
+**State 2027-01-01: steps 0 and 1 are done on the Pi, and it starts with the new config.txt. The wire has not been tried. Steps
+2 to 6 are prepared and rehearsed on the PC.** Every step below that writes to
 the Pi's drive needs the owner's go-ahead.
 
 Goal: the bootloader asks which system to start, and XNU 12.6 Monterey is installed over the network, without carrying
@@ -70,7 +70,8 @@ So far this would have meant carrying the drive to the PC. After step 1 there is
 **A wire between pin 29 (GPIO 5) and pin 30 (ground), which are next to each other, while the power is switched on, starts
 the bootloader and the kernel of 2026-12-26**, which know only XNU 26.5. Without the wire the pin is
 high: GPIO 0 to 8 have a pull-up from the start (`gpio_default_pullstate_2835`, also used for the 2711, in
-https://github.com/RPi-Distro/raspi-gpio). This can be tried right after step 1, when both ways still lead to the same system.
+https://github.com/RPi-Distro/raspi-gpio). This can be tried right after step 1, when both ways still lead to the same system. Both sets of files are equal
+then, so only the firmware can say which one it took: with `uart_2ndstage=1` in config.txt it writes the names of the files that it loads to the serial line.
 
 Step 1 itself has no such way back: if the firmware did not read the new config.txt as expected, the drive would have to go
 to the PC once. So config.txt is written last, after both files that it names have been read back.

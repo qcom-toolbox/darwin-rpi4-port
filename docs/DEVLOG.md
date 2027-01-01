@@ -2204,4 +2204,8 @@ With the owner's OK for these two steps.
 
 The backup holds private files and is on the owner's PC only, outside the repository.
 
-**Not tested:** the Pi has not been restarted since. Whether the firmware reads `[gpio5=1]` and `[gpio5=0]` as documented shows at the next start, without and with the wire.
+**Restart without the wire** (the owner's OK, tests/hw/logs/m16-restart-nowire-20270101.log): loader 0.0.1, kernel, 26.5 from disk0s4, SSH one minute after the kernel's
+start. So the firmware accepts the new config.txt. applekeystored, kmutil and analyticsd die at the start, as before.
+
+**Not shown by this:** which of the two sections the firmware took. Both sets of files are equal now, and the firmware says nothing on the serial line. Prepared for the
+test with the wire: one more line in config.txt, `uart_2ndstage=1`, which makes it write down the files that it loads. Not on the Pi yet.
