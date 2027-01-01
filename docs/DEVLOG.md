@@ -2287,3 +2287,6 @@ Not checked: what the HDMI screen shows (the capture over SSH has the menu bar a
 
 **12.6 started a second time on the Pi** (the owner's OK, tests/hw/logs/m16-monterey-second-20270101.log): key `2` at 18:02:11, Ethernet link at 18:03:09, SSH at 18:03:15. So the five minutes were
 only the first start's, as read from ifnamer.c: en0 is in configd's list now. One start, no reset.
+
+**Open: the clock of 12.6 is five days behind** (27 December, the time of its last shutdown; the Pi has no clock of its own). `timed` runs and "Network Time" is on, but `systemsetup -getnetworktimeserver`
+says "(null)". `sntp time.apple.com` gets an answer: +454864 s. To try: name the server with `systemsetup -setnetworktimeserver`.
