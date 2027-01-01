@@ -72,6 +72,7 @@ kernel service.
 3. Metal loads the plug-in and gives it the service. WindowServer is an arm64e program, so the file has two parts
    (graphics/metal/universal.py).
 4. The plug-in opens the driver. Root and WindowServer may, others only with `macgpu=2`.
+   With XNU 12 (`macos12=1`) 1 counts as 2: its programs draw everything in the accent colour through Metal, and leave it out without.
 5. WindowServer draws into two surfaces of the screen's size with 4 bytes per pixel (seen on the Pi, 2026-12-26). The display
    driver copies from there, only the lines that changed. The CPU's caches are dropped before. The plug-in could also convert
    surfaces of half floats and hand them over (calls 20 and 21); that has not been seen to happen.
@@ -90,7 +91,7 @@ lasted ten minutes. By hand, as root: `sysctl kern.macgpu=0; killall -HUP Window
   then the first register.
 - The GPU does not see the CPU's caches: buffers are written back before a job and dropped from the caches after it.
 - One page stays free behind each buffer, so that a job which runs over the end is stopped there.
-- Only root can open it, and WindowServer with `macgpu=1`: all programs share one address space on the GPU, so one could read
+- Only root can open it, and WindowServer with `macgpu=1` (in XNU 12 every program): all programs share one address space on the GPU, so one could read
   what another has drawn. `macgpu=2` or `v3dopen=1` lets every program in.
 - The calls are numbered and laid out as in ProjectMalum's `malum-kext/v3d_jobs.h`, for its plug-in.
 - The copy unit of V3D 4.2 writes textures only. A job that wants plain rows, as the plug-in sends them on a Pi 5, is refused.

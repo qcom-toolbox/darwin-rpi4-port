@@ -27,7 +27,7 @@ It is not touched until asked for (boot argument v3d, sysctl kern.v3dtest). Sour
      "     'IONameMatch'     = ('brcm,l2-intc', 'brcm,bcm2711-l2-intc', 'brcm,bcm7271-l2-intc');"
 --- /dev/null
 +++ b/xnu/iokit/Drivers/rpi/PIEV3D.cpp	1970-01-01 01:00:00.000000000 +0100
-@@ -0,0 +1,1852 @@
+@@ -0,0 +1,1857 @@
 +// SPDX-License-Identifier: MIT
 +// The Raspberry Pi 4's GPU, V3D 4.2 (device tree: brcm,2711-v3d): power, address translation, buffers, jobs.
 +// docs/M14-gpu.md has the plan and the sources. The register facts are those of Linux's drivers/gpu/drm/v3d and
@@ -40,7 +40,8 @@ It is not touched until asked for (boot argument v3d, sysctl kern.v3dtest). Sour
 +//
 +// macgpu=1 announces the GPU to XNU's Metal, which then loads ProjectMalum's plug-in; WindowServer and root may use it,
 +// with macgpu=2 every program. All programs share one address space on the GPU: one can read what another has drawn, as on
-+// Linux. "sysctl kern.macgpu=0" gives WindowServer back to the CPU at its next start, and so do
++// Linux. With XNU 12 (macos12=1) 1 counts as 2: its programs draw all that has the accent colour (ticks, the arrows of
++// menus) through Metal, and leave it out without. "sysctl kern.macgpu=0" gives WindowServer back to the CPU at its next start, and so do
 +// three starts in a row that did not last ten minutes.
 +#include <IOKit/IOBSD.h>
 +#include <IOKit/IOBufferMemoryDescriptor.h>
@@ -297,6 +298,7 @@ It is not touched until asked for (boot argument v3d, sysctl kern.v3dtest). Sour
 +
 +static PIEV3D *gGPU;
 +static uint32_t v3d_mode, v3d_open;                     // the boot arguments v3d, and v3dopen=1: not only for root
++extern "C" bool pie_macos12;                            // osfmk/ipc/ipc_policy.c, xnu/patches/0021
 +static int      macgpu, macgpuStarts;                   // the boot argument; WindowServer's starts in a row with the GPU
 +static uint64_t macgpuLast;
 +enum { kMacgpuStarts = 3, kMacgpuCalm = 600 * 1000 * 1000 };       // microseconds
@@ -561,6 +563,9 @@ It is not touched until asked for (boot argument v3d, sysctl kern.v3dtest). Sour
 +	}
 +	device = provider;
 +	PE_parse_boot_argn("macgpu", &macgpu, sizeof(macgpu));
++	if (pie_macos12 && macgpu == 1) {
++		macgpu = 2;
++	}
 +	PE_parse_boot_argn("v3d", &v3d_mode, sizeof(v3d_mode));
 +	PE_parse_boot_argn("v3dopen", &v3d_open, sizeof(v3d_open));
 +	lock = IOLockAlloc();

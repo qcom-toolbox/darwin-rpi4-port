@@ -1,0 +1,45 @@
+darwin-rpi4 M16: memory that malloc gives back.
+
+1. XNU 12's libmalloc (small_free_scan_madvise_free) counts pages with the kernel's page size and turns the count into
+   addresses with the program's. Here these are 4 KiB and 16 KiB, so it gives back memory that is in use, up to four times
+   too far up: with macos12=1 MADV_FREE_REUSABLE does nothing. XNU 26's libmalloc has this right.
+2. A development kernel fills every second page given back with zeros, to find such errors. Not for a system in use: off,
+   "sysctl vm.madvise_free_debug_sometimes=1" turns it on again.
+Test: tests/hw/mallocs.c.
+
+--- a/xnu/bsd/kern/kern_mman.c
++++ b/xnu/bsd/kern/kern_mman.c
+@@ -1414,6 +1414,10 @@
+ #endif
+ }
+ 
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++extern bool pie_macos12;                /* osfmk/ipc/ipc_policy.c */
++#endif
++
+ int
+ madvise(__unused proc_t p, struct madvise_args *uap, __unused int32_t *retval)
+ {
+@@ -1457,6 +1461,11 @@
+ 		new_behavior = VM_BEHAVIOR_ZERO_WIRED_PAGES;
+ 		break;
+ 	case MADV_FREE_REUSABLE:
++#if defined(ARM64_BOARD_CONFIG_BCM2711)
++		if (pie_macos12) {      /* its malloc names the wrong pages when the kernel's are smaller than its own */
++			return 0;
++		}
++#endif
+ 		new_behavior = VM_BEHAVIOR_REUSABLE;
+ 		break;
+ 	case MADV_FREE_REUSE:
+--- a/xnu/osfmk/vm/vm_object.c
++++ b/xnu/osfmk/vm/vm_object.c
+@@ -2361,7 +2361,7 @@
+  * simulate the loss of the page's contents as if the page had been
+  * reclaimed and then re-faulted.
+  */
+-#if DEVELOPMENT || DEBUG
++#if (DEVELOPMENT || DEBUG) && !defined(ARM64_BOARD_CONFIG_BCM2711)
+ int madvise_free_debug = 0;
+ int madvise_free_debug_sometimes = 1;
+ #else /* DEBUG */

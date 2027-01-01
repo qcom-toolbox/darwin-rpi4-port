@@ -2313,7 +2313,7 @@ My first list of missing methods was too long: selectors in 12.6's method lists 
 **On the Pi, in 12.6, from /tmp as root** (one file for both systems, ece4af0c...): queue, grid_size, mip_views, readers, pressure, reuse (488 checks), stray (16), behind (102), labels (55), picture pass. `arithmetic` fails as in 26.5: V3D 4.2
 lacks instructions it needs. The picture of `picture.m` (the build before, 4ea9a390...) against the one from 26.5: 3 of 921600 pixels differ, by 1 of 255.
 
-**Open: two aborts in `pressure`** in its first two runs (4ea9a390...): malloc found "Incorrect checksum for freed object ... Corrupt value: 0x0" while shaders were compiled. Not seen again: 75 runs of `pressure` since then, alone, in parallel,
+**Two aborts in `pressure`** (explained in the last section) in its first two runs (4ea9a390...): malloc found "Incorrect checksum for freed object ... Corrupt value: 0x0" while shaders were compiled. Not seen again: 75 runs of `pressure` since then, alone, in parallel,
 with an empty and with no shader cache, with a new copy of the plug-in each time, 28 of them with malloc's checks on. On the PC, the same shader and QuartzCore's 119 through the compiler with AddressSanitizer: nothing; `pressure` with ThreadSanitizer: one
 race, in `v3d_qpu_instr_pack`, on a global variable, not on the heap. So the cause is not known, and it may also be in the kernel or in 12.6's malloc.
 
@@ -2397,6 +2397,50 @@ So the desktop is drawn through Metal by the GPU, but the user's own programs ge
 
 **Safari 15 with Metal:** its page processes open the GPU, example.com is shown. get.webgl.org says that WebGL works, and the GPU gets 150 render jobs per second, but the cube is not to be seen: open. A page of my own that also copies a WebGL picture into a 2D canvas stops there: that needs Safari's separate graphics process, which answers later than Safari's limit of 3 seconds and is ended by it ("became unresponsive, terminating it"), as in 26.5 before.
 
-**"The system looks like a virtual machine without acceleration"** (the owner). True for the look: Dock, menu bar and windows are plain grey. Cause: `reduceTransparency` and `reduceMotion`, which tests/qemu/mk-mac12-sd.sh put into the image when the processor did all the drawing, for the user and for the whole system. XNU itself counts the display as accelerated (`CGDisplayUsesOpenGLAcceleration` is 1). Not changed yet.
+**"The system looks like a virtual machine without acceleration"** (the owner). True for the look: Dock, menu bar and windows are plain grey. Cause: `reduceTransparency` and `reduceMotion`, which tests/qemu/mk-mac12-sd.sh put into the image when the processor did all the drawing, for the user and for the whole system. XNU itself counts the display as accelerated (`CGDisplayUsesOpenGLAcceleration` is 1). Changed later, see the last section.
 
-**Also seen, cause unknown:** in System Preferences, General, the switched-on boxes and round buttons and the blue arrows of the menus are missing; those that are switched off are there.
+**Also seen** (explained in the last section): in System Preferences, General, the switched-on boxes and round buttons and the blue arrows of the menus are missing; those that are switched off are there.
+
+## 2027-01-01, late: 12.6 with all its effects; an error in Apple's malloc; WebGL's missing cube
+
+**Transparency and animations are on.** The owner wanted them. `reduceTransparency` and `reduceMotion` are 0 now, for the user and for the system. Seen on the real screen: menu bar, Dock and the sidebar of Finder let the picture behind them through.
+
+**The missing ticks:** Monterey draws everything that has the accent colour (ticks, round buttons, the arrows of menus, sliders) through Metal in the program itself, and draws nothing when there is no GPU for it. With `kern.macgpu=2` they are
+there, in programs started after that; seen in a window of my own and in System Preferences. So with `macos12=1` the kernel takes `macgpu=1` as 2 from now on. The price is the known one: all programs share one address space of the GPU.
+
+**WindowServer ended with signal 6** at 12:30:36 (the Pi's clock) and took the owner's session with it: "Incorrect checksum for freed object ... Corrupt value: 0x0", the message of the two aborts in `pressure`. Cause, from Apple's published source:
+
+- libmalloc-374 (XNU 12), `small_free_scan_madvise_free`: free memory is counted in pages of the kernel (`vm_kernel_page_shift`) and the count turned into addresses with pages of the program (`vm_page_quanta_shift`). On a Mac both are 16 KiB. Here
+  the kernel has 4 KiB and programs 16 KiB, so the memory given back starts up to four times too far up, where there is live data.
+- A page given back keeps its content until memory runs short, so this would be rare. But a development kernel empties every second one at once (`vm.madvise_free_debug_sometimes`), to find such errors.
+- libmalloc-792 (XNU 26) has it right.
+
+New: tests/hw/mallocs.c, threads that take and give back blocks. On the Pi with the aid on 7 of 9 runs abort, with it off 0 of 6. Fix: xnu/patches/0022. With `macos12=1` the request (MADV_FREE_REUSABLE) does nothing; and the aid is off on this board.
+
+**WebGL's missing cube is a fault of the GPU.** A test page with 15 pictures: right without the depth test, with it only 4096 of 9600 pixels or none. A small program that uses Apple's own WebGL library (ANGLE) and prints its calls shows the same and why:
+each picture clears depth and keeps stencil. V3D 4.2 can lose such a clear; Broadcom's number for it is GFXH-1461, and Mesa clears by drawing then. ProjectMalum's plug-in is made for the Pi 5, which does not have the fault. Fix: the job loads both, the
+"cleared" one from memory filled with its value (graphics/v3d/0004, graphics/metal/runtime/0002). Also new: depth buffers of 16 bits, which WebGL 1 pages ask for (graphics/metal/0010).
+
+| On the Pi, as root, from /tmp | Installed plug-in (7bd0ad4b...) | New one (d365a954...) |
+|---|---|---|
+| tests/metal/depth.m (new) | 10 of 34 cases wrong | all 34 right |
+| Apple's WebGL library, triangle with depth | 0 of 9600 pixels | 9600 |
+| device, queue, readers, behind, stray, filters, labels, reuse, picture, grid_size, mip_views | pass | pass |
+| `arithmetic`, `capabilities` | fail | fail the same way |
+
+Not done yet: the new plug-in is not installed, so Safari itself has not shown the cube. Safari's own graphics process is still too slow (2D canvases).
+
+**The new kernel in the emulator** (dfce40e4..., with 0022; before it 41d79ee9...):
+
+| QEMU raspi4b | Kernel before | New kernel |
+|---|---|---|
+| The four base checks (M8rw, M8a, M8b, M8c) | | all pass |
+| 12.6: `vm.madvise_free_debug_sometimes` at the start | 1 | 0 |
+| 12.6: `mallocs 2 4`, as the kernel starts | 2 of 6 abort | 0 of 6 |
+| 12.6: the same after switching the aid on | 1 of 6 aborts | 0 of 6 |
+| 12.6, single-user, aid on, one kernel after the other | 3 of 30 abort | 0 of 30 |
+| 12.6 with `macgpu=1`, single-user, device tree with the GPU: `kern.macgpu` | | 2 |
+| 12.6 to the desktop, drawn by the processor | | WindowServer, Dock and Finder run, the Dock is drawn; the run ended before the desktop picture was there |
+
+Together 6 of 42 runs abort with the kernel before and 0 of 42 with the new one. The emulator shows the error much more rarely than the Pi (7 of 9), so the test has to be repeated there. 26.5 starts with the new kernel as far as
+the shell and WindowServer's first pictures; the run ended after 9 1/2 minutes, before the desktop. The Pi still has the kernel before.

@@ -91,4 +91,7 @@ sets what starts by itself; `fatput` changes that file over SSH from either syst
   the build before. `macgpu=0` in 12.6's menu line has no effect, because `macgpu=1` in cmdline.txt comes later.
 - 12.6 gets on the network, SSH answers about a minute after the start.
 - 26.5 runs on the new kernel, drawn by the GPU.
+- 12.6 has the effects of a Mac with a GPU (transparency, animations) since `reduceTransparency` and `reduceMotion` are 0. Images made here set them to 1,
+  for the processor's sake, unless `tests/qemu/mk-mac12-sd.sh` runs with `GPU=1` (that option has not been used for an image yet).
+- Apple's malloc of XNU 12 gives back the wrong memory on a kernel with pages of 4 KiB; WindowServer once ended because of it. xnu/patches/0022.
 - Still open: how 12.6 does over days, and a start of 26.5 from the menu after 12.6.
