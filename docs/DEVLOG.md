@@ -2212,3 +2212,14 @@ test with the wire: one more line in config.txt, `uart_2ndstage=1`, which should
 
 **That line is on the Pi now** (the owner's OK; put-files.sh: config.txt 4e8ddd83..., read back). Then shut down with `shutdown -h now`: / unmounted, "CPU halted". The next start is the test
 with the wire, and also the first with this line: no start with it has been seen yet.
+
+**Start with the wire between pins 29 and 30** (tests/hw/logs/live-20270101T150051.log, 16:07). The firmware's own lines, which `uart_2ndstage=1` brought:
+
+    brfs: File read: /mfs/sd/xnu-u3-prev.bundle
+    Loaded 'xnu-u3-prev.bundle' to 0x0 size 0x15f8000
+    Loaded 'american-pie-m13.bin' to 0x200000 size 0x31a38
+
+So `[gpio5=0]` works as documented, and the second set of files starts: 26.5 from disk0s4, Ethernet 1000 Mb/s, SSH. The way back for step 5 is there.
+
+**Still open:** the restart without the wire was before the line `uart_2ndstage=1`. That the firmware takes american-pie.bin without the wire is expected, and has not been read on the
+serial line yet; the next start without the wire shows it.
