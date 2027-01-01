@@ -2313,7 +2313,7 @@ My first list of missing methods was too long: selectors in 12.6's method lists 
 **On the Pi, in 12.6, from /tmp as root** (one file for both systems, ece4af0c...): queue, grid_size, mip_views, readers, pressure, reuse (488 checks), stray (16), behind (102), labels (55), picture pass. `arithmetic` fails as in 26.5: V3D 4.2
 lacks instructions it needs. The picture of `picture.m` (the build before, 4ea9a390...) against the one from 26.5: 3 of 921600 pixels differ, by 1 of 255.
 
-**Open: two aborts in `pressure`** in its first two runs (4ea9a390...): malloc found "Incorrect checksum for freed object ... Corrupt value: 0x0" while shaders were compiled. Not seen again: 78 runs of `pressure` since then, alone, in parallel,
+**Open: two aborts in `pressure`** in its first two runs (4ea9a390...): malloc found "Incorrect checksum for freed object ... Corrupt value: 0x0" while shaders were compiled. Not seen again: 75 runs of `pressure` since then, alone, in parallel,
 with an empty and with no shader cache, with a new copy of the plug-in each time, 28 of them with malloc's checks on. On the PC, the same shader and QuartzCore's 119 through the compiler with AddressSanitizer: nothing; `pressure` with ThreadSanitizer: one
 race, in `v3d_qpu_instr_pack`, on a global variable, not on the heap. So the cause is not known, and it may also be in the kernel or in 12.6's malloc.
 
