@@ -1,7 +1,7 @@
 # M16: XNU 12.6 beside XNU 26.5 on the Pi's drive
 
-**State 2027-01-01: steps 0 to 3 are done on the Pi, and it starts with the new config.txt. With the wire, the firmware
-loads american-pie-m13.bin and xnu-u3-prev.bundle, and 26.5 comes up from them. Steps 4 to 6 are prepared and rehearsed on the PC.** Every step below that writes to
+**State 2027-01-01: steps 0 to 4 are done on the Pi, the files of step 5 are written but not started yet, and it starts with the new config.txt. With the wire, the firmware
+loads american-pie-m13.bin and xnu-u3-prev.bundle, and 26.5 comes up from them. Step 6 is prepared and rehearsed on the PC.** Every step below that writes to
 the Pi's drive needs the owner's go-ahead.
 
 Goal: the bootloader asks which system to start, and XNU 12.6 Monterey is installed over the network, without carrying
@@ -59,7 +59,7 @@ It logs in by itself, with the password that 26.5 had at first. A password chang
 ## Time
 
 Measured on the Pi (2026-12-27): 34 MB/s over SSH, 76 MB/s for putimage's checksums. The image has 17 GB without its
-zeros: about 15 minutes to send and write, 5 to compare (estimated). The rest is waiting for restarts. Apple's own tools were no use here: `gunzip`
+zeros: about 15 minutes to send and write, 5 to compare (estimated; it was 26 and 20 on 2027-01-01: the drive took 12 MB/s and gave 16). The rest is waiting for restarts. Apple's own tools were no use here: `gunzip`
 does 5 MB/s on the Pi, `shasum` 10, `openssl` 1, because they use instructions that the Cortex-A72 lacks and the kernel
 has to stand in for.
 

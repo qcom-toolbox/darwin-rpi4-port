@@ -2254,3 +2254,8 @@ drive, so more than 20 minutes each way), and `fsck_hfs`, which must not run on 
 
 The finished image as a stream: 17714405632 bytes, sha256 278e506f..., written into a partition of the Pi's size on the PC and compared: the same as the image, byte for byte. Started once more
 from a snapshot (raspi4b-20270101T153622Z-59684.log): the desktop was there after about 6 minutes. In both runs Finder says that iCloud Drive may not work (no network in this QEMU).
+
+**Step 4 on the Pi: Monterey is in entry 3** (the owner's OK). `putimage disk0s3 write` while 26.5 ran: 21.0 GB written, 3.3 of them zeros, sent in 26 minutes; read back in 20, the same.
+
+**Step 5 on the Pi: the files are written, not started yet** (the owner's OK). `put-files.sh write` in 2-menu: xnu-u3.bundle 5602124a... (kernel 41d79ee9, three systems), american-pie.bin
+c7ae19e7... (0.0.2, with the menu), both read back. config.txt and the second set of files read once more: unchanged. Then "CPU halted". The wire has to come off before the next start.
