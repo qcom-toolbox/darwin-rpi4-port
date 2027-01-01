@@ -2444,3 +2444,30 @@ Not done yet: the new plug-in is not installed, so Safari itself has not shown t
 
 Together 6 of 42 runs abort with the kernel before and 0 of 42 with the new one. The emulator shows the error much more rarely than the Pi (7 of 9), so the test has to be repeated there. 26.5 starts with the new kernel as far as
 the shell and WindowServer's first pictures; the run ended after 9 1/2 minutes, before the desktop. The Pi still has the kernel before.
+
+## 2027-01-01, night: kernel and plug-in installed on the Pi; WebGL works in Safari
+
+With the owner's OK: `xnu-u3.bundle` 6509ba6a... on the boot partition (5602124a... with only the kernel exchanged, dfce40e4...), the Metal plug-in d365a954... in 12.6,
+window animations on for the whole system. All read back.
+
+**The serial line is silent from the Pi to the PC** since 22:21, long before the new kernel; typing towards the Pi still works. Probably the wire from pin 8. So the menu was not seen, no key was sent, and the Pi started 26.5 by itself. That showed two things
+that were open: 26.5 starts from the menu after 12.6, and it runs on the new kernel (WindowServer on the GPU at the login screen after two minutes, no new crash reports). For the second restart the key 2 was sent every 0.7 s without seeing the menu: 12.6 started.
+
+| 12.6 on the Pi, new kernel and plug-in | Before | Now |
+|---|---|---|
+| `kern.macgpu` after the start, with `macgpu=1` in cmdline.txt | 1 | 2 |
+| tests/hw/mallocs.c with the aid on | 7 of 9 runs abort | 0 of 12 |
+| tests/metal/depth.m | 10 of 34 wrong | 34 right |
+| device, queue, reuse, picture, mip_views, stray | pass | pass |
+| Apple's WebGL library, triangle with depth | 0 of 9600 pixels | 9600 |
+| Safari, page with 15 WebGL pictures | those with depth wrong | all 15 right, also on the screen |
+| Safari, spinning cube of 640 x 480 | | 11, 16, 19 frames/s in the first 12 s, after a reload 29 to 33, no WebGL error |
+
+The cube was measured while the owner was using the Mac (Activity Monitor open) and the system was still busy from the login. Its own picture was not photographed: a window was in front.
+
+Open:
+
+- Safari reloaded the page of the cube once ("a problem occurred"), no crash report. Cause not looked into.
+- Activity Monitor says 32 GB. `hw.memsize` is right (8 GB); the kernel counts pages of 4 KiB and the program takes them for 16 KiB, so all its sizes of the whole system are four times too large.
+- Activity Monitor says 0 % GPU for every program: PIEV3D does not report use per program.
+- WindowServer uses 60 to 70 % of one processor while the cube spins. Safari's graphics process (2D canvases) is as slow as before.

@@ -94,4 +94,6 @@ sets what starts by itself; `fatput` changes that file over SSH from either syst
 - 12.6 has the effects of a Mac with a GPU (transparency, animations) since `reduceTransparency` and `reduceMotion` are 0. Images made here set them to 1,
   for the processor's sake, unless `tests/qemu/mk-mac12-sd.sh` runs with `GPU=1` (that option has not been used for an image yet).
 - Apple's malloc of XNU 12 gives back the wrong memory on a kernel with pages of 4 KiB; WindowServer once ended because of it. xnu/patches/0022.
-- Still open: how 12.6 does over days, and a start of 26.5 from the menu after 12.6.
+- 26.5 starts from the menu after 12.6.
+- The menu can be answered without seeing it, when only the wire towards the Pi works: send the number every 0.7 s during the restart.
+- Still open: how 12.6 does over days.
