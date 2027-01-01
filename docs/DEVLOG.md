@@ -2284,3 +2284,6 @@ platform device itself, from the start on. After 300 s (`*TIMEOUT*` in `Plugin:I
 so the next start should be quick. Not tested yet. Open: what keeps the platform device busy.
 
 Not checked: what the HDMI screen shows (the capture over SSH has the menu bar and the wallpaper, no Dock), keyboard and mouse, sound.
+
+**12.6 started a second time on the Pi** (the owner's OK, tests/hw/logs/m16-monterey-second-20270101.log): key `2` at 18:02:11, Ethernet link at 18:03:09, SSH at 18:03:15. So the five minutes were
+only the first start's, as read from ifnamer.c: en0 is in configd's list now. One start, no reset.
