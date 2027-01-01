@@ -2354,3 +2354,24 @@ The pictures that WindowServer gave to the filter here had 8 bits.
 **Clock:** the named time server did not help at this start: 12.6 began with 27 December again.
 
 Not done yet: the new plug-in is not installed; no start of the desktop with it.
+
+## 2027-01-01, night: 12.6 stays up with the GPU
+
+The new plug-in (7bd0ad4b...) replaced the old one in 12.6 with the owner's OK, then a restart into 12.6 (recording: tests/hw/logs/m16-monterey-gpu2-20270101.log, not in the repo).
+
+| Checked | Result |
+|---|---|
+| WindowServer | its first start, drawn by the GPU, still running after 10 minutes; before, it fell after 15 seconds |
+| The filter that had failed | its library was loaded at 11:42:53 (the Pi's clock), no message after it |
+| The plug-in's messages since the start | no program refused, no failed job |
+| `screencapture` of the desktop, against the one drawn by the processor in the start before | 0 of 2073600 pixels differ. Through SSH it shows only the desktop picture and the menus, not the windows of other programs |
+| `kern.piescreen`, what really goes to the screen | the lock screen, complete: text with shadows, round picture, translucent field, pointer |
+
+Not seen by me: the unlocked desktop with its Dock on the real screen. The owner has to type the password for that.
+
+**A black screen, explained** (loginwindow's messages): 12.6 was locked when it was restarted. It remembers that and locks again right after the automatic login; at the lock screen it turns the display off after 30 seconds without a key or the mouse. The desktop
+counts on 10 minutes before that. This is probably also what the owner saw earlier in the evening.
+
+During the first two minutes the load goes up to 36: WindowServer compiles its programs and XNU starts all its widgets. `screencapture` and SSH can fail then.
+
+CalendarAgent still ends with signal 6 again and again, as without the GPU.
