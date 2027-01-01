@@ -2379,3 +2379,16 @@ counts on 10 minutes before that. This is probably also what the owner saw earli
 During the first two minutes the load goes up to 36: WindowServer compiles its programs and XNU starts all its widgets. `screencapture` and SSH can fail then.
 
 CalendarAgent still ends with signal 6 again and again, as without the GPU.
+
+**Does the GPU really do it?** The owner asked. New: tests/metal/gpuload.m reads the kernel's count of finished jobs. In 12.6, 25 minutes after the start, at the desktop:
+
+| Measured | Result |
+|---|---|
+| Jobs since the start | 27232 render, 14 compute, 22950 copy; 0 failed |
+| Nothing moves on the screen | 0 jobs, WindowServer 0 % of a processor |
+| `anim big` | about 63 render and 33 copy jobs per second, about 29 frames per second, WindowServer 65 % of one of four processors |
+| `anim glass` | 59 render and 29 copy jobs per second, WindowServer 59 % |
+| Files that WindowServer has open | the plug-in, and the compiled shaders of QuartzCore, SkyLight and MPSImage |
+| `device` as root / as the user `pi` | "Metal knows 1 GPUs" / "Metal knows 0 GPUs" |
+
+So the desktop is drawn through Metal by the GPU, but the user's own programs get no Metal: `macgpu=1` lets only root and WindowServer in, because all programs share one address space of the GPU. There is no number from the processor to compare with in 12.6.
