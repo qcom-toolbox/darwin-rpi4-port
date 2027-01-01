@@ -2372,6 +2372,9 @@ Not seen by me: the unlocked desktop with its Dock on the real screen. The owner
 **A black screen, explained** (loginwindow's messages): 12.6 was locked when it was restarted. It remembers that and locks again right after the automatic login; at the lock screen it turns the display off after 30 seconds without a key or the mouse. The desktop
 counts on 10 minutes before that. This is probably also what the owner saw earlier in the evening.
 
+**What wakes the display at the lock screen** (`pmset -g log`): the owner's key did, at once ("Pi 4 USB keyboard", then "Display is turned on"). Moving the mouse did not, twice, with `kern.macinput`. The event reaches WindowServer, but its
+"UserIsActive" from the movement before is still valid then. That the one is the reason for the other is a guess. A mouse button was not tried.
+
 During the first two minutes the load goes up to 36: WindowServer compiles its programs and XNU starts all its widgets. `screencapture` and SSH can fail then.
 
 CalendarAgent still ends with signal 6 again and again, as without the GPU.
