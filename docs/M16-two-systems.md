@@ -84,11 +84,11 @@ American Pi(e) 0.0.2 counts down ten seconds on the screen and starts 26.5 if no
 line only**: the bootloader has no USB keyboard driver. Without the serial line, `pieboot.system=macos12` in cmdline.txt
 sets what starts by itself; `fatput` changes that file over SSH from either system.
 
-## What is not known before it runs on the Pi
+## What only the Pi could show (2027-01-01)
 
-- Whether keys over the serial line reach the menu (in QEMU they do).
-- How 12.6 behaves on the real hardware: so far it has run in QEMU only, with the processor drawing everything.
-  The GPU plug-in is made for 26.5; 12.6 starts with `macgpu=0`.
-- Whether 12.6 gets on the network there: in QEMU it does, but through another network card than the Pi's. The serial line works
-  either way.
-- The new kernel with the GPU: 26.5 has run on it in QEMU only, where there is no GPU.
+- Keys over the serial line reach the menu.
+- 12.6 runs on the real hardware. The GPU draws it since that evening; the plug-in is now built for 12.6 and 26.5 together, 26.5 still has
+  the build before. `macgpu=0` in 12.6's menu line has no effect, because `macgpu=1` in cmdline.txt comes later.
+- 12.6 gets on the network, SSH answers about a minute after the start.
+- 26.5 runs on the new kernel, drawn by the GPU.
+- Still open: how 12.6 does over days, and a start of 26.5 from the menu after 12.6.
