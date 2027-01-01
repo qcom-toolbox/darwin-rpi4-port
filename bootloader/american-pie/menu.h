@@ -43,6 +43,9 @@ unsigned menu_find(const struct menu_table *t, const char *name);
 /* What a character from the serial console does. */
 enum menu_action menu_key(struct menu_table *t, struct menu_keys *k, uint8_t c);
 
-/* Show the menu on the screen and the serial console until a key or the end of the countdown decides. */
-void menu_run(struct menu_table *t);
+/*
+ * Show the menu on the screen and the serial console until a key or the end of the countdown decides.
+ * usb: usbkbd_start() found a controller.
+ */
+void menu_run(struct menu_table *t, bool usb);
 #endif

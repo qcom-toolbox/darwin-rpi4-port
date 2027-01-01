@@ -42,4 +42,7 @@ uint64_t mbox_installed_memory(void);
  */
 bool mbox_set_reboot_flags(uint32_t flags);
 #define MBOX_REBOOT_TRYBOOT     1
+
+/* American Pi(e): the Pi 4's USB controller was reset and needs its firmware again. Its PCI address: bus << 20 | device << 15. */
+bool mbox_notify_xhci_reset(uint32_t pci_address);
 #endif

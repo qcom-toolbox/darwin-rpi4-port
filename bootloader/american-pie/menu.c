@@ -9,8 +9,8 @@
  *   default NAME
  *   system<TAB>NAME<TAB>TITLE<TAB>BOOT-ARGS
  *
- * The keys come from the serial console: a number starts that system, the
- * arrows (or j and k) move, Enter starts. There is no USB here. Everything
+ * The keys come from a USB keyboard (usbkbd.c) or the serial console: a number
+ * starts that system, the arrows (or j and k) move, Enter starts. Everything
  * else is ignored, so that noise on an open line does nothing, and the
  * countdown never stops for good: a machine nobody looks at always boots.
  */
@@ -21,6 +21,7 @@
 #include "fbcon.h"
 #include "lib.h"
 #include "uart.h"
+#include "usbkbd.h"
 #include "version.h"
 #else
 #include <string.h>
@@ -212,8 +213,17 @@ screen(const struct menu_table *t, uint64_t left)
 	fbcon_menu_line(t->count + 1, line, false);
 }
 
+/* Below the systems: which keys there are. */
+static void
+hint(const struct menu_table *t, bool usb)
+{
+	unsigned n = usbkbd_count();
+	fbcon_menu_line(t->count + 2, !usb ? "Keys: serial console, number or arrows and Enter" :
+	    n ? "Keys: a number, or arrows and Enter             " : "Looking for a USB keyboard ...                  ", false);
+}
+
 void
-menu_run(struct menu_table *t)
+menu_run(struct menu_table *t, bool usb)
 {
 	uint64_t hz = read_cntfrq();
 	if (t->count < 2 || t->seconds == 0 || hz == 0) {
@@ -226,7 +236,7 @@ menu_run(struct menu_table *t)
 	}
 	printf("\nA number starts that one; or the arrow keys and Enter.\n");
 	if (on_screen) {
-		fbcon_menu_line(t->count + 2, "Keys: serial console, number or arrows and Enter", false);
+		hint(t, usb);
 	}
 	/* What was typed before the question is no answer: go on after 0.1 s of silence, 1 s at most. */
 	uint64_t start = read_cntpct(), quiet = start;
@@ -239,10 +249,20 @@ menu_run(struct menu_table *t)
 	struct menu_keys keys = { 0 };
 	uint64_t until = read_cntpct() + t->seconds * hz, shown = UINT64_MAX, left;
 	enum menu_action action = MENU_NOTHING;
+	unsigned keyboards = 0;
 	do {
 		uint64_t now = read_cntpct();
 		left = now < until ? (until - now + hz - 1) / hz : 0;
 		int c = uart_getc();
+		if (c < 0 && usb) {
+			c = usbkbd_getc();
+			if (usbkbd_count() != keyboards) {
+				keyboards = usbkbd_count();
+				if (on_screen) {
+					hint(t, usb);
+				}
+			}
+		}
 		action = c >= 0 ? menu_key(t, &keys, (uint8_t)c) : MENU_NOTHING;
 		if (action == MENU_MOVED) {
 			until = now + MENU_SECONDS_MOVED * hz;

@@ -28,6 +28,7 @@
 #define TAG_GET_FIRMWARE_REV    0x00000001
 #define TAG_GET_BOARD_REV       0x00010002
 #define TAG_GET_CLOCK_RATE      0x00030002
+#define TAG_NOTIFY_XHCI_RESET   0x00030058
 #define TAG_SET_REBOOT_FLAGS    0x00038064
 #define TAG_GET_DISPLAY_SIZE    0x00040003
 #define TAG_ALLOCATE_BUFFER     0x00040001
@@ -280,6 +281,21 @@ mbox_set_reboot_flags(uint32_t flags)
 		return false;
 	}
 	unsigned code = put_tag(&i, TAG_SET_REBOOT_FLAGS, 1, &flags) - 1;
+	msg[i++] = 0;
+	msg[0] = i * 4;
+	msg[1] = MBOX_REQUEST;
+	return mbox_call() && (msg[code] & MBOX_RESPONSE_OK);
+}
+
+bool
+mbox_notify_xhci_reset(uint32_t pci_address)
+{
+	unsigned i = 2;
+
+	if (!mbox_base) {
+		return false;
+	}
+	unsigned code = put_tag(&i, TAG_NOTIFY_XHCI_RESET, 1, &pci_address) - 1;
 	msg[i++] = 0;
 	msg[0] = i * 4;
 	msg[1] = MBOX_REQUEST;

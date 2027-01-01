@@ -80,9 +80,9 @@ The wire does not help against a broken partition table or file system. For that
 
 ## The menu
 
-American Pi(e) 0.0.2 counts down ten seconds on the screen and starts 26.5 if nobody answers. **Keys work over the serial
-line only**: the bootloader has no USB keyboard driver. Without the serial line, `pieboot.system=macos12` in cmdline.txt
-sets what starts by itself; `fatput` changes that file over SSH from either system.
+American Pi(e) counts down ten seconds on the screen and starts 26.5 if nobody answers. Since 0.0.3 a USB keyboard works
+there, also behind hubs; before, only the serial line did. `pieboot.system=macos12` in cmdline.txt sets what starts by
+itself; `fatput` changes that file over SSH from either system.
 
 ## What only the Pi could show (2027-01-01)
 

@@ -53,14 +53,17 @@ python3 mkbundle.py -o xnu.bundle -k ../../out/xnu/kernel.development.bcm2711 -a
 Before the kernel starts, a menu shows them on the HDMI screen and the serial console. `--start` names the one that starts
 by itself when the time is up.
 
-| Key (serial console) | What it does |
+| Key (USB keyboard or serial console) | What it does |
 |---|---|
 | `1` to `9` | starts that system |
 | arrow up, arrow down, or `k` and `j` | moves the mark, and gives 60 s more |
 | Enter | starts the marked one |
 
-- **A USB keyboard does not work in the menu.** The Pi's USB ports are behind PCIe and an xHCI controller, for which there is
-  no driver here. Without a serial console, `cmdline.txt` decides.
+- **USB keyboards** work since 0.0.3 (`usbkbd.c`), also behind hubs and when plugged in while the menu is there. The line below
+  the systems says whether one was found. It is looked for only when there is a question, and the controller and its PCIe bridge
+  are switched off again before the system starts. `pieboot.usb=0` in `cmdline.txt` leaves them alone.
+- The system can read what the menu saw in its boot-args (`sysctl kern.bootargs`): `pieboot.usbkbd=ok,1,4` is a working
+  controller, one keyboard, four devices. Instead of `ok` stands what did not work.
 - In `cmdline.txt` (the FAT partition), `pieboot.system=NAME` changes which one starts by itself, and `pieboot.menu=SECONDS`
   the time; `pieboot.menu=0` starts it without a menu.
 - The chosen system's boot-args come before those of `cmdline.txt`: the kernel takes the first of two with the same name.
@@ -70,7 +73,8 @@ by itself when the time is up.
 - The bundle's `bootargs` entry holds the default system's boot-args. An older boot loader, or one that finds the table
   damaged, starts that system.
 
-The layout of the table is in `mkbundle.py`. Tests: `make test` (table and keys) and `python3 tests/qemu/menu-test.py`.
+The layout of the table is in `mkbundle.py`. Tests: `make test` (table and keys),
+`python3 tests/qemu/menu-test.py`, and `python3 tests/qemu/usbkbd-test.py` for USB keyboards.
 
 ## Install on a Pi 4 (does not touch the EEPROM or firmware files)
 

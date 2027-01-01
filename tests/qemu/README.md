@@ -91,6 +91,7 @@ INPUT=tests/qemu/M8rw-input.txt INPUT_DELAY=35 INPUT_GAP=8 \
 ```sh
 python3 tests/qemu/menu-test.py                 # 17 cases: keys, countdown, cmdline.txt's arguments, a damaged table; 10 s
 python3 tests/qemu/menu-test.py -p DIR number   # only the cases with "number" in their name, with pictures of the screen
+python3 tests/qemu/usbkbd-test.py               # 15 cases: the menu with USB keyboards, hubs, a drive and a mouse, on QEMU's "virt" board; 30 s
 ```
 
 `dual-disk.sh` joins the first partitions of several images into one read-only drive, without copying them, so that one

@@ -38,6 +38,7 @@
 #include "rkdisplay.h"
 #include "rkdsi.h"
 #include "sundisplay.h"
+#include "usbkbd.h"
 
 #define SZ_16K           0x4000ULL
 #define SZ_2M            0x200000ULL
@@ -1878,7 +1879,7 @@ drop_display_props(struct fdt_node *chosen)
  * bundle's. False if the bundle has no systems.
  */
 static bool
-choose_system(struct payload *pl, const char *fdt_args, size_t fdt_args_size)
+choose_system(struct payload *pl, const struct fdt *fdt, const char *fdt_args, size_t fdt_args_size)
 {
 	static struct menu_table t;
 	char value[MENU_NAME_MAX + 1];
@@ -1907,12 +1908,29 @@ choose_system(struct payload *pl, const char *fdt_args, size_t fdt_args_size)
 			printf("pieboot: pieboot.menu takes 0 to %d seconds\n", MENU_SECONDS_MAX);
 		}
 	}
-	menu_run(&t);
+	/* A USB keyboard for the menu; pieboot.usb=0 in cmdline.txt leaves the USB controller alone. */
+	char report[32] = "";
+	bool usb = t.count > 1 && t.seconds != 0 &&
+	    !(bootarg(fdt_args, fdt_args_size, "pieboot.usb=", value, sizeof(value)) && !strcmp(value, "0"));
+	if (usb) {
+		fallback_renew();
+		usb = usbkbd_start(fdt);
+	}
+	menu_run(&t, usb);
+	usbkbd_report(report, sizeof(report));
+	if (usb) {
+		usbkbd_stop();
+	}
 	const struct menu_system *s = &t.systems[t.chosen];
-	char *args = balloc(s->args_len + 1);
+	size_t room = s->args_len + sizeof(" pieboot.usbkbd=") + sizeof(report);
+	char *args = balloc(room);
 	memcpy(args, s->args, s->args_len);
+	args[s->args_len] = '\0';
+	if (report[0]) {        /* what the menu saw of USB, to be read in the running system: sysctl kern.bootargs */
+		snprintf(args + s->args_len, room - s->args_len, " pieboot.usbkbd=%s", report);
+	}
 	pl->bootargs = args;
-	pl->bootargs_size = s->args_len + 1;
+	pl->bootargs_size = strlen(args) + 1;
 	printf("pieboot: starting %s (%s)\n", s->title, s->name);
 	return true;
 }
@@ -2044,7 +2062,7 @@ pieboot_main(void *fdt_blob)
 	}
 	struct payload pl;
 	open_payload((const uint8_t *)(uintptr_t)m.initrd_start, m.initrd_end - m.initrd_start, &pl);
-	bool chosen_system = choose_system(&pl, fdt_bootargs, fdt_bootargs_size);
+	bool chosen_system = choose_system(&pl, &m.fdt, fdt_bootargs, fdt_bootargs_size);
 	if (!verbose && bootflag(pl.bootargs, pl.bootargs_size, "-v")) {
 		verbose = true;
 		fbcon_text();           /* with what was printed so far */
