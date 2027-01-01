@@ -2290,3 +2290,7 @@ only the first start's, as read from ifnamer.c: en0 is in configd's list now. On
 
 **Open: the clock of 12.6 is five days behind** (27 December, the time of its last shutdown; the Pi has no clock of its own). `timed` runs and "Network Time" is on, but `systemsetup -getnetworktimeserver`
 says "(null)". `sntp time.apple.com` gets an answer: +454864 s. To try: name the server with `systemsetup -setnetworktimeserver`.
+
+**The clock is right, for now** (the owner's OK): `systemsetup -setnetworktimeserver time.apple.com` wrote /etc/ntp.conf, which did not exist, but the clock stayed. timed's log: "We want time and don't have
+network! Keeping timed alive until network comes up", then "Could not SCNetworkReachabilitySetDispatchQueue ... Invalid argument": it starts before the Ethernet driver is loaded and seems to miss its arrival.
+`sntp -sS time.apple.com` set the clock once (1 January, 09:07 PST). Not known: whether timed sets it by itself at the next start, now that the server is named.
