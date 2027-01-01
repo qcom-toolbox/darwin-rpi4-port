@@ -2266,3 +2266,21 @@ wire: the open point from above is settled. The menu shows its three systems, co
 **Three starts, not one.** The first broke off right after the menu's "in 10 s", the second after the loader's line "4 CPU(s), timebase", and each time the firmware began again. The third went
 through. Not explained. The loader arms no watchdog without `pieboot.fallback`, and a hang alone does not restart a Pi, so the supply of power (the plug was being put in) is the likely cause, not
 a proven one. To watch at the next starts.
+
+**Step 6: XNU 12.6 runs on the Pi** (the owner's OK, tests/hw/logs/m16-monterey-first-20270101.log).
+
+| What | Result |
+|---|---|
+| Menu, key `2` over the serial line | taken at once; root on disk0s3; one start, no reset |
+| Desktop | WindowServer, Dock, Finder within two minutes of the start; drawn by the processor (`macgpu=0`) |
+| Hardware | 8 GB, 4 processors, Ethernet 1000 Mb/s, https 200 |
+| `growfs volume / grow` while it ran | 21.0 to 40.1 GB, 22.3 GB free |
+| 26.5's volume, its header read from 12.6 | "unmounted" bit set, not mounted |
+| Died | CalendarAgent, 5 times (also in QEMU) |
+
+**The network came only after five minutes.** `networksetup -detectnewhardware`, which pie-netservice calls, stood in `__wait_for_IOKit_to_quiesce`. Apple's source (configd-1163.140.3, ifnamer.c): configd
+names a *new* interface only when IOKit is quiet, or after 300 s without an IONetworkStack object, which our IONetworkingFamily does not make. IOKit does not get quiet here: `ioreg` shows "busy 1" on the
+platform device itself, from the start on. After 300 s (`*TIMEOUT*` in `Plugin:InterfaceNamer`) both cards came up. An interface that is in configd's list already does not wait (ifnamer.c:3202),
+so the next start should be quick. Not tested yet. Open: what keeps the platform device busy.
+
+Not checked: what the HDMI screen shows (the capture over SSH has the menu bar and the wallpaper, no Dock), keyboard and mouse, sound.
