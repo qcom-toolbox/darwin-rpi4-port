@@ -2208,4 +2208,7 @@ The backup holds private files and is on the owner's PC only, outside the reposi
 start. So the firmware accepts the new config.txt. applekeystored, kmutil and analyticsd die at the start, as before.
 
 **Not shown by this:** which of the two sections the firmware took. Both sets of files are equal now, and the firmware says nothing on the serial line. Prepared for the
-test with the wire: one more line in config.txt, `uart_2ndstage=1`, which makes it write down the files that it loads. Not on the Pi yet.
+test with the wire: one more line in config.txt, `uart_2ndstage=1`, which should make it write down the files that it loads (Raspberry Pi's documentation: "enable debug logging to the UART").
+
+**That line is on the Pi now** (the owner's OK; put-files.sh: config.txt 4e8ddd83..., read back). Then shut down with `shutdown -h now`: / unmounted, "CPU halted". The next start is the test
+with the wire, and also the first with this line: no start with it has been seen yet.
