@@ -2568,3 +2568,16 @@ needs a screen, and on the Pi the screen is described in the device tree already
 
 0.0.4 opens the mailbox itself and says in `pieboot.usbkbd=` which step failed: link, controller, registers, mailbox, firmware, start. New: `tests/usbkbd`, a model of the
 bridge and of the VL805 on the PC. 0.0.3 fails on it with the same `controller,0,0`, 0.0.4 passes. `usbkbd-test.py` 15 of 15, `menu-test.py` 17 of 17.
+
+### On the Pi: the menu sees the keyboard (0.0.4); 26.5 with its glass look
+
+Written with the owner's OK: loader 0.0.4 (dd6dec18...), and in 26.5 the Metal plug-in d365a954... with `Solarium.Enabled` true, `reduceTransparency` and `reduceMotion` off.
+Before that the same 26.5 reached Dock, Control Center, Finder and Calculator in QEMU (dry GPU, raspi4b-20270102T000516Z-279127.log).
+
+- `pieboot.usbkbd=ok,1,3`: the controller works, one keyboard, three devices. 26.5 was started. Whether by key 1 or by the countdown, `kern.bootargs` does not tell.
+- WindowServer started once and draws with the GPU. `kern.piescreen` shows the login screen complete, the clock with glass edges. Its digits are dark; not known whether that is right.
+- WindowServer's log has one graphics failure: "Metal failed to load binary archive". No refused shader in the lines looked at.
+- applekeystored, kmutil and analyticsd died at the start, as before.
+- The plug-in's tests on the Pi in 26.5: 12 of 14 pass; `arithmetic` and `capabilities` fail as in 12.6.
+
+**Not seen yet:** the desktop with glass after the login, its speed, 12.6 with this kernel on the Pi, the direct display on the Pi.
