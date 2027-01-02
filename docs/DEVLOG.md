@@ -2623,3 +2623,6 @@ complete and in order, and the pointer moved.
 
 Two traps of our own build: a patch file that is 1 s "in the future" for WSL made `make` put all patches onto the kernel a second time. Now a patch is only
 applied when all of it fits, and the mark of the last run is newer than every patch. The unchanged kernel came out identical to the byte afterwards.
+
+The kernel of these runs (9ccc3949...) also starts 26.5 with the (dry) GPU up to Dock and Finder, raspi4b-20270102T183207Z-162625.log. applekeystored, kmutil and analyticsd end at
+the start, as with the kernels before.
