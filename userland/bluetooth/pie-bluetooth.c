@@ -144,6 +144,7 @@ static int info(void)
 	uint8_t a[256];
 	if (command(0x1001, "", 0, a, 2) < 8) { return -1; }
 	printf("version %u (revision %04x), maker %u, build %04x\n", a[0], a[1] | a[2] << 8, a[4] | a[5] << 8, a[6] | a[7] << 8);
+	if (command(0xfc79, "", 0, a, 2) > 0) { printf("the maker's number of the chip: %u\n", a[0]); }
 	int n = command(0x0c14, "", 0, a, 2);
 	if (n > 0) { a[n < 255 ? n : 255] = 0; printf("name \"%s\"\n", a); }
 	return 0;
@@ -177,8 +178,9 @@ int main(int c, char **v)
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	for (int i = 0; i < 20 && !driver(); i++) { usleep(250000); }
 	if (start && tell("Reset")) { fprintf(stderr, "pie-bluetooth: no driver, or not the administrator\n"); return 1; }
-	for (int i = 0; i < 20 && (port = open("/dev/cu.BLTH", O_RDWR | O_NOCTTY | O_NONBLOCK)) < 0; i++) { usleep(250000); }
-	if (port < 0) { perror("pie-bluetooth: /dev/cu.BLTH"); return 1; }
+	static const char *const names[] = {"/dev/cu.pie-bluetooth", "/dev/cu.BLTH"};           // before and after "start"
+	for (int i = 0; i < 40 && (port = open(names[start ? 0 : i % 2], O_RDWR | O_NOCTTY | O_NONBLOCK)) < 0; i++) { usleep(125000); }
+	if (port < 0) { perror("pie-bluetooth: the chip's port"); return 1; }
 	if (set_speed(115200)) { perror("pie-bluetooth: 115200 baud"); return 1; }
 	int bad = reset();
 	if (!bad && start) {

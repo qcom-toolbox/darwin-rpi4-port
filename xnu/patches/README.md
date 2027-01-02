@@ -19,7 +19,7 @@ or adapted here, their source is also in `xnu/a72`, `xnu/graphics` or `xnu/sandb
 | 0008 | say why a program died | |
 | 0009 | system programs count as signed | |
 | 0010 | debugging aids, off by default | |
-| 0011 | screen, surfaces and input for XNU (`macgfx=1`) | from ProjectMalum (MIT) |
+| 0011 | screen, surfaces and input for XNU (`macgfx=1`); the name under which XNU 12 looks for a Bluetooth chip (`macbt=1`); keys and movement from drivers | from ProjectMalum (MIT), the name: ours |
 | 0012 | opendirectoryd is told that its volume is APFS | |
 | 0013 | replace missing instructions in memory instead of emulating them | ours (BSD-2-Clause) |
 | 0014 | the GPU, V3D 4.2 | ours, calls from ProjectMalum (MIT) |

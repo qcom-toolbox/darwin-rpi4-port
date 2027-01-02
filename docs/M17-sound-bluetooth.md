@@ -27,8 +27,22 @@ whether it is empty before and after one value, and calculates the position ("dr
 The chip (in the CYW43455) hangs on pins 30 to 33. Two serial ports reach them: the PL011, which is our console, and the small one of the
 "auxiliary" block. `kexts/PIEBluetooth` drives the small one, on Apple's open `IOSerialFamily`.
 
-- XNU's own `bluetoothd` uses a serial chip when there is a service named `BLTH`, and opens `/dev/cu.BLTH`. Both come from our driver, so no file of
-  the system has to be changed. The name is set only after `pie-bluetooth start` has prepared the chip: reset, patch file, address.
+- XNU's own `bluetoothd` uses a serial chip when there is a service named `BLTH`, and opens `/dev/cu.BLTH`. It looks for that name once, when it starts; if
+  the name is not there, it waits for another kind of chip for ever. A driver loaded by a boot job comes too late, so our kernel announces the name
+  (`PIEInputStart`, boot argument `macbt=1`, by default with `macos12=1`), and no file of the system has to be changed.
+- The port appears when the chip is ready: until then it is `/dev/cu.pie-bluetooth`, on which `pie-bluetooth start` does the reset, the patch file
+  and the address. `bluetoothd` waits 15 s for its port, then ends, and launchd starts it again.
+- In a 12.6 without this driver `bluetoothd` would start again and again: `macbt=0` keeps the kernel from announcing the chip there.
+- After that `bluetoothd` still waits, for a kernel service whose name is `IOBluetoothHCIController`. With a serial chip it speaks to the chip itself,
+  and wants four things from the kernel: the chip's power pins, a sign of life, a message channel, and somebody who takes what keyboards and mice
+  send. `PIEBluetoothHCI.cpp` is such a service; the calls are listed there. It leaves the power pins alone, or the chip would forget its patch file.
+  The sign of life is a message with the number 7. After 120 s without one `bluetoothd` ends and is started again; ours comes every 20 s.
+- The chip says what it is after the maker's command `fc79`. `bluetoothd` has a list of 13 numbers. That of the CYW43455, 107, is not in it, and then the
+  chip is set up completely and switched off again ("Unable to get ... chipset ID"). `PIEBluetooth` lets it read 63, a BCM20702A3. So the system's
+  report names a wrong chip; `pie-bluetooth info`, before the port has its final name, shows the right number.
+- Keyboards and mice: `bluetoothd` hands over the report descriptor (an order) and then each report (through shared memory). `PIEBluetoothHID.cpp`
+  takes keys and movement out of them, and they go on like those of a USB device. Not done: the lights of a keyboard, volume keys, gestures on a
+  trackpad. `tests/bluetooth/hid.cpp` checks this part on any computer, `tests/bluetooth/keyboard.c` stands in for a keyboard on the Pi.
 - The port's memory holds 8 bytes each way, so the interrupt itself moves the bytes. Flow control (RTS, CTS) is always on.
 - Its clock is the VideoCore's core clock, which may change; the driver asks the firmware once a second and sets the divider anew.
 - The device tree of the board gives 230,400 baud as this port's limit for the chip.

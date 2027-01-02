@@ -382,6 +382,8 @@ class IOHIDEventService final : public IOService {
 public:
 	bool setup(IOService *provider, bool keyboard);
 	IOReturn setProperties(OSObject *properties) override;
+	using IOService::callPlatformFunction;
+	IOReturn callPlatformFunction(const OSSymbol *, bool, void *, void *, void *, void *) override;
 	IOReturn newUserClient(task_t, void *, UInt32, OSDictionary *, IOUserClient **) override;
 };
 
@@ -674,6 +676,20 @@ PIEInputSync()
 	IOLockUnlock(gInputLock);
 }
 
+// The same two for drivers that are loaded later (kexts/PIEBluetooth: Bluetooth keyboards and mice), which find this service by its class.
+IOReturn
+IOHIDEventService::callPlatformFunction(const OSSymbol *name, bool wait, void *usage, void *value, void *p3, void *p4)
+{
+	if (name->isEqualTo("PIEInputUsage")) {
+		return PIEInputUsage(uint32_t(uintptr_t(usage)), int32_t(intptr_t(value))) ? kIOReturnSuccess : kIOReturnNotOpen;
+	}
+	if (name->isEqualTo("PIEInputSync")) {
+		PIEInputSync();
+		return kIOReturnSuccess;
+	}
+	return IOService::callPlatformFunction(name, wait, usage, value, p3, p4);
+}
+
 // For tests without a USB keyboard (QEMU): sysctl kern.macinput="k USAGE DOWN" or "m DX DY BUTTONS" or "w LINES", decimal, root only.
 static int
 testInput SYSCTL_HANDLER_ARGS
@@ -721,9 +737,28 @@ startDevices(IOService *provider)
 	return gInputLock && k && m && k->setup(provider, true) && m->setup(provider, false);
 }
 
+// XNU's Bluetooth service looks for its chip once, when it starts: for a serial one by this name. The driver for the Pi's chip
+// (kexts/PIEBluetooth) comes later and brings the port, /dev/cu.BLTH, which the service waits for. Only where that driver is
+// installed, or the service would be started again and again: macbt=1, and by default with macos12=1.
+static void
+announceBluetooth(IOService *provider)
+{
+	uint32_t twelve = 0, on = 0;
+	PE_parse_boot_argn("macos12", &twelve, sizeof(twelve));
+	on = twelve;
+	PE_parse_boot_argn("macbt", &on, sizeof(on));
+	IOService *chip = on ? OSTypeAlloc(IOService) : nullptr;
+	if (chip && chip->init() && chip->attach(provider)) {
+		chip->setName("BLTH");
+		chip->registerService();
+	}
+	OSSafeReleaseNULL(chip);
+}
+
 bool
 PIEInputStart(IOService *provider)
 {
+	announceBluetooth(provider);
 	auto s = OSTypeAlloc(IOHIDSystem);
 	bool ok = s && s->init() && s->attach(provider);
 	if (ok && !s->start(provider)) {

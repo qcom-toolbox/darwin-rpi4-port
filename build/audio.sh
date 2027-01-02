@@ -19,8 +19,9 @@ mkdir -p "$X/PIEAudio.kext"; cp -r "$O/PIEAudio/PIEAudio.kext/." "$X/PIEAudio.ke
 export PIE_SDKROOT=$TC/sdk/MacOSX.platform/Developer/SDKs/MacOSX.sdk; U=$REPO/userland/audio; B=$X/PIEAudio.driver/Contents
 cc=("$TC/bin/cc" -target arm64-apple-macosx12.0 -mcpu=cortex-a72+nocrypto -fno-stack-protector -O2 -fassociative-math -fno-signed-zeros -fno-trapping-math -Wall -Wno-multichar -fvisibility=hidden)
 ld=(ld64.lld-21 -arch arm64 -platform_version macos 12.0 12.0 -fixup_chains -adhoc_codesign -S -w -syslibroot "$PIE_SDKROOT")
-"${cc[@]}" -c "$U/PIEAudioHAL.c" -o "$O/hal.o" & "${cc[@]}" -c "$U/pie-beep.c" -o "$O/beep.o"; wait $!
+"${cc[@]}" -c "$U/PIEAudioHAL.c" -o "$O/hal.o"; "${cc[@]}" -c "$U/pie-beep.c" -o "$O/beep.o"; "${cc[@]}" -c "$REPO/tests/audio/device.c" -o "$O/device.o"
 "${ld[@]}" -bundle -exported_symbol _PIEAudioCreate -o "$O/hal" "$O/hal.o" -framework IOKit -framework CoreFoundation -lSystem
 mkdir -p "$B/MacOS"; python3 "$REPO/graphics/metal/universal.py" "$O/hal" "$B/MacOS/PIEAudio"; cp "$U/Info.plist" "$B/"; chmod 755 "$B/MacOS/PIEAudio"
 "${ld[@]}" -o "$X/pie-beep" "$O/beep.o" -framework IOKit -framework CoreFoundation -lSystem; chmod 755 "$X/pie-beep"
+"${ld[@]}" -o "$X/test-device" "$O/device.o" -framework CoreFoundation -lSystem; chmod 755 "$X/test-device"      # only for trying, not installed
 find "$X" -type f | sort | xargs -d '\n' ls -la | awk '{print $5, $NF}'

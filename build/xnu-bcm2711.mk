@@ -62,7 +62,8 @@ OUR_PATCHES := $(sort $(wildcard $(OURS)/xnu/patches/*.patch))
 $(W)/stamp-ours: $(W)/stamp-tree $(OUR_PATCHES)
 	set -e; for p in $(OUR_PATCHES); do \
 		if patch -d $(T) -p1 -R -s -f --dry-run < $$p >/dev/null 2>&1; then echo "ours: $$(basename $$p) already applied"; \
-		else echo "ours: applying $$(basename $$p)"; patch -d $(T) -p1 -s -f --no-backup-if-mismatch < $$p; fi; \
+		elif patch -d $(T) -p1 -s -f --dry-run < $$p >/dev/null 2>&1; then echo "ours: applying $$(basename $$p)"; patch -d $(T) -p1 -s -f --no-backup-if-mismatch < $$p; \
+		else echo "ours: $$(basename $$p) does not fit, nothing of it applied (a changed patch on a patched tree: tools/xnu_patches.py --tree $(T))"; exit 1; fi; \
 	done
 	touch $@
 

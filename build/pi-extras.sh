@@ -21,4 +21,5 @@ chmod 755 "$R"/usr/local/*bin/* "$R"/usr/local/libexec/* "$R"/$K/*/Contents/MacO
 (cd "$O"; find root -type f -print0 | sort -z | xargs -0 sha256sum >SUMS)
 tar -C "$O" --owner=0 --group=0 --numeric-owner --format=ustar -cf "$X/files.tar" THINGS SUMS root
 tr -d '\r' <"$REPO/userland/install-sound-bluetooth-wifi.sh" >"$X/install.sh"; sh -n "$X/install.sh"; sh -n "$R/usr/local/libexec/pie-drivers-start"
+tr -d "\r" <"$REPO/userland/try-sound-bluetooth.sh" >"$X/try.sh"; sh -n "$X/try.sh"
 cat "$O/THINGS"; ls -la "$X" | awk '{ print $5, $NF }'; sha256sum "$X/files.tar" | cut -c1-16

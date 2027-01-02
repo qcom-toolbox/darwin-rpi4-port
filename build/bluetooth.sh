@@ -14,9 +14,11 @@ env PIE_SDKROOT="$SDK" PIE_KERNEL_SOURCES="$T" KEXT_OBJ="$O/IOSerialFamily" KERN
 make -s -C "$REPO/kexts/PIEBluetooth" O="$O" KEXT_SDK="$SDK" KEXT_SYSTEM_DIR="$SYS" KEXT_LIBDIRS="$O/IOSerialFamily"
 for k in IOSerialFamily PIEBluetooth; do mkdir -p "$X/$k.kext"; cp -r "$O/$k/$k.kext/." "$X/$k.kext/"; done
 export PIE_SDKROOT=$TC/sdk/MacOSX.platform/Developer/SDKs/MacOSX.sdk
-"$TC/bin/cc" -target arm64-apple-macosx12.0 -mcpu=cortex-a72+nocrypto -fno-stack-protector -O2 -Wall -Wextra -Wno-deprecated-declarations \
-	-c "$REPO/userland/bluetooth/pie-bluetooth.c" -o "$O/tool.o"
-ld64.lld-21 -arch arm64 -platform_version macos 12.0 12.0 -fixup_chains -adhoc_codesign -S -w -syslibroot "$PIE_SDKROOT" \
-	-o "$X/pie-bluetooth" "$O/tool.o" -framework IOKit -framework CoreFoundation -lSystem
-chmod 755 "$X/pie-bluetooth"
+for t in userland/bluetooth/pie-bluetooth:pie-bluetooth tests/bluetooth/keyboard:test-keyboard; do        # the second is for tests only
+	"$TC/bin/cc" -target arm64-apple-macosx12.0 -mcpu=cortex-a72+nocrypto -fno-stack-protector -O2 -Wall -Wextra -Wno-deprecated-declarations \
+		-c "$REPO/${t%:*}.c" -o "$O/tool.o"
+	ld64.lld-21 -arch arm64 -platform_version macos 12.0 12.0 -fixup_chains -adhoc_codesign -S -w -syslibroot "$PIE_SDKROOT" \
+		-o "$X/${t#*:}" "$O/tool.o" -framework IOKit -framework CoreFoundation -lSystem
+	chmod 755 "$X/${t#*:}"
+done
 find "$X" -type f | sort | xargs -d '\n' ls -la | awk '{print $5, $NF}'

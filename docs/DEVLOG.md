@@ -2581,3 +2581,45 @@ Before that the same 26.5 reached Dock, Control Center, Finder and Calculator in
 - The plug-in's tests on the Pi in 26.5: 12 of 14 pass; `arithmetic` and `capabilities` fail as in 12.6.
 
 **Not seen yet:** the desktop with glass after the login, its speed, 12.6 with this kernel on the Pi, the direct display on the Pi.
+
+
+### Sound, Bluetooth, a Wi-Fi menu: in QEMU (2027-01-02)
+
+New: `kexts/PIEAudio` (headphone jack), `PIEAudio.driver` for XNU's sound server, `kexts/PIEBluetooth` with `pie-bluetooth`, `Pi Wi-Fi.app` with its helper,
+and an installer for a system that runs. How they work: [M17](M17-sound-bluetooth.md). Nothing of this has been on the Pi yet.
+
+Single-user 12.6, raspi4b-20270102T015452Z-298331.log:
+
+- The sound driver runs "dry" (no PWM block): 48003.07 Hz, one turn of the ring 341.311 ms; position against calculation after 14 s: 0 to 307 us, a step is 333 us.
+  `pie-beep` plays 3 s of 1000 Hz with no piece late; a second program that listens to the ring finds 1000 Hz.
+- The Bluetooth port against the pretended chip (`tests/bluetooth/chip.py`): 10 commands in two runs, 59 bytes sent, 582 received, 43 interrupts, no overrun. 115,131 baud instead of 115,200.
+
+Three mistakes found there, none of which reached the Pi:
+
+- Both drivers named `com.apple.kpi.private` as a dependency. The kernel allows that to Apple's kexts only (0xdc00800e).
+- The whole emulator stood still when the sound driver started. Its PWM registers keep what is written, so the driver took it for the real block and started a DMA
+  transfer that starts itself again; QEMU's model works through such a chain without an end. Now the block's queue is asked ("empty", then "not empty").
+- As a boot job the start script got 2 s of processor time in several minutes while the desktop was loading. The jobs have `ProcessType` Interactive now.
+
+### Sound and Bluetooth with XNU's own services (2027-01-02, QEMU)
+
+Sound: `coreaudiod` of 12.6 loads `PIEAudio.driver` and plays through it (raspi4b-20270102T155706Z-29385.log). The ring is silent at rest.
+
+Bluetooth: `bluetoothd` of 12.6 now works with the (pretended) chip by itself, and the system's report says "State: On, Transport: UART" with the chip's
+address. What it took, in this order:
+
+1. A service named `IOBluetoothHCIController` (`PIEBluetoothHCI.cpp`). Without it `bluetoothd` waits for ever.
+2. A longer answer of the pretended chip to `fc79`: six bytes. With fewer the program ended with an assertion.
+3. A sign of life. Every two minutes `bluetoothd` ended with code 0 and came back: it wants message number 7 at least every 120 s. With one every 20 s it
+   ran for 20 minutes, until the end of the test, with 48 s of processor time.
+4. The chip's number. All 40 commands of the setup passed, then the chip was switched off ("Unable to get ... chipset ID"): 107 is not in the list of
+   `bluetoothd`. `PIEBluetooth` now hands on 63 instead. The pretended chip refuses the maker's commands that Linux does not use: three of them come, and
+   `bluetoothd` goes on without.
+
+Keys and movement: `tests/bluetooth/keyboard.c` takes the place of `bluetoothd` and a keyboard. "hello from bluetooth 123", typed by it, stood in TextEdit,
+complete and in order, and the pointer moved.
+
+**Not known from this:** whether the real chip accepts the same commands, and everything about radio: finding, pairing, connecting.
+
+Two traps of our own build: a patch file that is 1 s "in the future" for WSL made `make` put all patches onto the kernel a second time. Now a patch is only
+applied when all of it fits, and the mark of the last run is newer than every patch. The unchanged kernel came out identical to the byte afterwards.

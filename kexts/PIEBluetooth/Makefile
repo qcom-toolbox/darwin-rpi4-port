@@ -4,6 +4,6 @@ TOOLCHAIN ?= /usr/lib/pietoolchain/toolchain
 KEXT := PIEBluetooth
 KEXT_OBJ := $(O)/PIEBluetooth
 KEXT_SOCS := bcm2711
-KEXT_SOURCES := PIEBluetooth.cpp
+KEXT_SOURCES := PIEBluetooth.cpp PIEBluetoothHCI.cpp PIEBluetoothHID.cpp
 KEXT_CXXFLAGS := -Wall -Werror -Wno-inconsistent-missing-override
 include $(TOOLCHAIN)/kernel/kext.mk

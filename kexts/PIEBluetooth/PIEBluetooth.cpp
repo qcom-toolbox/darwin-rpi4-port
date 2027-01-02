@@ -4,7 +4,8 @@
 //
 // The Pi 4's Bluetooth chip (in the CYW43455) for XNU's own Bluetooth service. It hangs on pins 30...33, which two serial ports
 // can reach: the PL011, which is our console, and the small one in the "auxiliary" block, which is used here.
-// bluetoothd looks for a service named "BLTH", takes a serial chip then, and opens /dev/cu.BLTH. Both come from this driver.
+// bluetoothd looks for a service named "BLTH" when it starts (our kernel announces it, see PIEInputStart), takes a serial chip
+// then, and opens /dev/cu.BLTH. That port appears when the chip is prepared; until then it is /dev/cu.pie-bluetooth.
 // Registers: "BCM2711 ARM Peripherals", chapter 2.2, with the published corrections (receive is bit 0 of IER, with bit 2).
 // The port has 8 bytes of memory in each direction: the interrupt moves the bytes itself, the work loop only wakes who waits.
 // The chip's clock is that of the VideoCore, so its rate is asked for again once a second.
@@ -21,8 +22,13 @@
 #include <IOKit/serial/IOSerialDriverSync.h>
 #include <IOKit/serial/IOSerialKeys.h>
 #include <pie/rpi.h>
+#include "PIEBluetoothHCI.h"
 
 namespace {
+// After the command fc79 a chip of this maker says its number. XNU's Bluetooth service has a list of them, and it switches off a chip
+// that is not in there, as the one of the CYW43455. So bluetoothd reads another number: that of a BCM20702A3, the oldest in the
+// list, for which it expects the least. Nothing else is changed on the way.
+constexpr uint8_t kChip = 107, kKnownChip = 63;
 constexpr uint64_t kGPIO = 0xfe200000, kAux = 0xfe215000;
 enum { AUX_IRQ = 0, AUX_ON = 1, IO = 0x40 / 4, IER = 0x44 / 4, IIR = 0x48 / 4, LCR = 0x4c / 4, MCR = 0x50 / 4, LSR = 0x54 / 4,
        CNTL = 0x60 / 4, STAT = 0x64 / 4, BAUD = 0x68 / 4 };
@@ -73,8 +79,12 @@ private:
 	IOFilterInterruptEventSource *source = nullptr;
 	IOTimerEventSource *timer = nullptr;
 	IORS232SerialStreamSync *nub = nullptr;
+	IOService *controller = nullptr;
 	IOSimpleLock *lock = nullptr;                   // the rings and the registers, also in the interrupt
 	Ring tx, rx;
+	uint32_t lastOut = 0;                           // the last bytes of each direction, for the chip's number
+	uint64_t lastIn = 0;
+	bool asked = false;
 	bool running = false, going = false;            // going: the driver is being stopped
 	uint32_t core = 0, baud = 115200, flow = 0, parity = PD_RS232_PARITY_NONE, latency = 0, delay = 0, least = 0, on = 0x11, off = 0x13;
 	uint32_t txLow = kQueue / 4, txHigh = kQueue * 3 / 4, rxLow = kQueue / 4, rxHigh = kQueue * 3 / 4;
@@ -84,6 +94,7 @@ private:
 
 	bool coreClock();
 	void power(bool on);
+	bool publish(const char *name);
 	bool divisor(uint32_t rate, uint32_t &value);
 	void program();
 	void pump();
@@ -242,14 +253,23 @@ PIEBluetooth::start(IOService *provider)
 	source->enable();
 	power(false); IOSleep(50); power(true); IOSleep(150);
 
-	nub = OSTypeAlloc(IORS232SerialStreamSync);
-	if (!nub || !nub->init(nullptr, nullptr)) { return false; }
-	nub->setProperty(kIOTTYBaseNameKey, "BLTH");
-	nub->setProperty(kIOTTYSuffixKey, "");
-	if (!nub->attach(this)) { return false; }
-	nub->registerService();
+	if (!publish("pie-bluetooth")) { return false; }
 	registerService();
-	IOLog("PIEBluetooth: /dev/cu.BLTH, clock %u Hz\n", core);
+	return true;
+}
+
+// The port under this name; the one before goes away.
+bool
+PIEBluetooth::publish(const char *name)
+{
+	if (nub) { nub->terminate(kIOServiceSynchronous); OSSafeReleaseNULL(nub); }
+	nub = OSTypeAlloc(IORS232SerialStreamSync);
+	if (!nub || !nub->init(nullptr, nullptr)) { OSSafeReleaseNULL(nub); return false; }
+	nub->setProperty(kIOTTYBaseNameKey, name);
+	nub->setProperty(kIOTTYSuffixKey, "");
+	if (!nub->attach(this)) { OSSafeReleaseNULL(nub); return false; }
+	nub->registerService();
+	IOLog("PIEBluetooth: /dev/cu.%s, clock %u Hz\n", name, core);
 	return true;
 }
 
@@ -261,6 +281,7 @@ PIEBluetooth::stop(IOService *provider)
 		gate->commandWakeup(&state, false); gate->commandWakeup(&tx, false); gate->commandWakeup(&rx, false);
 		return kIOReturnSuccess;
 	});
+	if (controller) { controller->terminate(kIOServiceSynchronous); }
 	if (nub) { nub->terminate(kIOServiceSynchronous); }
 	power(false);
 	IOSerialDriverSync::stop(provider);
@@ -272,7 +293,7 @@ PIEBluetooth::free()
 	if (source) { source->disable(); if (loop) { loop->removeEventSource(source); } }
 	if (timer) { timer->cancelTimeout(); if (loop) { loop->removeEventSource(timer); } }
 	if (gate && loop) { loop->removeEventSource(gate); }
-	OSSafeReleaseNULL(nub); OSSafeReleaseNULL(source); OSSafeReleaseNULL(timer); OSSafeReleaseNULL(gate); OSSafeReleaseNULL(loop);
+	OSSafeReleaseNULL(controller); OSSafeReleaseNULL(nub); OSSafeReleaseNULL(source); OSSafeReleaseNULL(timer); OSSafeReleaseNULL(gate); OSSafeReleaseNULL(loop);
 	if (lock) { IOSimpleLockFree(lock); lock = nullptr; }
 	if (tx.bytes) { IOFreeData(tx.bytes, kQueue); }
 	if (rx.bytes) { IOFreeData(rx.bytes, kQueue); }
@@ -281,14 +302,21 @@ PIEBluetooth::free()
 }
 
 // From an administrator (userland/bluetooth): "Reset": the chip off and on again. "Ready": its patch file is loaded, so
-// bluetoothd may see it. It looks for the name.
+// bluetoothd may have it.
 IOReturn
 PIEBluetooth::setProperties(OSObject *properties)
 {
 	auto *d = OSDynamicCast(OSDictionary, properties);
 	if (!d || (!d->getObject("Reset") && !d->getObject("Ready"))) { return kIOReturnUnsupported; }
 	if (IOUserClient::clientHasPrivilege(current_task(), kIOClientPrivilegeAdministrator) != kIOReturnSuccess) { return kIOReturnNotPrivileged; }
-	if (d->getObject("Ready")) { setName("BLTH"); registerService(); return kIOReturnSuccess; }
+	if (d->getObject("Ready")) {
+		IOService *announced = IOService::copyMatchingService(IOService::nameMatching("BLTH"));
+		if (!announced) { setName("BLTH"); registerService(); }         // a kernel that does not do it
+		OSSafeReleaseNULL(announced);
+		if (!publish("BLTH")) { return kIOReturnNoMemory; }
+		if (!controller) { controller = PIEBluetoothHCIPublish(this); }         // now bluetoothd begins, so it comes last
+		return controller ? kIOReturnSuccess : kIOReturnNoMemory;
+	}
 	power(false); IOSleep(50); power(true); IOSleep(150);
 	return kIOReturnSuccess;
 }
@@ -524,7 +552,12 @@ PIEBluetooth::enqueueData(UInt8 *buffer, UInt32 size, UInt32 *count, bool sleep,
 		for (;;) {
 			if (!running || going) { return kIOReturnNotOpen; }
 			IOInterruptState s = IOSimpleLockLockDisableInterrupt(lock);
-			while (*count < size && tx.room()) { tx.put(buffer[(*count)++]); }
+			while (*count < size && tx.room()) {
+				const uint8_t b = buffer[(*count)++];
+				lastOut = lastOut << 8 | b;
+				if (lastOut == 0x0179fc00) { asked = controller != nullptr; }
+				tx.put(b);
+			}
 			pump();
 			IOSimpleLockUnlockEnableInterrupt(lock, s);
 			states();
@@ -543,7 +576,12 @@ PIEBluetooth::dequeueData(UInt8 *buffer, UInt32 size, UInt32 *count, UInt32 min,
 		for (;;) {
 			if (!running || going) { return kIOReturnNotOpen; }
 			IOInterruptState s = IOSimpleLockLockDisableInterrupt(lock);
-			while (*count < size && rx.count) { buffer[(*count)++] = rx.get(); }
+			while (*count < size && rx.count) {
+				uint8_t b = rx.get();
+				if (asked && (lastIn & 0xffff0000ffffff) == 0x040e000079fc00) { asked = false; b = b == kChip ? kKnownChip : b; }
+				lastIn = lastIn << 8 | b;
+				buffer[(*count)++] = b;
+			}
 			pump();                                 // there is room again
 			IOSimpleLockUnlockEnableInterrupt(lock, s);
 			states();

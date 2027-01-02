@@ -211,6 +211,7 @@ PIEAudio::start(IOService *provider)
 		if (dry) { IOLog("PIEAudio: no PWM block here: %08x, %08x\n", before, after); }
 	}
 	if (dry) {
+		silence();
 		zero = mach_absolute_time();
 	} else {
 		volatile uint32_t *c = reinterpret_cast<volatile uint32_t *>(controlMap->getVirtualAddress());
@@ -238,8 +239,15 @@ PIEAudio::start(IOService *provider)
 			return false;
 		}
 		zero = at[1] - uint64_t(__uint128_t(at[0]) * turn / (__uint128_t(per) * kRingBytes));
-		IOSleep(260);                           // the ramp is over, and the ring has not come back to it
-		fill(0, kPeriods / 2, false);
+		// The ramp must not be played twice, that would be a bang. So it goes away piece by piece, close behind what is played:
+		// even a long delay here does no harm as long as it is shorter than the rest of the turn.
+		for (uint32_t gone = 0; gone < kPeriods / 2;) {
+			IOSleep(10);
+			position(at);
+			const uint32_t now = uint32_t(at[0] / 8), end = now < gone || now > kPeriods / 2 ? kPeriods / 2 : now;
+			fill(gone, end - gone, false);
+			gone = end;
+		}
 	}
 	OSSafeReleaseNULL(controlMap);
 	IOLog("PIEAudio: headphone jack, %u Hz, ring at 0x%08x%s\n", unsigned(kPLLD / kDivider / kRange / kPerFrame), ringBus, dry ? ", dry (no such hardware)" : "");
