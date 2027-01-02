@@ -18,6 +18,7 @@ derived from their work, and keep their licence. An SPDX line or a licence text 
 | `xnu/graphics` (also in patches 0011, 0014, 0020) | drivers of [ProjectMalum](https://github.com/Cam396/ProjectMalum), © 2026 cam396, and [pectin](https://github.com/Cosmo/pectin), © 2026 pectin contributors; rewritten for XNU 26.5 and the Pi 4 | MIT ([ProjectMalum](LICENSES/MIT-ProjectMalum.txt), [pectin](LICENSES/MIT-pectin.txt)) |
 | `graphics/v3d`, `graphics/air`, `graphics/metal`: patches; `universal.py` | ProjectMalum, pectin; in them code after [Mesa](https://mesa3d.org) 26.3.2 | MIT (as above, [Mesa](LICENSES/MIT-Mesa.txt)) |
 | `build/xnu-bcm2711.mk`, `build/kernel-dev.sh`, `userland/sh`, `userland/tools`, `userland/net`, `userland/dhcpc`: build rules; `userland/kextload` | [Blueberry Pie OS](https://github.com/blueberrypieos), © 2026 The Blueberry Pie OS Authors | BSD-2-Clause |
+| `kexts/PIEBluetooth`: the serial family's side | `RPiPL011Serial.cpp` of [blueberrypieos/xnu](https://github.com/blueberrypieos/xnu), © 2026 The Blueberry Pie OS Authors; rewritten for another port | BSD-2-Clause (in the file) |
 | `build/patches/libdmg-hfsplus-64bit-offsets.patch` | [libdmg-hfsplus](https://github.com/mozilla/libdmg-hfsplus) | [GPL-3.0](LICENSES/GPL-3.0.txt) |
 
 Facts about hardware (register addresses, order of steps) come from Linux's drivers, which are under the GPL. They were read; no code
@@ -33,6 +34,7 @@ Whoever passes on something that was **built** with these scripts has to follow 
 | XNU and Blueberry Pie's drivers | `build/xnu-bcm2711.sh` | APSL-2.0, BSD-2-Clause, others |
 | Blueberry Pie's toolchain and ports | `build/darwin-toolchain.sh`, `build/ports.sh`, `build/g2.sh`, `build/g4.sh` | each its own; `piegpu` is GPL-2.0 |
 | Apple's command line tools | `userland/sh`, `tools`, `net`, `sync` | BSD, APSL-2.0 |
+| Apple's IOSerialFamily (part of the Blueberry Pie tree above) | `build/bluetooth.sh` | APSL-2.0 |
 | OpenBSD's Wi-Fi code; the chip's firmware | `build/wifi.sh` | ISC and BSD; Cypress's licence |
 | QEMU | `build/qemu.sh` | GPL-2.0 |
 | ProjectMalum, Mesa, LLVM | `graphics/build.sh`, `graphics/metal/build.sh` | MIT; MIT; Apache-2.0 with LLVM exceptions |

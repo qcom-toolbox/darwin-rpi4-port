@@ -87,7 +87,7 @@ This part is **not automatic**. The steps, with links to the details:
 | Network, automatic login, SSH | `build/pi-update-tree.sh`, `userland/update/install.sh` ([M15](M15-network.md)) |
 
 **XNU 12.6 (21G115), a trial** (DEVLOG 2026-12-26, late, and 2026-12-27): the same kernel with the boot argument `macos12=1` runs its programs, shell,
-`launchd` and, since 2026-12-27, its desktop in QEMU; it has not been on the Pi yet. `tests/qemu/mk-mac12-sd.sh` makes its image, `mk-mac12-first.sh` does its long first login; how it gets next to
+`launchd` and, since 2026-12-27, its desktop in QEMU, and since 2027-01-01 on the Pi. `tests/qemu/mk-mac12-sd.sh` makes its image, `mk-mac12-first.sh` does its long first login; how it gets next to
 26.5 on the drive of the Pi: [M16](M16-two-systems.md). Its cache is in /System/Library/dyld, so both image builders get
 `CACHE=/System/Library/dyld`, with OS, DSC and OUT pointing to its files; the expected results are `tests/qemu/U3-*-12-expected.txt`.
 
@@ -104,3 +104,16 @@ bash graphics/metal/build.sh llvm plugin tests
 
 How the parts work together: [graphics/README.md](../graphics/README.md) and [M14](M14-gpu.md). QEMU has no such GPU: only the real Pi
 can show whether it works.
+
+## 7. Wi-Fi, sound, Bluetooth
+
+```sh
+# [26.04], as root, after step 2 with KEXTS=1 and build/kernel-dev.sh
+bash build/wifi.sh                              # driver, tool, the chip's firmware (download, about 3 MB)
+bash build/audio.sh; bash build/bluetooth.sh    # drivers, sound plug-in, tools
+bash build/wifi-menu.sh                         # menu for choosing a network
+bash build/pi-extras.sh                         # out/pi-extras: files.tar and install.sh for a Pi that runs
+bash tests/audio/run.sh                         # how good the sound's signal path is, on the PC
+```
+
+What the parts do: [M15](M15-network.md) (Wi-Fi), [M17](M17-sound-bluetooth.md).

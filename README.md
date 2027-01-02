@@ -30,7 +30,7 @@ trademarks of Apple Inc. Raspberry Pi is a trademark of Raspberry Pi Ltd.
 
 ## What works
 
-State of 26 December 2026. "Pi" means seen on the real board; QEMU does not count as proof here.
+State of 2 January 2027. "Pi" means seen on the real board; QEMU does not count as proof here.
 
 | | State | Where |
 |---|---|---|
@@ -46,8 +46,10 @@ State of 26 December 2026. "Pi" means seen on the real board; QEMU does not coun
 | Metal on the V3D 4.2 GPU | 6 of 7 of ProjectMalum's tests; the 7th needs instructions this GPU lacks | Pi |
 | XNU's desktop drawn by the GPU | works; 20 to 30 frames per second in simple animations | Pi |
 | Safari | shows simple pages; draws with the CPU so far | Pi |
-| Wi-Fi | the driver loads and the chip answers; no network joined yet | Pi |
-| Sound, Bluetooth, sleep, other screen sizes than the one set at boot | not done | |
+| XNU 12.6 next to 26.5, chosen in the boot menu with a USB keyboard; its desktop drawn by the GPU, WebGL in Safari | works | Pi |
+| Wi-Fi | the driver finds the networks around; none joined yet | Pi |
+| Sound from the headphone jack, Bluetooth | drivers and a plug-in for XNU's sound server ([M17](docs/M17-sound-bluetooth.md)); not yet on the Pi | QEMU |
+| Sound over HDMI, sleep, other screen sizes than the one set at boot | not done | |
 
 The desktop appears about 2 minutes after switching on. Measurements, failures and open questions are in the
 [development log](docs/DEVLOG.md).

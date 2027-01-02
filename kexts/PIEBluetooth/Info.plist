@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key><string>English</string>
+	<key>CFBundleExecutable</key><string>PIEBluetooth</string>
+	<key>CFBundleIdentifier</key><string>darwin-rpi4.driver.bluetooth</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleName</key><string>PIEBluetooth</string>
+	<key>CFBundlePackageType</key><string>KEXT</string>
+	<key>CFBundleShortVersionString</key><string>1.0</string>
+	<key>CFBundleVersion</key><string>1.0</string>
+	<key>IOKitPersonalities</key>
+	<dict>
+		<key>PIEBluetooth</key>
+		<dict>
+			<key>CFBundleIdentifier</key><string>darwin-rpi4.driver.bluetooth</string>
+			<key>IOClass</key><string>PIEBluetooth</string>
+			<key>IOProviderClass</key><string>IOResources</string>
+			<key>IOResourceMatch</key><string>IOKit</string>
+			<key>IOMatchCategory</key><string>PIEBluetooth</string>
+		</dict>
+	</dict>
+	<key>OSBundleLibraries</key>
+	<dict>
+		<key>com.apple.iokit.IOSerialFamily</key><string>1.0.4</string>
+		<key>com.apple.kpi.iokit</key><string>8.0</string>
+		<key>com.apple.kpi.libkern</key><string>8.0</string>
+		<key>com.apple.kpi.mach</key><string>8.0</string>
+		<key>com.apple.kpi.bsd</key><string>8.0</string>
+		<key>com.apple.kpi.unsupported</key><string>8.0</string>
+		<key>com.blueberrypieos.kpi.platform</key><string>1.0</string>
+	</dict>
+</dict>
+</plist>

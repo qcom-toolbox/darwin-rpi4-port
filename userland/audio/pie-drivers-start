@@ -1,0 +1,16 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+# Loads the sound and Bluetooth drivers at boot. Each one on its own: a driver that fails does not keep the other back.
+K=/usr/local/lib/kexts
+P=$K/System.kext/PlugIns
+BASE="$P/Libkern.kext $P/Mach.kext $P/BSDKernel.kext $P/IOKit.kext $P/Private.kext $P/Unsupported.kext $P/PIE.kext"
+load() { # IDENTIFIER KEXT...
+	id=$1; shift
+	for k in "$@"; do [ -d "$k" ] || return 0; done
+	# shellcheck disable=SC2086
+	/usr/local/sbin/pie-kextload -b "$id" $BASE "$@"
+}
+load darwin-rpi4.driver.audio $K/PIEAudio.kext
+load darwin-rpi4.driver.bluetooth $K/IOSerialFamily.kext $K/PIEBluetooth.kext
+[ -x /usr/local/sbin/pie-bluetooth ] && exec /usr/local/sbin/pie-bluetooth start
+exit 0

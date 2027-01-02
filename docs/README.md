@@ -21,7 +21,8 @@ Start with the [README](../README.md) of the project, then [BUILDING.md](BUILDIN
 | M13 XNU's desktop | [M13-macos-gui.md](M13-macos-gui.md) | works |
 | M14 GPU | [M14-gpu.md](M14-gpu.md) | works; being made faster |
 | M15 network and login | [M15-network.md](M15-network.md) | Ethernet, SSH and login work; Wi-Fi open |
-| M16 XNU 12.6 next to 26.5 | [M16-two-systems.md](M16-two-systems.md) | menu and both desktops work in QEMU; the plan for the Pi's drive, not carried out yet |
+| M16 XNU 12.6 next to 26.5 | [M16-two-systems.md](M16-two-systems.md) | both start from the menu on the Pi (2027-01-01) |
+| M17 sound, Bluetooth, Wi-Fi menu | [M17-sound-bluetooth.md](M17-sound-bluetooth.md) | in QEMU; not yet on the Pi |
 
 Decisions: [adr/0001](adr/0001-american-pie-from-pieboot.md) (bootloader from pieboot), [adr/0002](adr/0002-xnu-build-host-wsl.md)
 (XNU is built on Linux).

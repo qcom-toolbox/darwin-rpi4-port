@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key><string>en</string>
+	<key>CFBundleExecutable</key><string>PIEAudio</string>
+	<key>CFBundleIdentifier</key><string>darwin-rpi4.audio.hal</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleName</key><string>PIEAudio</string>
+	<key>CFBundlePackageType</key><string>BNDL</string>
+	<key>CFBundleShortVersionString</key><string>1.0</string>
+	<key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
+	<key>CFBundleVersion</key><string>1</string>
+	<key>CFPlugInFactories</key>
+	<dict><key>7D1F2C52-0B0E-4B53-9C1C-5B3C2F6E4A10</key><string>PIEAudioCreate</string></dict>
+	<key>CFPlugInTypes</key>
+	<dict><key>443ABAB8-E7B3-491A-B985-BEB9187030DB</key><array><string>7D1F2C52-0B0E-4B53-9C1C-5B3C2F6E4A10</string></array></dict>
+</dict>
+</plist>
