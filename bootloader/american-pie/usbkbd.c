@@ -91,6 +91,8 @@ enum {
 #define CLASS_XHCI              0x0c0330
 #define DMA_LIMIT               0xc0000000ULL   /* what the BCM2711's bridge can reach */
 
+static const char *step = "";           /* how far usbkbd_start() got */
+
 static struct {
 	uint64_t regs;                  /* the Pi's bridge, or the configuration space (ECAM) */
 	bool brcm;
@@ -186,7 +188,7 @@ brcm_start(void)
 
 /* The xHCI controller's registers, or 0. */
 static uint64_t
-pci_find_xhci(void)
+pci_find_xhci(const struct fdt *fdt)
 {
 	bool found = false;
 	pci.bus = pci.brcm ? 1 : 0;
@@ -207,6 +209,7 @@ pci_find_xhci(void)
 	w32(bar, 0xffffffff);
 	uint32_t size = ~(r32(bar) & ~0xfU) + 1;
 	if ((kind & 1) || size == 0 || size > 0x100000) {
+		step = "registers";
 		return 0;
 	}
 	w32(bar, (uint32_t)pci.win_pci | kind);         /* the window starts on a multiple of 1 MB */
@@ -215,11 +218,15 @@ pci_find_xhci(void)
 	}
 	w32(command, (r32(command) & 0xffff) | PCI_COMMAND_MEMORY | PCI_COMMAND_MASTER);
 
-	/* Without its firmware the VL805 does nothing. The Pi's firmware loads it when asked. */
+	/*
+	 * Without its firmware the VL805 does nothing. The Pi's firmware loads it when asked, through the mailbox. That is not open
+	 * yet when the screen came from the device tree (simple-framebuffer), as on a real Pi.
+	 */
 	if (r32(cfg(pci.bus, pci.dev, PCI_ID)) == VL805_ID && r32(cfg(pci.bus, pci.dev, VL805_VERSION)) == 0) {
-		mbox_notify_xhci_reset(pci.bus << 20 | pci.dev << 15);
+		bool asked = mbox_init(fdt) && mbox_notify_xhci_reset(pci.bus << 20 | pci.dev << 15);
 		for (int ms = 0; r32(cfg(pci.bus, pci.dev, VL805_VERSION)) == 0; ms++) {
 			if (ms == 200) {
+				step = asked ? "firmware" : "mailbox";
 				return 0;
 			}
 			mdelay(1);
@@ -311,7 +318,6 @@ static struct {
 
 static char keys[KEYS];
 static unsigned keys_in, keys_out;
-static const char *step = "";           /* how far usbkbd_start() got */
 
 static void *
 dma_alloc(uint32_t size, uint32_t align)
@@ -861,6 +867,10 @@ static bool
 xhci_start(uint64_t base)
 {
 	uint32_t word = r32(base);
+	for (int i = 0; i < 100 && (word == 0xffffffff || word == 0); i++) {    /* just after its firmware has come */
+		mdelay(1);
+		word = r32(base);
+	}
 	if (word == 0xffffffff || (word & 0xff) < 0x20 || (word & 3)) {
 		return false;
 	}
@@ -968,9 +978,12 @@ usbkbd_start(const struct fdt *fdt)
 		return false;
 	}
 	step = "controller";
-	base = pci_find_xhci();
+	base = pci_find_xhci(fdt);
+	if (base) {
+		step = "start";
+	}
 	if (!base || !xhci_start(base)) {
-		printf("pieboot: USB: %s\n", base ? "the controller does not start" : "no controller");
+		printf("pieboot: USB: %s (%s)\n", base ? "the controller does not start" : "no controller", step);
 		usbkbd_stop();
 		return false;
 	}

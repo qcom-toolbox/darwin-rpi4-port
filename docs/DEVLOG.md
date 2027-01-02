@@ -2555,3 +2555,16 @@ flags are 24002001 and it gets 1947 bytes. launchd gets 798 (before: none).
 **CalendarAgent,** the only other service of the session that ends with signal 6, most likely has the same cause. Its log on the Pi: a request to the privacy service
 (TCC), then `Access to this event store is unauthorized`, then an exception because it goes on with nothing. It has the entitlements for that access, and the
 privacy service could not see them. To be confirmed on the Pi with the new kernel.
+
+### On the Pi: the menu did not see the keyboard (0.0.3)
+
+Loader 0.0.3 and kernel 19a562fa... were written to the boot partition (the owner's OK) after the last runs in QEMU: M8a 9, M8rw 6, M8b 6, M8c 7; 12.6 drawn by the (dry) GPU from
+the start through the login to Dock and Finder, CalendarAgent running and no program dead (raspi4b-20270101T234027Z-270241.log); 26.5 twice to the login window.
+In the first of those two opendirectoryd died once and was started again, as in single runs before.
+
+The Pi started 26.5: no key had arrived. `kern.bootargs` says `pieboot.usbkbd=controller,0,0`: the PCIe link was up, the USB chip did not answer.
+The VL805 has no firmware after a reset. The Pi's firmware loads it when it is asked through the mailbox, and **the loader had not opened the mailbox:** it does so when it
+needs a screen, and on the Pi the screen is described in the device tree already (1920x1080, although the bundle asks for 1280x720). QEMU has no such description, and no VL805.
+
+0.0.4 opens the mailbox itself and says in `pieboot.usbkbd=` which step failed: link, controller, registers, mailbox, firmware, start. New: `tests/usbkbd`, a model of the
+bridge and of the VL805 on the PC. 0.0.3 fails on it with the same `controller,0,0`, 0.0.4 passes. `usbkbd-test.py` 15 of 15, `menu-test.py` 17 of 17.
